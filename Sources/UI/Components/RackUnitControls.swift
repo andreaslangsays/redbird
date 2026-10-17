@@ -1,0 +1,203 @@
+import SwiftUI
+import Combine
+import RedbirdCore
+
+protocol RackMixState: ObservableObject {
+    var volume: Float { get set }
+    var pan: Float { get set }
+    var delaySend: Float { get set }
+    var isMixOn: Bool { get set }
+    var distOn: Bool { get set }
+    var pcfOn: Bool { get set }
+    var compOn: Bool { get set }
+    var rackVolumePublisher: AnyPublisher<Float, Never> { get }
+    var rackPanPublisher: AnyPublisher<Float, Never> { get }
+    var rackDelayPublisher: AnyPublisher<Float, Never> { get }
+}
+extension TB303State: RackMixState {
+    var rackVolumePublisher: AnyPublisher<Float, Never> { $volume.eraseToAnyPublisher() }
+    var rackPanPublisher: AnyPublisher<Float, Never> { $pan.eraseToAnyPublisher() }
+    var rackDelayPublisher: AnyPublisher<Float, Never> { $delaySend.eraseToAnyPublisher() }
+}
+extension TR808State: RackMixState {
+    var rackVolumePublisher: AnyPublisher<Float, Never> { $volume.eraseToAnyPublisher() }
+    var rackPanPublisher: AnyPublisher<Float, Never> { $pan.eraseToAnyPublisher() }
+    var rackDelayPublisher: AnyPublisher<Float, Never> { $delaySend.eraseToAnyPublisher() }
+}
+extension TR909State: RackMixState {
+    var rackVolumePublisher: AnyPublisher<Float, Never> { $volume.eraseToAnyPublisher() }
+    var rackPanPublisher: AnyPublisher<Float, Never> { $pan.eraseToAnyPublisher() }
+    var rackDelayPublisher: AnyPublisher<Float, Never> { $delaySend.eraseToAnyPublisher() }
+}
+
+@MainActor private struct RackMIDISwitch: View {
+    let unit: Int
+    var dark = false
+    @ObservedObject private var settings = SettingsStore.shared
+    private var selected: Bool { settings.profile.midi.enabled && settings.profile.midi.noteTarget == unit }
+    var body: some View {
+        Button { settings.selectMIDITarget(unit) } label: {
+            VStack(spacing: 4) {
+                RoundedRectangle(cornerRadius: 3).fill(Color(white: 0.06)).frame(width: 22, height: 22)
+                    .overlay(RoundedRectangle(cornerRadius: 1).fill(selected ? RackDesign.cyan : Color(white: 0.24)).padding(5))
+                    .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.white.opacity(0.25)))
+                Text("MIDI").font(.system(size: 8)).foregroundStyle(dark ? Color(white: 0.85) : Color.black)
+            }
+        }.buttonStyle(.plain).disabled(!settings.profile.midi.enabled)
+            .accessibilityLabel("MIDI-Ziel \(["Synth 1", "Synth 2", "Drum 1", "Drum 2"][unit])")
+            .accessibilityValue(selected ? "ausgewählt" : "nicht ausgewählt")
+    }
+}
+
+@MainActor struct RackMixToggle: View {
+    let isOn: Bool
+    let onToggle: () -> Void
+    var dark: Bool = false
+    var compact: Bool = false
+    var body: some View {
+        Button(action: onToggle) {
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(isOn ? Color(red: 0.18, green: 0.96, blue: 0.45) : (dark ? Color(white: 0.22) : Color(white: 0.45)))
+                    .frame(width: compact ? 5 : 6, height: compact ? 5 : 6)
+                    .shadow(color: isOn ? Color(red: 0.18, green: 0.96, blue: 0.45).opacity(0.85) : .clear, radius: 2.5)
+                Text("MIX")
+                    .font(.system(size: compact ? 8.5 : 9, weight: .bold, design: .monospaced))
+                    .foregroundStyle(isOn ? (dark ? RackDesign.cyan : Color.black) : Color.gray)
+            }
+            .frame(width: compact ? 38 : 42, height: 20)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Instrument im Mix")
+        .accessibilityValue(isOn ? "aktiv" : "stummgeschaltet")
+    }
+}
+
+@MainActor struct RackMixerStrip<State: RackMixState>: View {
+    @ObservedObject var state: State
+    let unit: Int
+    var compact = false
+    private var ids: [ParameterID] { [[.s1Volume, .s1Pan, .s1DelaySend], [.s2Volume, .s2Pan, .s2DelaySend], [.d8Volume, .d8Pan, .d8DelaySend], [.d9Volume, .d9Pan, .d9DelaySend]][unit] }
+    var body: some View {
+        Group {
+            if compact { verticalMixer } else { horizontalMixer }
+        }.frame(width: compact ? (unit == 2 ? 106 : 90) : 260)
+            .frame(height: compact ? 226 : RackDesignLayout.synthHeight, alignment: .top)
+            .foregroundStyle(compact ? Color(white: 0.85) : Color.black)
+            .background {
+                if compact { LinearGradient(colors: [Color(white: 0.23), Color(white: 0.12)], startPoint: .top, endPoint: .bottom) }
+                else { RackDesign.metal }
+            }
+            .overlay(alignment: .leading) { Rectangle().fill(Color.black.opacity(0.5)).frame(width: 1) }
+    }
+    private var horizontalMixer: some View {
+        HStack(alignment: .center, spacing: 15) {
+            VStack(spacing: 6) {
+                RackMixToggle(isOn: state.isMixOn, onToggle: { state.isMixOn.toggle() }, dark: false, compact: false)
+                RackMIDISwitch(unit: unit)
+            }
+            panKnob(34, dark: false)
+            delayKnob(34, dark: false)
+            RackFader("VOL", value: state.controlBinding(\.volume), publisher: state.rackVolumePublisher, height: 68).midiLearnParameter(ids[0])
+            VStack(spacing: 4) { routingButtons }
+        }.padding(.horizontal, 12).frame(height: RackDesignLayout.synthHeight)
+    }
+    private var verticalMixer: some View {
+        VStack(spacing: 5) {
+            HStack(spacing: 10) {
+                RackMixToggle(isOn: state.isMixOn, onToggle: { state.isMixOn.toggle() }, dark: true, compact: true)
+                RackMIDISwitch(unit: unit, dark: true)
+            }
+            HStack(spacing: 10) {
+                VStack(spacing: 8) { panKnob(23, dark: true); delayKnob(23, dark: true) }
+                RackFader("VOL", value: state.controlBinding(\.volume), publisher: state.rackVolumePublisher, height: 65).midiLearnParameter(ids[0])
+            }
+            HStack(spacing: 3) {
+                Button("DIST") { state.distOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.distOn, compact: true, height: 19))
+                Button("PCF") { state.pcfOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.pcfOn, compact: true, height: 19))
+            }
+            Button("COMP") { state.compOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.compOn, compact: true, height: 19))
+        }.padding(5).frame(height: 180)
+    }
+    private func panKnob(_ size: CGFloat, dark: Bool) -> some View {
+        RackKnob("PAN", value: state.controlBinding(\.pan), publisher: state.rackPanPublisher, diameter: size, dark: dark).midiLearnParameter(ids[1])
+    }
+    private func delayKnob(_ size: CGFloat, dark: Bool) -> some View {
+        RackKnob("DLY", value: state.controlBinding(\.delaySend), publisher: state.rackDelayPublisher, diameter: size, dark: dark, defaultValue: 0).midiLearnParameter(ids[2])
+    }
+    @ViewBuilder private var routingButtons: some View {
+        Button("DIST") { state.distOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.distOn, compact: true, height: 21))
+        Button("PCF") { state.pcfOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.pcfOn, compact: true, height: 21))
+        Button("COMP") { state.compOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.compOn, compact: true, height: 21))
+    }
+}
+
+struct RackMenuLabel: View {
+    let title: String
+    var body: some View {
+        HStack(spacing: 4) { Text(title).lineLimit(1); Spacer(minLength: 0); Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.gray) }
+            .font(.system(size: 12)).foregroundStyle(Color(white: 0.86)).padding(.horizontal, 10).frame(height: 27)
+            .background(LinearGradient(colors: [Color(white: 0.23), Color(white: 0.1)], startPoint: .top, endPoint: .bottom))
+            .clipShape(RoundedRectangle(cornerRadius: 3)).overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.black))
+    }
+}
+
+@MainActor struct RackPatternRail: View {
+    let title: String
+    @Binding var bank: Int
+    @Binding var pattern: Int
+    @Binding var length: Int
+    let editorTitle: String
+    let editorActive: Bool
+    let toggleEditor: () -> Void
+    let randomize: () -> Void
+    let clear: () -> Void
+    let copy: () -> Void
+    let paste: () -> Void
+    let load: () -> Void
+    let save: () -> Void
+    var compact = false
+    var condensed = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: condensed || compact ? 3 : 8) {
+            HStack(spacing: 4) {
+                Text(title).font(.system(size: compact ? 10 : 13, weight: .semibold))
+                if condensed {
+                    Spacer(minLength: 0)
+                    Button(action: toggleEditor) { Image(systemName: "pianokeys").font(.system(size: 11)) }.buttonStyle(.plain).accessibilityLabel("\(title) Piano Roll")
+                    actions.frame(width: 18)
+                }
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 4), spacing: 3) {
+                ForEach(0..<8, id: \.self) { index in
+                    Button { pattern = index } label: { Text("\(index + 1)").frame(maxWidth: .infinity) }.buttonStyle(RackButtonStyle(selected: pattern == index, compact: true, height: condensed ? 23 : 25))
+                        .accessibilityLabel("\(title) Pattern \(index + 1)")
+                }
+            }
+            Text("BANK:").font(.system(size: 10)).foregroundStyle(Color(white: 0.7))
+            HStack(spacing: 3) {
+                ForEach(0..<4, id: \.self) { index in
+                    Button { bank = index } label: { Text(["A", "B", "C", "D"][index]).frame(maxWidth: .infinity) }.buttonStyle(RackButtonStyle(selected: bank == index, compact: true, height: condensed ? 23 : 25))
+                        .accessibilityLabel("\(title) Bank \(["A", "B", "C", "D"][index])")
+                }
+            }
+            if !condensed {
+                RackPopupMenu("\(length) Steps", width: compact ? 96 : 140, items: (1...64).map { count in RackPopupItem("\(count) Steps") { length = count } }).accessibilityLabel("\(title) Patternlänge")
+                HStack(spacing: 5) {
+                    Button(editorTitle, action: toggleEditor).buttonStyle(RackButtonStyle(selected: editorActive, compact: true, height: 27)).accessibilityLabel("\(title) \(editorTitle)")
+                    actions.frame(width: 25)
+                }
+                Spacer(minLength: 0)
+            }
+        }.padding(compact ? 8 : 10).frame(width: compact ? 112 : RackDesignLayout.patternRailWidth)
+            .foregroundStyle(Color(white: 0.83)).background(LinearGradient(colors: [Color(red: 0.19, green: 0.22, blue: 0.23), RackDesign.graphite], startPoint: .top, endPoint: .bottom))
+    }
+    private var actions: some View {
+        Menu {
+            Button("Zufallspattern", action: randomize); Button("Leeren", action: clear)
+            Divider(); Button("Kopieren", action: copy); Button("Einfügen", action: paste)
+            Divider(); Button("Pattern laden …", action: load); Button("Pattern sichern …", action: save)
+        } label: { Image(systemName: "ellipsis").foregroundStyle(Color(white: 0.8)).frame(height: 25) }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).accessibilityLabel("\(title) Patternaktionen")
+    }
+}

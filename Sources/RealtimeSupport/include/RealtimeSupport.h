@@ -1,0 +1,116 @@
+#ifndef REDBIRD_REALTIME_SUPPORT_H
+#define REDBIRD_REALTIME_SUPPORT_H
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+#define RT_QUEUE_CAPACITY 1024
+#define RT_SNAPSHOT_SLOTS 8
+
+typedef struct { uint32_t kind, parameter, unit, reserved; float value; uint32_t padding; uint64_t integer, generation, revision; } RTCommand;
+typedef struct { int16_t note; uint8_t flags; uint8_t hits[12]; uint8_t reserved; } RTStep;
+typedef struct { uint64_t revision; uint32_t length, triplet; RTStep steps[64]; uint32_t synthEngine, freeMode; double durationBeats; } RTPattern;
+/* IDs identify notes within a pattern; 0 means no legato predecessor.
+   Flags: bit 0 accent, bit 1 predecessor is from the previous loop. Other bits 0.
+   Host sorts converted float start/end times, then noteID. No callback sorting. */
+#define RT_SYNTH_NOTE_CAPACITY 128
+typedef struct {
+    uint32_t noteID, legatoFromID;
+    float startBeat, durationBeats, velocity;
+    uint8_t note, flags;
+    uint16_t reserved;
+} RTSynthNote;
+typedef struct RTNoteStorage RTNoteStorage;
+RTNoteStorage *rt_notes_create(const RTSynthNote *, const uint32_t *, uint32_t count);
+void rt_notes_retain(const RTNoteStorage *);
+/* Audio-safe release: destruction happens only in HOST collect. */
+void rt_notes_release(const RTNoteStorage *);
+void rt_notes_collect(void);
+bool rt_notes_valid_for(const RTNoteStorage *, uint32_t count, double end);
+typedef struct {
+    uint32_t hasFreeNotes, noteCount;
+    RTSynthNote notes[RT_SYNTH_NOTE_CAPACITY];
+    uint8_t endOrder[RT_SYNTH_NOTE_CAPACITY];
+    const RTNoteStorage *extended;
+} RTSynthPattern;
+RTSynthNote rt_synth_note(const RTSynthPattern *, uint32_t index);
+uint32_t rt_synth_end_index(const RTSynthPattern *, uint32_t index);
+bool rt_synth_find_note(const RTSynthPattern *, uint32_t id, RTSynthNote *out);
+typedef struct { uint64_t revision; uint32_t selected[4]; RTPattern patterns[128]; RTSynthPattern synthPatterns[64]; uint32_t ownsNotes; } RTRackSnapshot;
+typedef struct { uint64_t revision, generation, sampleClock, step, playing, queueDepth, errors; float peakL, peakR; uint64_t rackRevision; double samplesPerStep; uint64_t pcfMask, compMask;
+    uint64_t unitSteps[4], activePatterns[4], previousSteps[4], previousPatterns[4];
+    uint64_t lastTickClock, blockStartClock, blockHostTime, previousWasPlaying, hasTriggered; double sampleRate;
+    uint64_t synthEngineOne, synthEngineTwo;
+    double synthBeatOne, synthBeatTwo;
+    double synthLoopStartOne, synthLoopStartTwo;
+    double synthLoopDurationOne, synthLoopDurationTwo;
+    double recordingSeconds; uint64_t recordingLimitReached;
+} RTTelemetry;
+typedef struct RTMailbox RTMailbox;
+
+/* Exactly one producer (UI) and one consumer (audio). Construct/destroy only
+   when the callback is stopped. Queue slots transfer ownership by release/acquire
+   indices. Payloads contain no references. Never spin or wait in the consumer.
+   Publish fills a FREE snapshot, then exchanges pending. Claim removes pending;
+   producer may reclaim only superseded pending slots, never a claimed slot.
+   Consumer copies into its own storage before releasing the token. Tokens include
+   a sequence so stale acknowledgements cannot release a reused slot.
+   Telemetry fields themselves are atomic (no racy plain-data seqlock). The reader
+   makes one bounded attempt and retains its previous value on a version conflict. */
+RTMailbox *rt_mailbox_create(void);
+void rt_mailbox_destroy(RTMailbox *);
+bool rt_mailbox_lock_free(const RTMailbox *);
+bool rt_submit(RTMailbox *, RTCommand);
+bool rt_pop(RTMailbox *, RTCommand *);
+uint64_t rt_queue_depth(const RTMailbox *);
+uint64_t rt_generation(const RTMailbox *);
+uint64_t rt_request_stop(RTMailbox *);
+uint64_t rt_publish_snapshot(RTMailbox *, const RTRackSnapshot *);
+const RTRackSnapshot *rt_claim_snapshot(RTMailbox *, uint64_t *token);
+void rt_release_snapshot(RTMailbox *, uint64_t token);
+/* HOST factory initializes a valid silent legacy rack in the caller's return storage. */
+void rt_init_empty_rack(RTRackSnapshot *out);
+RTRackSnapshot rt_empty_rack(void);
+RTPattern rt_empty_pattern(void);
+RTSynthPattern rt_empty_synth_pattern(void);
+void rt_copy_rack(RTRackSnapshot *destination, const RTRackSnapshot *source);
+void rt_set_selected(RTRackSnapshot *, uint32_t unit, uint32_t slot);
+uint32_t rt_selected(const RTRackSnapshot *, uint32_t unit);
+void rt_set_pattern(RTRackSnapshot *, uint32_t unit, uint32_t slot, const RTPattern *);
+const RTPattern *rt_pattern(const RTRackSnapshot *, uint32_t unit, uint32_t slot);
+/* Only units 0/1, slots 0...31. Invalid pointers/bounds are safe no-ops/NULL. */
+const RTSynthPattern *rt_synth_pattern(const RTRackSnapshot *, uint32_t unit, uint32_t slot);
+void rt_set_synth_pattern(RTRackSnapshot *, uint32_t unit, uint32_t slot, const RTSynthPattern *);
+uint64_t rt_pattern_revision(const RTRackSnapshot *, uint32_t unit, uint32_t slot);
+/* Stored 0 = unbound, 1...6 = engine raw value + 1. Accessors use -1 for unbound. */
+void rt_set_pattern_engine(RTPattern *, int32_t engine);
+int32_t rt_pattern_engine(const RTPattern *);
+void rt_set_gate(RTPattern *p, uint32_t step, uint8_t gate);
+void rt_set_step(RTPattern *, uint32_t step, int16_t note, uint8_t flags);
+void rt_set_hit(RTPattern *, uint32_t instrument, uint32_t step, uint8_t hit);
+RTStep rt_step(const RTPattern *, uint32_t step);
+uint8_t rt_hit(const RTPattern *, uint32_t instrument, uint32_t step);
+void rt_set_unit_telemetry(RTTelemetry *, uint32_t unit, uint64_t step, uint64_t pattern, uint64_t previousStep, uint64_t previousPattern);
+uint64_t rt_unit_step(const RTTelemetry *, uint32_t unit, bool previous);
+uint64_t rt_unit_pattern(const RTTelemetry *, uint32_t unit, bool previous);
+void rt_write_telemetry(RTMailbox *, const RTTelemetry *);
+bool rt_read_telemetry(const RTMailbox *, RTTelemetry *);
+/* Callback gate: close before stopping AVAudioEngine, then wait on HOST only.
+   A closed gate must not touch the renderer. Context itself outlives source node. */
+bool rt_callback_enter(RTMailbox *);
+void rt_callback_leave(RTMailbox *);
+void rt_callback_close(RTMailbox *);
+uint64_t rt_callback_count(const RTMailbox *);
+/* AU multi-producer scalar controls; distinct from the SPSC command queue. */
+typedef struct RTAUControls RTAUControls;
+RTAUControls *rt_au_controls_create(void);
+void rt_au_controls_destroy(RTAUControls *);
+void rt_au_store(RTAUControls *, uint32_t index, float value, bool dirty);
+float rt_au_load(const RTAUControls *, uint32_t index);
+bool rt_au_take(RTAUControls *, uint32_t index, float *value);
+void rt_au_route_store(RTAUControls *, uint32_t route);
+uint32_t rt_au_route_load(const RTAUControls *);
+void rt_callback_open(RTMailbox *);
+RTRackSnapshot *rt_rack_create(void);
+void rt_rack_destroy(RTRackSnapshot *);
+#endif

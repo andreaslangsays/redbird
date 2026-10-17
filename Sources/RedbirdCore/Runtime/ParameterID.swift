@@ -1,0 +1,136 @@
+import Foundation
+public enum ParameterID: UInt32, CaseIterable {
+    case s1Tune
+    case s1Cutoff
+    case s1Resonance
+    case s1EnvMod
+    case s1Decay
+    case s1Accent
+    case s1Waveform
+    case s1Volume
+    case s1Pan
+    case s1DelaySend
+    case s1IsMixOn
+    case s1DistOn
+    case s1PcfOn
+    case s1CompOn
+    case s2Tune
+    case s2Cutoff
+    case s2Resonance
+    case s2EnvMod
+    case s2Decay
+    case s2Accent
+    case s2Waveform
+    case s2Volume
+    case s2Pan
+    case s2DelaySend
+    case s2IsMixOn
+    case s2DistOn
+    case s2PcfOn
+    case s2CompOn
+    case d8LtIsConga
+    case d8MtIsConga
+    case d8HtIsConga
+    case d8RsIsClaves
+    case d8CpIsMaracas
+    case d8AccentLevel
+    case d8BdTone
+    case d8BdDecay
+    case d8BdLevel
+    case d8SdTune
+    case d8SdSnappy
+    case d8SdLevel
+    case d8LtTune
+    case d8LtLevel
+    case d8MtTune
+    case d8MtLevel
+    case d8HtTune
+    case d8HtLevel
+    case d8RsLevel
+    case d8CpLevel
+    case d8CbLevel
+    case d8CyTone
+    case d8CyDecay
+    case d8CyLevel
+    case d8OhDecay
+    case d8OhLevel
+    case d8ChLevel
+    case d8Volume
+    case d8Pan
+    case d8DelaySend
+    case d8IsMixOn
+    case d8DistOn
+    case d8PcfOn
+    case d8CompOn
+    case d9AccentLevel
+    case d9FlamTime
+    case d9Bdtune
+    case d9BdAttack
+    case d9BdDecay
+    case d9BdLevel
+    case d9SdTune
+    case d9SdTone
+    case d9SdSnappy
+    case d9SdLevel
+    case d9LtTune
+    case d9LtDecay
+    case d9LtLevel
+    case d9MtTune
+    case d9MtDecay
+    case d9MtLevel
+    case d9HtTune
+    case d9HtDecay
+    case d9HtLevel
+    case d9RsLevel
+    case d9CpLevel
+    case d9ChDecay
+    case d9OhDecay
+    case d9HhLevel
+    case d9CcTune
+    case d9CcLevel
+    case d9RcTune
+    case d9RcLevel
+    case d9Volume
+    case d9Pan
+    case d9DelaySend
+    case d9IsMixOn
+    case d9DistOn
+    case d9PcfOn
+    case d9CompOn
+    case fxMasterVolume
+    case fxMasterCompOn
+    case fxPcfOn
+    case fxPcfPattern
+    case fxPcfIsBP
+    case fxPcfFreq
+    case fxPcfQ
+    case fxPcfAmt
+    case fxPcfDec
+    case fxDelayOn
+    case fxDelaySteps
+    case fxDelayIsTriplet
+    case fxDelayFeedback
+    case fxDelayPan
+    case fxDistOn
+    case fxDistAmount
+    case fxDistShape
+    case fxCompOn
+    case fxCompRatio
+    case fxCompThres
+    case tempo
+    case shuffle
+    case trim303One, trim303Two, trim808, trim909
+    case s1Engine, s1Attack, s1Release, s1Sustain, s1Shape, s1Spread, s1Motion
+    case s2Engine, s2Attack, s2Release, s2Sustain, s2Shape, s2Spread, s2Motion
+    public func validated(_ value: Float) -> Float? {
+        guard value.isFinite else { return nil }
+        switch self {
+        case .trim303One, .trim303Two, .trim808, .trim909: return max(-12, min(12, value))
+        case .s1Engine, .s2Engine: return max(0, min(5, value.rounded()))
+        case .tempo: return max(20, min(240, value))
+        case .fxDelaySteps: return max(1, min(16, value.rounded()))
+        case .fxPcfPattern: return max(0, min(54, value.rounded()))
+        default: return max(0, min(1, value))
+        }
+    }
+}

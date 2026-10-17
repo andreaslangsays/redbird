@@ -1,0 +1,115 @@
+import SwiftUI
+import Combine
+import RedbirdCore
+
+@MainActor struct RackEffectsPanel: View {
+    let state: MasterFXState
+    let meter: VUMeterState
+    @StateObject private var presentation: RackPresentationObserver
+    init(state: MasterFXState, meter: VUMeterState) {
+        self.state = state; self.meter = meter
+        _presentation = StateObject(wrappedValue: RackPresentationObserver.effects(state))
+    }
+    var body: some View {
+        let _ = presentation
+        VStack(spacing: 4) {
+            master.frame(height: 230)
+            pcf.frame(height: 238)
+            delay.frame(height: 184)
+            effectKnobs("DISTORTION", power: state.controlBinding(\.distOn), first: "AMOUNT", firstPath: \.distAmount, firstPublisher: \.$distAmount, firstID: .fxDistAmount, second: "SHAPE", secondPath: \.distShape, secondPublisher: \.$distShape, secondID: .fxDistShape, firstDefault: 0.3)
+            effectKnobs("COMPRESSOR", power: state.controlBinding(\.compOn), first: "RATIO", firstPath: \.compRatio, firstPublisher: \.$compRatio, firstID: .fxCompRatio, second: "THRESH", secondPath: \.compThres, secondPublisher: \.$compThres, secondID: .fxCompThres)
+        }.foregroundStyle(Color(white: 0.84)).frame(width: 190)
+    }
+    private var master: some View {
+        VStack(spacing: 8) {
+            Text("MASTER").font(.system(size: 15, weight: .medium))
+            HStack(alignment: .top, spacing: 26) {
+                VStack(spacing: 4) {
+                    ZStack {
+                        NativeLiveMeter(meter: meter, kind: .rackMaster).frame(width: 86, height: 145)
+                        VStack {
+                            ForEach([0, -6, -12, -18, -24, -30, -36], id: \.self) { level in
+                                Text("\(level)").font(.system(size: 9, design: .monospaced))
+                                if level != -36 { Spacer(minLength: 0) }
+                            }
+                        }.frame(width: 30, height: 145)
+                    }
+                    HStack { Text("L"); Spacer(); Text("R") }.font(.system(size: 10)).frame(width: 78)
+                }
+                VStack(spacing: 10) {
+                    Text("VOL").font(.system(size: 9, weight: .bold, design: .monospaced))
+                    RackFader(value: state.controlBinding(\.masterVolume), publisher: state.$masterVolume.eraseToAnyPublisher(), height: 116).midiLearnParameter(.fxMasterVolume)
+                }
+            }
+            HStack { Spacer(); Button("COMP") { state.masterCompOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.masterCompOn, compact: true)) }.padding(.horizontal, 16)
+        }.padding(.vertical, 8).frame(maxWidth: .infinity).modifier(RackPanelSurface())
+    }
+    private var pcf: some View {
+        VStack(spacing: 10) {
+            power("PCF", binding: state.controlBinding(\.pcfOn))
+            HStack(spacing: 9) {
+                Button { state.pcfPattern = max(0, state.pcfPattern - 1) } label: { Image(systemName: "chevron.left") }.buttonStyle(RackButtonStyle()).accessibilityLabel("Vorheriges PCF-Pattern")
+                Text(String(format: "%02d", state.pcfPattern + 1)).font(.system(size: 24, weight: .medium, design: .monospaced)).foregroundStyle(RackDesign.cyan).frame(width: 48).background(Color.black)
+                Button { state.pcfPattern = min(54, state.pcfPattern + 1) } label: { Image(systemName: "chevron.right") }.buttonStyle(RackButtonStyle()).accessibilityLabel("Nächstes PCF-Pattern")
+            }
+            HStack(spacing: 5) {
+                Button("LP") { state.pcfIsBP = false }.buttonStyle(RackButtonStyle(selected: !state.pcfIsBP))
+                Button("BP") { state.pcfIsBP = true }.buttonStyle(RackButtonStyle(selected: state.pcfIsBP))
+            }
+            HStack(spacing: 14) {
+                fader("FREQ", \.pcfFreq, \.$pcfFreq, .fxPcfFreq)
+                fader("Q", \.pcfQ, \.$pcfQ, .fxPcfQ)
+                fader("AMT", \.pcfAmt, \.$pcfAmt, .fxPcfAmt)
+                fader("DEC", \.pcfDec, \.$pcfDec, .fxPcfDec)
+            }
+        }.padding(14).frame(maxWidth: .infinity).modifier(RackPanelSurface())
+    }
+    private var delay: some View {
+        VStack(spacing: 8) {
+            power("DELAY", binding: state.controlBinding(\.delayOn))
+            HStack(spacing: 6) {
+                Button { state.delaySteps = max(1, state.delaySteps - 1) } label: { Image(systemName: "chevron.left") }.buttonStyle(RackButtonStyle(compact: true)).accessibilityLabel("Delay-Schritte verringern")
+                Text(String(format: "%02d", state.delaySteps)).font(.system(size: 25, design: .monospaced)).foregroundStyle(RackDesign.cyan).frame(width: 50, height: 30).background(Color.black)
+                Text("STEPS").font(.system(size: 10))
+                Button { state.delaySteps = min(16, state.delaySteps + 1) } label: { Image(systemName: "chevron.right") }.buttonStyle(RackButtonStyle(compact: true)).accessibilityLabel("Delay-Schritte erhöhen")
+            }
+            HStack(spacing: 4) {
+                Button("16TH") { state.delayIsTriplet = false }.buttonStyle(RackButtonStyle(selected: !state.delayIsTriplet, compact: true))
+                Button("3-LET") { state.delayIsTriplet = true }.buttonStyle(RackButtonStyle(selected: state.delayIsTriplet, compact: true))
+            }
+            HStack(spacing: 24) {
+                knob("PAN", \.delayPan, \.$delayPan, .fxDelayPan)
+                knob("F.BACK", \.delayFeedback, \.$delayFeedback, .fxDelayFeedback, defaultValue: 0.45)
+            }
+        }.padding(14).frame(maxWidth: .infinity).modifier(RackPanelSurface())
+    }
+    private func effectKnobs(_ title: String, power binding: Binding<Bool>, first: String, firstPath: ReferenceWritableKeyPath<MasterFXState, Float>, firstPublisher: KeyPath<MasterFXState, Published<Float>.Publisher>, firstID: ParameterID, second: String, secondPath: ReferenceWritableKeyPath<MasterFXState, Float>, secondPublisher: KeyPath<MasterFXState, Published<Float>.Publisher>, secondID: ParameterID, firstDefault: Float = 0.5) -> some View {
+        VStack(spacing: 12) {
+            power(title, binding: binding)
+            HStack(spacing: 24) {
+                knob(first, firstPath, firstPublisher, firstID, defaultValue: firstDefault)
+                knob(second, secondPath, secondPublisher, secondID)
+            }
+        }.padding(14).frame(maxWidth: .infinity).frame(height: title == "COMPRESSOR" ? 148 : 140).modifier(RackPanelSurface())
+    }
+    private func power(_ title: String, binding: Binding<Bool>) -> some View {
+        Button { binding.wrappedValue.toggle() } label: {
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 2).fill(binding.wrappedValue ? Color.green : Color(white: 0.2)).frame(width: 11, height: 11)
+                    .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color.black, lineWidth: 2))
+                Text(title).font(.system(size: 14, weight: .medium))
+                Spacer(minLength: 0)
+                NativeLiveMeter(meter: meter, kind: .mini, enabled: binding.wrappedValue).frame(width: 12, height: 6)
+            }
+        }.buttonStyle(.plain).accessibilityLabel("\(title) einschalten").accessibilityValue(binding.wrappedValue ? "an" : "aus")
+    }
+    private func knob(_ title: String, _ path: ReferenceWritableKeyPath<MasterFXState, Float>, _ publisher: KeyPath<MasterFXState, Published<Float>.Publisher>, _ id: ParameterID, defaultValue: Float = 0.5) -> some View {
+        RackKnob(title, value: state.controlBinding(path), publisher: state[keyPath: publisher].eraseToAnyPublisher(), diameter: 42, tint: RackDesign.cyan, dark: true, defaultValue: defaultValue).midiLearnParameter(id)
+    }
+    private func fader(_ title: String, _ path: ReferenceWritableKeyPath<MasterFXState, Float>, _ publisher: KeyPath<MasterFXState, Published<Float>.Publisher>, _ id: ParameterID) -> some View {
+        VStack(spacing: 8) {
+            RackFader(value: state.controlBinding(path), publisher: state[keyPath: publisher].eraseToAnyPublisher(), height: 80, defaultValue: 0.5).midiLearnParameter(id).accessibilityLabel("PCF \(title)")
+            Text(title).font(.system(size: 8, weight: .bold, design: .monospaced))
+        }
+    }
+}

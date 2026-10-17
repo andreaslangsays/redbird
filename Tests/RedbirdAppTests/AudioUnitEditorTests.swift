@@ -1,0 +1,70 @@
+import XCTest
+import RedbirdCore
+import AVFoundation
+@testable import Redbird
+
+@MainActor final class AudioUnitEditorTests: XCTestCase {
+    func testEditorUsesHostKernelAndPreservesAutomationAndStateAfterClosingView() throws {
+        let unit = try RackAudioUnit(componentDescription: RackAudioUnit.componentDescription, options: [])
+        unit.sampleURLs = DrumSampleManager.bundledURLs()
+        unit.setParameter(.s1Cutoff, value: 0.23); unit.setParameter(.s1Engine, value: 2)
+        var editor: AudioEngine? = makeAudioUnitEditorEngine(unit: unit)
+        XCTAssertTrue(editor?.synthScopeSource === unit.kernel)
+        XCTAssertEqual(editor?.synth1State.cutoff ?? -1, 0.23, accuracy: 0.001)
+        XCTAssertEqual(editor?.synth1State.engineKind, .junoDCO)
+        editor?.synth1State.cutoff = 0.4
+        XCTAssertEqual(unit.parameterValue(.s1Cutoff), 0.4, accuracy: 0.001)
+        unit.setParameter(.s1Cutoff, value: 0.71)
+        editor?.pollTelemetry()
+        XCTAssertEqual(editor?.synth1State.cutoff ?? -1, 0.71, accuracy: 0.001)
+        editor?.synth1State.editPianoStep(0, midiNote: 48, rest: false, accent: true)
+        editor = nil
+        let data = try XCTUnwrap(unit.fullState?["rackSong"] as? Data)
+        let document = try RackDocumentCodec.decodeSong(data)
+        XCTAssertFalse(document.patterns303One[0].steps[0].isRest)
+        XCTAssertEqual(document.patterns303One[0].steps[0].midiNoteNumber, 48)
+    }
+    func testOpeningEditorDoesNotRestartHostPlayback() throws {
+        let unit = try RackAudioUnit(componentDescription: RackAudioUnit.componentDescription, options: [])
+        unit.sampleURLs = DrumSampleManager.bundledURLs()
+        unit.transportStateBlock = { flags, _, _, _ in flags?.pointee = .moving; return true }
+        try unit.allocateRenderResources(); defer { unit.deallocateRenderResources() }
+        let buffers = AudioBufferList.allocate(maximumBuffers: 2); defer { buffers.unsafeMutablePointer.deallocate() }
+        for i in 0..<2 { buffers[i] = AudioBuffer(mNumberChannels: 1, mDataByteSize: 0, mData: nil) }
+        var flags = AudioUnitRenderActionFlags(), time = AudioTimeStamp()
+        let block = unit.internalRenderBlock
+        XCTAssertEqual(block(&flags, &time, 256, 0, buffers.unsafeMutablePointer, nil, nil), noErr)
+        XCTAssertEqual(unit.kernel.telemetry?.sampleClock, 256)
+        _ = makeAudioUnitEditorEngine(unit: unit)
+        time.mSampleTime = 256
+        XCTAssertEqual(block(&flags, &time, 256, 0, buffers.unsafeMutablePointer, nil, nil), noErr)
+        XCTAssertEqual(unit.kernel.telemetry?.sampleClock, 512, "Opening the editor must not reprepare or rewind the audio owner")
+        XCTAssertTrue(unit.kernel.telemetry?.isPlaying == true)
+    }
+
+    func testHostReallocationPreservesEditorPatternsSelectionsAndKits() throws {
+        let unit = try RackAudioUnit(componentDescription: RackAudioUnit.componentDescription, options: [])
+        unit.sampleURLs = DrumSampleManager.bundledURLs()
+        try unit.allocateRenderResources(); defer { unit.deallocateRenderResources() }
+        let editor = makeAudioUnitEditorEngine(unit: unit)
+        editor.synth1State.selectedPatternInBank = 2
+        editor.synth1State.editPianoStep(0, midiNote: 51, rest: false, accent: true)
+        unit.deallocateRenderResources(); try unit.allocateRenderResources()
+        let doc = unit.currentSong()
+        XCTAssertEqual(doc.selections[0], 2)
+        XCTAssertFalse(doc.patterns303One[2].steps[0].isRest)
+        XCTAssertEqual(doc.patterns303One[2].steps[0].midiNoteNumber, 51)
+    }
+
+    func testKitOnlyChangeIsIncludedInHostStateImmediately() async throws {
+        let unit = try RackAudioUnit(componentDescription: RackAudioUnit.componentDescription, options: [])
+        unit.sampleURLs = DrumSampleManager.bundledURLs()
+        try unit.allocateRenderResources(); defer { unit.deallocateRenderResources() }
+        let editor = makeAudioUnitEditorEngine(unit: unit)
+        let kit = try XCTUnwrap(BuiltinModCatalog.presets.first)
+        try await editor.loadBuiltinMod(kit, unit: 2)
+        let document = try RackDocumentCodec.decodeSong(try XCTUnwrap(unit.fullState?["rackSong"] as? Data))
+        XCTAssertEqual(document.drumKitIDs?[0], kit.id)
+    }
+
+}

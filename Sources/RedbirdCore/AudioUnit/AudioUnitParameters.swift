@@ -1,0 +1,48 @@
+import AudioToolbox
+
+extension ParameterID {
+    /// Public automation addresses remain compatible with native control IDs.
+    public var audioUnitAddress: AUParameterAddress {
+        controlAddress.map(UInt64.init) ?? UInt64(0x7000 + rawValue - ParameterID.trim303One.rawValue)
+    }
+    var isExclusiveRoute: Bool {
+        switch self {
+        case .s1PcfOn, .s2PcfOn, .d8PcfOn, .d9PcfOn,
+             .s1CompOn, .s2CompOn, .d8CompOn, .d9CompOn, .fxMasterCompOn:
+            return true
+        default:
+            return false
+        }
+    }
+    func auValidated(_ value: Float) -> Float? {
+        guard let v = validated(value) else { return nil }
+        if isExclusiveRoute { return v.rounded() }
+        return v
+    }
+    func auSongValue(_ value: Float) -> Float {
+        if nativeParameter?.isDiscrete == true && auRange == 0...1 { return value >= 0.5 ? 1 : 0 }
+        return value
+    }
+    var auDefault: Float {
+        if let p = nativeParameter { return p.defaultValue }
+        switch self {
+        case .s1Attack, .s2Attack: return 0.01
+        case .s1Release, .s2Release: return 0.2
+        case .s1Sustain, .s2Sustain: return 0.75
+        case .s1Shape, .s2Shape: return 0.5
+        case .s1Spread, .s2Spread: return 0.35
+        case .s1Motion, .s2Motion: return 0.3
+        default: return 0
+        }
+    }
+    var auRange: ClosedRange<Float> {
+        switch self {
+        case .tempo: return 20...240
+        case .trim303One, .trim303Two, .trim808, .trim909: return -12...12
+        case .fxDelaySteps: return 1...16
+        case .fxPcfPattern: return 0...54
+        case .s1Engine, .s2Engine: return 0...5
+        default: return 0...1
+        }
+    }
+}

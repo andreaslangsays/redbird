@@ -1,0 +1,2 @@
+import Redbird
+RedbirdApp.main()
