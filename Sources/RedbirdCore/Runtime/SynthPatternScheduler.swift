@@ -53,7 +53,7 @@ final class SynthPatternScheduler {
     func replacePattern(unit: Int, pattern: UnsafePointer<RTSynthPattern>, startBeat: Double, durationBeats: Double, elapsed: Double, release: (UInt64) -> Void) {
         for i in unit*128..<(unit+1)*128 where bindings[i].id != 0 {
             var n = RTSynthNote()
-            if !rt_synth_find_note(pattern, bindings[i].id, &n) || Double(n.startBeat) > elapsed || Double(n.startBeat + n.durationBeats) <= elapsed {
+            if !rt_synth_find_note(pattern, bindings[i].id, &n) || Double(n.startBeat) >= elapsed || Double(n.startBeat + n.durationBeats) <= elapsed {
                 release(bindings[i].token); bindings[i] = SynthTokenBinding()
             }
         }
@@ -106,7 +106,10 @@ final class SynthPatternScheduler {
         return event
     }
     func bindToken(unit: Int, noteID: UInt32, token: UInt64) {
-        for i in unit*128..<(unit+1)*128 where bindings[i].id == noteID || bindings[i].id == 0 {
+        for i in unit*128..<(unit+1)*128 where bindings[i].id == noteID {
+            bindings[i] = SynthTokenBinding(id: noteID, token: token); return
+        }
+        for i in unit*128..<(unit+1)*128 where bindings[i].id == 0 {
             bindings[i] = SynthTokenBinding(id: noteID, token: token); return
         }
         // At most five native voices sound; older tokens are already stolen.
@@ -115,6 +118,14 @@ final class SynthPatternScheduler {
         bindings[oldest] = SynthTokenBinding(id: noteID, token: token)
     }
     func token(unit: Int, noteID: UInt32) -> UInt64? { lookup(bindings, unit: unit, id: noteID) }
+    func takeToken(unit: Int, noteID: UInt32) -> UInt64? {
+        for i in unit*128..<(unit+1)*128 where bindings[i].id == noteID {
+            let token = bindings[i].token
+            bindings[i] = SynthTokenBinding()
+            return token == 0 ? nil : token
+        }
+        return nil
+    }
     func previousToken(unit: Int, noteID: UInt32) -> UInt64? { lookup(previous, unit: unit, id: noteID) }
     private func lookup(_ source: UnsafePointer<SynthTokenBinding>, unit: Int, id: UInt32) -> UInt64? {
         for i in unit*128..<(unit+1)*128 where source[i].id == id { return source[i].token == 0 ? nil : source[i].token }

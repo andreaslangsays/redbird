@@ -7,24 +7,42 @@ import RedbirdCore
     private let controls = ["Tune", "Cutoff", "Resonance", "Env Mod", "Decay", "Accent"]
     var body: some View {
         TabView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("Instrumente ausbalancieren").font(.title2.bold())
-                Text("Dauerhafter Pegelabgleich zusätzlich zu den Lautstärkereglern im Rack. Änderungen sind sofort hörbar.").foregroundStyle(.secondary)
-                ForEach(0..<4) { i in
-                    HStack {
-                        Text(units[i]).frame(width: 100, alignment: .leading)
-                        Slider(value: $store.profile.unitTrims[i], in: -12...12, step: 0.5)
-                            .accessibilityLabel("\(units[i]) Pegelabgleich")
-                        Text(String(format: "%+.1f dB", store.profile.unitTrims[i])).monospacedDigit().frame(width: 75, alignment: .trailing)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Instrumente ausbalancieren").font(.title2.bold())
+                    Text("Dauerhafter Pegelabgleich zusätzlich zu den Lautstärkereglern im Rack. Änderungen sind sofort hörbar.").foregroundStyle(.secondary)
+                    ForEach(0..<4) { i in
+                        HStack {
+                            Text(units[i]).frame(width: 110, alignment: .leading)
+                            Slider(value: $store.profile.unitTrims[i], in: -12...12, step: 0.5)
+                                .accessibilityLabel("\(units[i]) Pegelabgleich")
+                            Text(String(format: "%+.1f dB", store.profile.unitTrims[i])).monospacedDigit().frame(width: 75, alignment: .trailing)
+                        }
                     }
-                }
-                Text("Die Drum 1 startet mit +3 dB. Der Ausgangsschutz bleibt aktiv; bei hoher Summe begrenzt er den Gesamtpegel.").font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    Button("Alle neutral (0 dB)") { store.profile.unitTrims = [0, 0, 0, 0] }
-                    Button("Standardabgleich") { store.profile.unitTrims = SettingsProfile().unitTrims }
-                }
-                Spacer()
-            }.padding(24).tabItem { Label("Pegel", systemImage: "slider.horizontal.3") }
+                    Divider().padding(.vertical, 4)
+                    Text("Synth-Engines ausbalancieren").font(.headline)
+                    Text("Individuelle Lautstärke pro Synth-Engine (-12 dB bis +12 dB), wirksam auf beiden Synth-Spuren.").font(.caption).foregroundStyle(.secondary)
+                    ForEach(Array(SynthEngineKind.allCases.enumerated()), id: \.offset) { i, kind in
+                        HStack {
+                            Text(kind.title).frame(width: 110, alignment: .leading)
+                            Slider(value: $store.profile.engineTrims[i], in: -12...12, step: 0.5)
+                                .accessibilityLabel("\(kind.title) Engine-Pegel")
+                            Text(String(format: "%+.1f dB", store.profile.engineTrims[i])).monospacedDigit().frame(width: 75, alignment: .trailing)
+                        }
+                    }
+                    Text("Die Drum 1 startet mit +3 dB. Der Ausgangsschutz bleibt aktiv; bei hoher Summe begrenzt er den Gesamtpegel.").font(.caption).foregroundStyle(.secondary)
+                    HStack {
+                        Button("Alle neutral (0 dB)") {
+                            store.profile.unitTrims = [0, 0, 0, 0]
+                            store.profile.engineTrims = Array(repeating: 0, count: 6)
+                        }
+                        Button("Standardabgleich") {
+                            store.profile.unitTrims = SettingsProfile().unitTrims
+                            store.profile.engineTrims = SettingsProfile().engineTrims
+                        }
+                    }
+                }.padding(24)
+            }.tabItem { Label("Pegel", systemImage: "slider.horizontal.3") }
             VStack(alignment: .leading, spacing: 14) {
                 Text("303-Bedienbereiche").font(.title2.bold())
                 Text("Grenzen für beide Acid Bass. Angaben in Prozent des normierten Reglerwegs; die bestehenden Klangkennlinien bleiben erhalten. Aktuelle Werte werden auf den Bereich begrenzt.").foregroundStyle(.secondary)

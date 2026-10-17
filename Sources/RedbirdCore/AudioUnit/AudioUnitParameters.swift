@@ -3,7 +3,10 @@ import AudioToolbox
 extension ParameterID {
     /// Public automation addresses remain compatible with native control IDs.
     public var audioUnitAddress: AUParameterAddress {
-        controlAddress.map(UInt64.init) ?? UInt64(0x7000 + rawValue - ParameterID.trim303One.rawValue)
+        if rawValue >= ParameterID.trimEngine303.rawValue && rawValue <= ParameterID.trimEngineWavetable.rawValue {
+            return UInt64(0x7010 + rawValue - ParameterID.trimEngine303.rawValue)
+        }
+        return controlAddress.map(UInt64.init) ?? UInt64(0x7000 + rawValue - ParameterID.trim303One.rawValue)
     }
     var isExclusiveRoute: Bool {
         switch self {
@@ -38,7 +41,9 @@ extension ParameterID {
     var auRange: ClosedRange<Float> {
         switch self {
         case .tempo: return 20...240
-        case .trim303One, .trim303Two, .trim808, .trim909: return -12...12
+        case .trim303One, .trim303Two, .trim808, .trim909,
+             .trimEngine303, .trimEngineMini3, .trimEngineJunoDCO,
+             .trimEngineSupersaw, .trimEngineFM2, .trimEngineWavetable: return -12...12
         case .fxDelaySteps: return 1...16
         case .fxPcfPattern: return 0...54
         case .s1Engine, .s2Engine: return 0...5

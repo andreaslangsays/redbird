@@ -165,6 +165,71 @@ import RedbirdCore
         state.engineKind = .tb303
         XCTAssertEqual(try pixels(), original, "The original title must be restored")
     }
+    func testEngineTrimKnobUpdatesVisualStateAcrossAllEngines() throws {
+        let host = AudioEngine(startDevice: false, startPolling: false)
+        defer { host.shutdown() }
+        let root = RackSynthPanel(engine: host, state: host.synth1State, playback: host.playbackIndicators[0], initiallyExpanded: false)
+            .environmentObject(RackMIDILearnSession())
+        let view = NSHostingView(rootView: root)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: RackDesignLayout.instrumentsWidth, height: RackDesignLayout.synthPanelHeight(expanded: false)), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = view; window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        func pixels() throws -> Data {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            view.layoutSubtreeIfNeeded()
+            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            return Data(bytes: try XCTUnwrap(bitmap.bitmapData), count: bitmap.bytesPerRow * bitmap.pixelsHigh)
+        }
+        for kind in SynthEngineKind.allCases {
+            host.synth1State.engineKind = kind
+            render(host)
+            host.pollTelemetry()
+            let baseline = try pixels()
+            host.setEngineTrim(kind, db: 7.5)
+            let boosted = try pixels()
+            XCTAssertNotEqual(boosted, baseline, "ENG PEGEL knob must visually update when \(kind) trim changes")
+            host.setEngineTrim(kind, db: 0)
+            let restored = try pixels()
+            XCTAssertEqual(restored, baseline, "ENG PEGEL knob must restore visual state for \(kind)")
+        }
+    }
+    func testPreviewNoteWhilePlayingFreePatternReleasesCleanly() throws {
+        let host = AudioEngine(startDevice: false, startPolling: false)
+        defer { host.shutdown() }
+        host.synth1State.engineKind = .junoDCO
+        host.synth1State.release = 0.05
+        host.synth1State.clearCurrentPattern()
+        host.tr808State.clearCurrentPattern()
+        host.tr909State.clearCurrentPattern()
+        host.synth2State.isMixOn = false
+        host.tr808State.isMixOn = false
+        host.tr909State.isMixOn = false
+        _ = host.synth1State.insertFreeNote(midiNote: 60, startBeat: 3.0, durationBeats: 0.25)
+        host.clock.isPlaying = true
+        render(host)
+
+        // Trigger preview while sequencer is playing in free mode (simulating drawing a note at beat 0)
+        host.previewNote(unit: 1, midiNote: 64)
+        var left = [Float](repeating: 0, count: 512), right = left
+        var activeEnergy = 0.0
+        for _ in 0..<10 {
+            host.renderOffline(frameCount: 512, left: &left, right: &right)
+            activeEnergy += left.reduce(0.0) { $0 + Double($1 * $1) }
+        }
+        XCTAssertGreaterThan(activeEnergy, 1e-3, "Preview note must sound initially while playing")
+
+        // Advance past the 0.22s preview window + short release (total ~0.55s < beat 3.0)
+        for _ in 0..<40 {
+            host.renderOffline(frameCount: 512, left: &left, right: &right)
+        }
+        var tailEnergy = 0.0
+        for _ in 0..<8 {
+            host.renderOffline(frameCount: 512, left: &left, right: &right)
+            tailEnergy += left.reduce(0.0) { $0 + Double($1 * $1) }
+        }
+        XCTAssertLessThan(tailEnergy, 1e-6, "Previewed note drawn during playback must release after ~0.22s instead of hanging")
+    }
     private func render(_ host: AudioEngine) {
         var left = [Float](repeating: 0, count: 64), right = left
         host.renderOffline(frameCount: 64, left: &left, right: &right)

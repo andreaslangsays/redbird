@@ -99,8 +99,8 @@ final class AlternativeRackAdapter {
         let base=sampleRate*60/(bpm*4)
         var peakL:Float=0,peakR:Float=0
         for frame in 0..<frameCount {
-            if preview1>0 { preview1-=1;if preview1==0 && !playing { engine.noteOff(unit:0) } }
-            if preview2>0 { preview2-=1;if preview2==0 && !playing { engine.noteOff(unit:1) } }
+            if preview1>0 { preview1-=1;if preview1==0 && (!playing || gate1==0) { engine.noteOff(unit:0) } }
+            if preview2>0 { preview2-=1;if preview2==0 && (!playing || gate2==0) { engine.noteOff(unit:1) } }
             for i in 0..<12 where flam[i].remaining>0 {
                 flam[i].remaining-=1
                 if flam[i].remaining==0 { engine.apply(DSPEvent(kind:.drum,unit:3,value:flam[i].velocity,note:flam[i].instrument,flags:1)) }

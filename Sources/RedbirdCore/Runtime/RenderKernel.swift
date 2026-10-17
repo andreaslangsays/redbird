@@ -360,7 +360,10 @@ public final class RenderKernel {
         case .fxCompThres: fxState.compThres = v
         case .tempo: bpm = max(minimumBPM, min(maximumBPM, Double(v))); samplesPerStepBase = sampleRate * 60 / (bpm * 4)
         case .shuffle: shuffle = v
-        case .trim303One, .trim303Two, .trim808, .trim909, .s1Engine, .s1Attack, .s1Release, .s1Sustain, .s1Shape, .s1Spread, .s1Motion, .s2Engine, .s2Attack, .s2Release, .s2Sustain, .s2Shape, .s2Spread, .s2Motion: break
+        case .trim303One, .trim303Two, .trim808, .trim909,
+             .trimEngine303, .trimEngineMini3, .trimEngineJunoDCO, .trimEngineSupersaw, .trimEngineFM2, .trimEngineWavetable,
+             .s1Engine, .s1Attack, .s1Release, .s1Sustain, .s1Shape, .s1Spread, .s1Motion,
+             .s2Engine, .s2Attack, .s2Release, .s2Sustain, .s2Shape, .s2Spread, .s2Motion: break
         }
         alternative?.setParameter(id,value:id == .tempo ? Float(bpm) : v)
         cxxAdapter?.setParameter(id, value: id == .tempo ? Float(bpm) : v)
@@ -422,8 +425,8 @@ public final class RenderKernel {
         let baseSamples = max(100.0, samplesPerStepBase)
         
         for frame in 0..<frameCount {
-            if previewRemaining1 > 0 { previewRemaining1 -= 1; if previewRemaining1 == 0 && !isPlaying { synth1.noteOff() } }
-            if previewRemaining2 > 0 { previewRemaining2 -= 1; if previewRemaining2 == 0 && !isPlaying { synth2.noteOff() } }
+            if previewRemaining1 > 0 { previewRemaining1 -= 1; if previewRemaining1 == 0 && (!isPlaying || !isNoteGated1) { synth1.noteOff() } }
+            if previewRemaining2 > 0 { previewRemaining2 -= 1; if previewRemaining2 == 0 && (!isPlaying || !isNoteGated2) { synth2.noteOff() } }
             if isPlaying {
                 let isOddStep = (internalStepIndex % 2) != 0
                 let shuffleOffset = isOddStep ? (Double(shuffle) * 0.33 * baseSamples) : 0.0

@@ -844,6 +844,9 @@ struct RedbirdNativeEngine {
     // Keep the existing DSP fields at their original offsets.
     redbird::SynthScopeCapture scope[2];
     redbird::WarmDistortion dist_filter[4];
+    float engine_trim_db[6]{};
+    float engine_trim_gain[6]{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
+    float engine_trim_target[6]{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
 
 
 };
@@ -915,13 +918,38 @@ void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id
     if((param_id>=0x7100&&param_id<=0x7106)||(param_id>=0x7200&&param_id<=0x7206)){
         int unit=param_id>=0x7200?1:0, index=param_id-(unit?0x7200:0x7100);
         auto& synth=engine->synth[unit];
-        if(index==0){int mode=std::clamp(int(std::round(value)),0,5);if(mode!=synth.mode){engine->scope[unit].reset();synth.reset();synth.mode=mode;engine->synth_fade_from_l[unit]=engine->synth_last_l[unit];engine->synth_fade_from_r[unit]=engine->synth_last_r[unit];engine->synth_transition[unit]=1;if(engine->bass[unit].gated)synth.note_on(engine->bass[unit].current_note,engine->bass[unit].velocity,false,false);}}
+        auto& bass=engine->bass[unit];
+        if(index==0){
+            int mode=std::clamp(int(std::round(value)),0,5);
+            if(mode!=synth.mode){
+                synth.set_common(0, bass.param_tune);
+                synth.set_common(1, bass.param_cutoff);
+                synth.set_common(2, bass.param_resonance);
+                synth.set_common(3, bass.param_env_mod);
+                synth.set_common(4, bass.param_decay);
+                synth.set_common(5, bass.param_accent);
+                synth.waveform = bass.param_waveform;
+                engine->scope[unit].reset();
+                synth.reset();
+                synth.mode=mode;
+                engine->synth_fade_from_l[unit]=engine->synth_last_l[unit];
+                engine->synth_fade_from_r[unit]=engine->synth_last_r[unit];
+                engine->synth_transition[unit]=1;
+                if(bass.gated)synth.note_on(bass.current_note,bass.velocity,false,false);
+            }
+        }
         else synth.set_extra(index-1,std::clamp(value,0.f,1.f));return;
     }
     if (param_id >= 0x7000 && param_id <= 0x7003) {
         auto& unit = engine->units[param_id - 0x7000];
         unit.trim_db = std::max(-12.0f, std::min(12.0f, value));
         unit.trim_target = std::pow(10.0f, unit.trim_db / 20.0f);
+        return;
+    }
+    if (param_id >= 0x7010 && param_id <= 0x7015) {
+        int idx = static_cast<int>(param_id - 0x7010);
+        engine->engine_trim_db[idx] = std::max(-12.0f, std::min(12.0f, value));
+        engine->engine_trim_target[idx] = std::pow(10.0f, engine->engine_trim_db[idx] / 20.0f);
         return;
     }
 
@@ -931,13 +959,13 @@ void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id
 
     switch (param_id) {
         // --- Synth 1 (0x1000) ---
-        case 0x1000: engine->bass[0].set_tune(cl01()); break;
-        case 0x1001: engine->bass[0].set_cutoff(cl01()); break;
-        case 0x1002: engine->bass[0].param_resonance = cl01(); break;
-        case 0x1003: engine->bass[0].set_env_mod(cl01()); break;
-        case 0x1004: engine->bass[0].param_decay = cl01(); engine->bass[0].update_decays(); break;
-        case 0x1005: engine->bass[0].set_accent(cl01()); break;
-        case 0x1006: engine->bass[0].param_waveform = (value > 0.5f) ? 1 : 0; break;
+        case 0x1000: engine->bass[0].set_tune(cl01()); engine->synth[0].set_common(0, cl01()); break;
+        case 0x1001: engine->bass[0].set_cutoff(cl01()); engine->synth[0].set_common(1, cl01()); break;
+        case 0x1002: engine->bass[0].param_resonance = cl01(); engine->synth[0].set_common(2, cl01()); break;
+        case 0x1003: engine->bass[0].set_env_mod(cl01()); engine->synth[0].set_common(3, cl01()); break;
+        case 0x1004: engine->bass[0].param_decay = cl01(); engine->bass[0].update_decays(); engine->synth[0].set_common(4, cl01()); break;
+        case 0x1005: engine->bass[0].set_accent(cl01()); engine->synth[0].set_common(5, cl01()); break;
+        case 0x1006: engine->bass[0].param_waveform = (value > 0.5f) ? 1 : 0; engine->synth[0].waveform = engine->bass[0].param_waveform; break;
         case 0x1007: engine->units[0].volume = cl01(); break;
         case 0x1008: engine->units[0].pan = cl01(); break;
         case 0x1009: engine->units[0].delay_send = cl01(); break;
@@ -947,13 +975,13 @@ void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id
         case 0x100d: engine->units[0].comp_on = bval(); break;
 
         // --- Synth 2 (0x2000) ---
-        case 0x2000: engine->bass[1].set_tune(cl01()); break;
-        case 0x2001: engine->bass[1].set_cutoff(cl01()); break;
-        case 0x2002: engine->bass[1].param_resonance = cl01(); break;
-        case 0x2003: engine->bass[1].set_env_mod(cl01()); break;
-        case 0x2004: engine->bass[1].param_decay = cl01(); engine->bass[1].update_decays(); break;
-        case 0x2005: engine->bass[1].set_accent(cl01()); break;
-        case 0x2006: engine->bass[1].param_waveform = (value > 0.5f) ? 1 : 0; break;
+        case 0x2000: engine->bass[1].set_tune(cl01()); engine->synth[1].set_common(0, cl01()); break;
+        case 0x2001: engine->bass[1].set_cutoff(cl01()); engine->synth[1].set_common(1, cl01()); break;
+        case 0x2002: engine->bass[1].param_resonance = cl01(); engine->synth[1].set_common(2, cl01()); break;
+        case 0x2003: engine->bass[1].set_env_mod(cl01()); engine->synth[1].set_common(3, cl01()); break;
+        case 0x2004: engine->bass[1].param_decay = cl01(); engine->bass[1].update_decays(); engine->synth[1].set_common(4, cl01()); break;
+        case 0x2005: engine->bass[1].set_accent(cl01()); engine->synth[1].set_common(5, cl01()); break;
+        case 0x2006: engine->bass[1].param_waveform = (value > 0.5f) ? 1 : 0; engine->synth[1].waveform = engine->bass[1].param_waveform; break;
         case 0x2007: engine->units[1].volume = cl01(); break;
         case 0x2008: engine->units[1].pan = cl01(); break;
         case 0x2009: engine->units[1].delay_send = cl01(); break;
@@ -1067,6 +1095,7 @@ void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id
 float redbird_engine_get_parameter(RedbirdNativeEngine* engine, uint32_t param_id) {
     if(engine&&((param_id>=0x7100&&param_id<=0x7106)||(param_id>=0x7200&&param_id<=0x7206))){int unit=param_id>=0x7200?1:0,index=param_id-(unit?0x7200:0x7100);return index==0?float(engine->synth[unit].mode):engine->synth[unit].get_extra(index-1);}
     if (engine && param_id >= 0x7000 && param_id <= 0x7003) return engine->units[param_id - 0x7000].trim_db;
+    if (engine && param_id >= 0x7010 && param_id <= 0x7015) return engine->engine_trim_db[param_id - 0x7010];
     if (!engine) return 0.0f;
     switch (param_id) {
         // --- Synth 1 (0x1000) ---
@@ -1387,6 +1416,10 @@ static inline void process_sample_multibus(
     float unit_ch_l[4]{}, unit_ch_r[4]{};
     float dry_gain_l[4]{}, dry_gain_r[4]{};
 
+    for (int m = 0; m < 6; ++m) {
+        engine->engine_trim_gain[m] += (engine->engine_trim_target[m] - engine->engine_trim_gain[m]) * engine->trim_smoothing;
+    }
+
     for (int u = 0; u < 4; ++u) {
         float val = raw_l[u], val_r = raw_r[u];
         engine->dist_filter[u].process(val, val_r, engine->dist_enabled && engine->units[u].dist_on,
@@ -1407,7 +1440,8 @@ static inline void process_sample_multibus(
 
         auto& unit = engine->units[u];
         unit.trim_gain += (unit.trim_target - unit.trim_gain) * engine->trim_smoothing;
-        float fader = unit.trim_gain * engine->units[u].volume * (engine->units[u].mix_on ? 1.0f : 0.0f);
+        const float engine_trim = (u < 2) ? engine->engine_trim_gain[std::clamp(engine->synth[u].mode, 0, 5)] : 1.0f;
+        float fader = unit.trim_gain * engine_trim * engine->units[u].volume * (engine->units[u].mix_on ? 1.0f : 0.0f);
         dry_gain_l[u] = gain * std::min(1.0f, 2.0f * (1.0f - pan)) * fader;
         dry_gain_r[u] = gain * std::min(1.0f, 2.0f * pan) * fader;
         left_ch *= fader;

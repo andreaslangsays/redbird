@@ -44,6 +44,8 @@ final class CxxDirectAdapter {
     private var live1 = -1, live2 = -1
     private var preview1 = 0
     private var preview2 = 0
+    private var previewToken1: UInt64 = 0
+    private var previewToken2: UInt64 = 0
     private var flam: UnsafeMutablePointer<CxxPendingFlam>
     private let leftBusPointers: UnsafeMutablePointer<UnsafeMutablePointer<Float>?>
     private let rightBusPointers: UnsafeMutablePointer<UnsafeMutablePointer<Float>?>
@@ -108,6 +110,10 @@ final class CxxDirectAdapter {
             redbird_engine_set_parameter(engine, 0x7000 + id.rawValue - ParameterID.trim303One.rawValue, value)
             return
         }
+        if id.rawValue >= ParameterID.trimEngine303.rawValue && id.rawValue <= ParameterID.trimEngineWavetable.rawValue {
+            redbird_engine_set_parameter(engine, 0x7010 + id.rawValue - ParameterID.trimEngine303.rawValue, value)
+            return
+        }
         guard let param = id.nativeParameter else { return }
         redbird_engine_set_parameter(engine, UInt32(param.rawValue), value)
         switch id {
@@ -164,6 +170,8 @@ final class CxxDirectAdapter {
         for i in unit*128..<(unit+1)*128 { liveTokens[i] = 0 }
         // Release incompatible ownership before changing mode. The native setter
         // retains its short output transition, but cannot transfer a held gate.
+        if unit == 0, previewToken1 != 0 { redbird_engine_note_off_synth(engine, 0, previewToken1); previewToken1 = 0 }
+        if unit == 1, previewToken2 != 0 { redbird_engine_note_off_synth(engine, 1, previewToken2); previewToken2 = 0 }
         redbird_engine_note_off_bass(engine, Int32(unit), 0)
         if unit == 0 { gate1 = 0; preview1 = 0; live1 = -1 }
         else { gate2 = 0; preview2 = 0; live2 = -1 }
@@ -188,6 +196,10 @@ final class CxxDirectAdapter {
         gate2 = 0
         preview1 = 0
         preview2 = 0
+        previewToken1 = 0
+        previewToken2 = 0
+        free303One = 0
+        free303Two = 0
         live1 = -1; live2 = -1
         for i in 0..<12 { flam[i] = CxxPendingFlam() }
     }
@@ -204,7 +216,19 @@ final class CxxDirectAdapter {
     
     func preview(unit: UInt8, note: UInt8, accent: Bool) {
         if unit == 0 ? live1 >= 0 : live2 >= 0 { return }
-        redbird_engine_trigger_bass(engine, Int32(unit), note, 1.0, accent, false)
+        if unit == 0, previewToken1 != 0 {
+            redbird_engine_note_off_synth(engine, 0, previewToken1)
+            previewToken1 = 0
+        } else if unit == 1, previewToken2 != 0 {
+            redbird_engine_note_off_synth(engine, 1, previewToken2)
+            previewToken2 = 0
+        }
+        if activeEngine(unit: Int(unit)) != .tb303 {
+            let token = redbird_engine_note_on_synth(engine, Int32(unit), note, 1.0, accent, 0)
+            if unit == 0 { previewToken1 = token } else { previewToken2 = token }
+        } else {
+            redbird_engine_trigger_bass(engine, Int32(unit), note, 1.0, accent, false)
+        }
         if unit == 0 {
             preview1 = Int(sampleRate * 0.22)
         } else {
@@ -264,8 +288,8 @@ final class CxxDirectAdapter {
         if unit < 2 {
             liveTokens.advanced(by: unit*128).update(repeating: 0, count: 128)
             synthScheduler.clearTokens(unit: unit)
-            if unit == 0 { live1 = -1; gate1 = 0; preview1 = 0 }
-            else { live2 = -1; gate2 = 0; preview2 = 0 }
+            if unit == 0 { live1 = -1; gate1 = 0; preview1 = 0; previewToken1 = 0; free303One = 0 }
+            else { live2 = -1; gate2 = 0; preview2 = 0; previewToken2 = 0; free303Two = 0 }
         } else if unit == 3 { for i in 0..<12 { flam[i] = CxxPendingFlam() } }
     }
     func livePanic() {
@@ -273,6 +297,7 @@ final class CxxDirectAdapter {
         liveTokens.update(repeating: 0, count: 256)
         for unit in 0..<2 { synthScheduler.clearTokens(unit: unit) }
         live1 = -1; live2 = -1; gate1 = 0; gate2 = 0; preview1 = 0; preview2 = 0
+        previewToken1 = 0; previewToken2 = 0; free303One = 0; free303Two = 0
         for i in 0..<12 { flam[i] = CxxPendingFlam() }
     }
     private func triggerDrums(unit: UInt8, pattern: UnsafePointer<RTPattern>, patternStep: Int) {
@@ -359,6 +384,7 @@ final class CxxDirectAdapter {
             guard let event = synthScheduler.popNextEvent(unit: unit) else { break }
             switch event.kind {
             case .noteOff:
+                let boundToken = synthScheduler.takeToken(unit: unit, noteID: event.noteID)
                 if activeEngine(unit: unit) == .tb303 {
                     if (unit == 0 ? free303One : free303Two) == event.noteID {
                         redbird_engine_note_off_bass(engine, Int32(unit), 0)
@@ -366,7 +392,7 @@ final class CxxDirectAdapter {
                     }
                     continue
                 }
-                redbird_engine_note_off_synth(engine, Int32(unit), synthScheduler.token(unit: unit, noteID: event.noteID) ?? 0)
+                redbird_engine_note_off_synth(engine, Int32(unit), boundToken ?? 0)
             case .loopEnd:
                 patternPlayback.beginLoop(unit: UInt32(unit))
                 startSynthStep(unit: unit, beat: event.beat, rack: rack, bpm: bpm, shuffle: shuffle)
@@ -389,10 +415,19 @@ final class CxxDirectAdapter {
     }
 
     private func refreshFreePatterns(rack: UnsafePointer<RTRackSnapshot>) {
-        for unit in 0..<2 where synthCursors[unit].initialized && synthCursors[unit].free {
+        for unit in 0..<2 where synthCursors[unit].initialized {
             let p = rt_pattern(rack, UInt32(unit), synthCursors[unit].patternID)!
             guard p.pointee.revision != synthCursors[unit].revision else { continue }
             let payload = rt_synth_pattern(rack, UInt32(unit), synthCursors[unit].patternID)!
+            let isFree = (activeEngine(unit: unit) != .tb303 || p.pointee.freeMode != 0) && payload.pointee.hasFreeNotes != 0
+            if !synthCursors[unit].free {
+                synthCursors[unit].revision = p.pointee.revision
+                guard isFree else { continue }
+                redbird_engine_note_off_bass(engine, Int32(unit), 0)
+                if unit == 0 { gate1 = 0; free303One = 0 } else { gate2 = 0; free303Two = 0 }
+                synthCursors[unit].free = true
+                synthCursors[unit].stepBeats = p.pointee.triplet != 0 ? 1.0/6.0 : 0.25
+            }
             let now = synthClock.musicalBeat(shuffle: currentShuffle)
             let duration = p.pointee.durationBeats > 0 ? p.pointee.durationBeats : Double(p.pointee.length) * synthCursors[unit].stepBeats
             var elapsed = max(0, now - synthCursors[unit].startBeat)
@@ -401,8 +436,10 @@ final class CxxDirectAdapter {
             synthScheduler.replacePattern(unit: unit, pattern: payload, startBeat: synthCursors[unit].startBeat, durationBeats: duration, elapsed: elapsed) { token in
                 redbird_engine_note_off_synth(engine, Int32(unit), token)
                 if activeEngine(unit: unit) == .tb303 {
-                    redbird_engine_note_off_bass(engine, Int32(unit), 0)
-                    if unit == 0 { free303One = 0 } else { free303Two = 0 }
+                    if (unit == 0 ? UInt64(free303One) : UInt64(free303Two)) == token {
+                        redbird_engine_note_off_bass(engine, Int32(unit), 0)
+                        if unit == 0 { free303One = 0 } else { free303Two = 0 }
+                    }
                 }
             }
             if payload.pointee.hasFreeNotes == 0 || (activeEngine(unit: unit) == .tb303 && (p.pointee.freeMode == 0 || payload.pointee.noteCount == 0)) {
@@ -452,7 +489,7 @@ final class CxxDirectAdapter {
                     if let beat = nextSynthBeat(unit: unit), synthClock.samplesUntil(beat: beat, bpm: bpm, sampleRate: sampleRate, shuffle: shuffle) == 0 { synthDue = true }
                 }
             }
-            var eventDue = reachedNow || synthDue || tickDue || (!running && (preview1 == 1 || preview2 == 1)) ||
+            var eventDue = reachedNow || synthDue || tickDue || (preview1 == 1 || preview2 == 1) ||
                 (running && !tickDue && (gate1 == 1 || gate2 == 1))
             if !eventDue {
                 for i in 0..<12 where flam[i].remaining == 1 { eventDue = true; break }
@@ -467,11 +504,25 @@ final class CxxDirectAdapter {
             }
             if preview1 > 0 {
                 preview1 -= 1
-                if preview1 == 0 && !running { redbird_engine_note_off_bass(engine, 0, 0) }
+                if preview1 == 0 {
+                    if previewToken1 != 0 {
+                        redbird_engine_note_off_synth(engine, 0, previewToken1)
+                        previewToken1 = 0
+                    } else if !running || (synthCursors[0].free ? free303One == 0 : gate1 == 0) {
+                        redbird_engine_note_off_bass(engine, 0, 0)
+                    }
+                }
             }
             if preview2 > 0 {
                 preview2 -= 1
-                if preview2 == 0 && !running { redbird_engine_note_off_bass(engine, 1, 0) }
+                if preview2 == 0 {
+                    if previewToken2 != 0 {
+                        redbird_engine_note_off_synth(engine, 1, previewToken2)
+                        previewToken2 = 0
+                    } else if !running || (synthCursors[1].free ? free303Two == 0 : gate2 == 0) {
+                        redbird_engine_note_off_bass(engine, 1, 0)
+                    }
+                }
             }
             for i in 0..<12 where flam[i].remaining > 0 {
                 flam[i].remaining -= 1

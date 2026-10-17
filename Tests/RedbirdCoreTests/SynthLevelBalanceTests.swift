@@ -74,4 +74,169 @@ final class SynthLevelBalanceTests: XCTestCase {
         }
     }
 
+    func testPerEngineVolumeTrimsIndependentlyScaleEachSynthEngine() throws {
+        let rate = 48000.0
+        for mode in 0...5 {
+            func renderWithTrim(_ db: Float, targetMode: Int) throws -> Double {
+                let e = try XCTUnwrap(redbird_engine_create(rate, 512))
+                defer { redbird_engine_destroy(e) }
+                redbird_engine_set_parameter(e, 0x7100, Float(mode))
+                redbird_engine_set_parameter(e, UInt32(0x7010 + targetMode), db)
+                // Warm up 50ms in silence so trim smoothing settles
+                var left = [Float](repeating: 0, count: 512), right = left
+                for _ in 0..<6 {
+                    redbird_engine_render(e, 512, &left, &right)
+                }
+                redbird_engine_trigger_bass(e, 0, 48, 1, false, false)
+                var energy = 0.0, count = 0
+                for _ in 0..<16 {
+                    redbird_engine_render(e, 512, &left, &right)
+                    for i in 0..<512 {
+                        energy += (Double(left[i]) * Double(left[i]) + Double(right[i]) * Double(right[i])) * 0.5
+                        count += 1
+                    }
+                }
+                return sqrt(energy / Double(count))
+            }
+            let minus6 = try renderWithTrim(-6, targetMode: mode)
+            let zero = try renderWithTrim(0, targetMode: mode)
+            let plus6 = try renderWithTrim(6, targetMode: mode)
+            let otherMode = (mode + 1) % 6
+            let otherTrimmed = try renderWithTrim(-12, targetMode: otherMode)
+
+            let diffDown = 20 * log10(zero / minus6)
+            let diffUp = 20 * log10(plus6 / zero)
+            XCTAssertEqual(Float(redbird_engine_get_parameter(try XCTUnwrap(redbird_engine_create(rate, 64)), UInt32(0x7010 + mode))), 0, accuracy: 0.001)
+            XCTAssertGreaterThan(diffDown, 5.5, "Engine \(mode) -6 dB trim must attenuate by ~6 dB")
+            XCTAssertLessThan(diffDown, 6.5, "Engine \(mode) -6 dB trim must attenuate by ~6 dB")
+            XCTAssertGreaterThan(diffUp, 4.5, "Engine \(mode) +6 dB trim must boost level")
+            XCTAssertEqual(otherTrimmed, zero, accuracy: 1e-6, "Trimming engine \(otherMode) must not affect engine \(mode)")
+        }
+    }
+
+    func testModernSynthFilterEnvelopeAndControlsRespondAcrossAllEngines() throws {
+        let rate = 48000.0
+        for mode in 1...5 {
+            func renderStats(configure: (OpaquePointer) -> Void) throws -> (rms: Double, hfRms: Double, lateRms: Double, sideRms: Double) {
+                let e = try XCTUnwrap(redbird_engine_create(rate, 512))
+                defer { redbird_engine_destroy(e) }
+                redbird_engine_set_parameter(e, 0x7100, Float(mode))
+                configure(e)
+                redbird_engine_trigger_bass(e, 0, 48, 1, false, false)
+                var left = [Float](repeating: 0, count: 512), right = left
+                var energy = 0.0, hfEnergy = 0.0, lateEnergy = 0.0, sideEnergy = 0.0
+                var count = 0, lateCount = 0
+                var prevL = 0.0
+                for block in 0..<24 {
+                    redbird_engine_render(e, 512, &left, &right)
+                    for i in 0..<512 {
+                        let l = Double(left[i]), r = Double(right[i])
+                        let m = 0.5 * (l + r), s = 0.5 * (l - r)
+                        let d = l - prevL
+                        prevL = l
+                        energy += 0.5 * (l * l + r * r)
+                        hfEnergy += d * d
+                        sideEnergy += s * s
+                        count += 1
+                        if block >= 12 {
+                            lateEnergy += m * m + s * s
+                            lateCount += 1
+                        }
+                    }
+                }
+                return (
+                    sqrt(energy / Double(count)),
+                    sqrt(hfEnergy / Double(count)),
+                    sqrt(lateEnergy / Double(lateCount)),
+                    sqrt(sideEnergy / Double(count))
+                )
+            }
+
+            // 1. Cutoff: low vs high must strongly change high-frequency energy
+            let lowCut = try renderStats { e in
+                redbird_engine_set_parameter(e, 0x1001, 0.12)
+                redbird_engine_set_parameter(e, 0x1003, 0.0)
+            }
+            let highCut = try renderStats { e in
+                redbird_engine_set_parameter(e, 0x1001, 0.88)
+                redbird_engine_set_parameter(e, 0x1003, 0.0)
+            }
+            XCTAssertGreaterThan(highCut.hfRms, lowCut.hfRms * 2.5, "Cutoff must strongly brighten engine \(mode)")
+
+            // 2. Env Mod: 0 vs 1 at low base cutoff must strongly increase brightness
+            let envOff = try renderStats { e in
+                redbird_engine_set_parameter(e, 0x1001, 0.15)
+                redbird_engine_set_parameter(e, 0x1003, 0.0)
+            }
+            let envOn = try renderStats { e in
+                redbird_engine_set_parameter(e, 0x1001, 0.15)
+                redbird_engine_set_parameter(e, 0x1003, 1.0)
+            }
+            XCTAssertGreaterThan(envOn.hfRms, envOff.hfRms * 1.8, "Env Mod must open the filter on engine \(mode)")
+
+            // 3. Sustain + Decay: low sustain with short decay must decay much lower than high sustain
+            let lowSus = try renderStats { e in
+                redbird_engine_set_parameter(e, 0x1004, 0.1)
+                redbird_engine_set_parameter(e, 0x7103, 0.05)
+            }
+            let highSus = try renderStats { e in
+                redbird_engine_set_parameter(e, 0x1004, 0.1)
+                redbird_engine_set_parameter(e, 0x7103, 0.95)
+            }
+            XCTAssertGreaterThan(highSus.lateRms, lowSus.lateRms * 4.0, "Sustain + short Decay must shape held level on engine \(mode)")
+
+            // 4. Voice Level (0x1005): 0 is silent, 1 is much louder than 0.15
+            let silentVoice = try renderStats { e in redbird_engine_set_parameter(e, 0x1005, 0.0) }
+            let quietVoice = try renderStats { e in redbird_engine_set_parameter(e, 0x1005, 0.15) }
+            let loudVoice = try renderStats { e in redbird_engine_set_parameter(e, 0x1005, 1.0) }
+            XCTAssertLessThan(silentVoice.rms, 1e-6, "Voice Level 0 must silence engine \(mode)")
+            XCTAssertGreaterThan(loudVoice.rms, quietVoice.rms * 5.0, "Voice Level must have wide dynamic range on engine \(mode)")
+
+            // 5. Stereo controls on stereo-capable engines (Juno Chorus=2, Supersaw=3)
+            if mode == 2 || mode == 3 {
+                let mono = try renderStats { e in
+                    redbird_engine_set_parameter(e, 0x7105, 0.0)
+                    redbird_engine_set_parameter(e, 0x7106, 0.0)
+                }
+                let wide = try renderStats { e in
+                    redbird_engine_set_parameter(e, 0x7105, 1.0)
+                    redbird_engine_set_parameter(e, 0x7106, 1.0)
+                }
+                XCTAssertGreaterThan(wide.sideRms, mono.sideRms + 0.005, "Stereo spread/chorus must widen engine \(mode)")
+            }
+
+            // 6. Engine-specific SHAPE (0x7104), SPREAD (0x7105), MOTION (0x7106) controls must audibly change the signal
+            for extraParam: UInt32 in [0x7104, 0x7105, 0x7106] {
+                let eLow = try XCTUnwrap(redbird_engine_create(rate, 512))
+                let eHigh = try XCTUnwrap(redbird_engine_create(rate, 512))
+                defer { redbird_engine_destroy(eLow); redbird_engine_destroy(eHigh) }
+                for e in [eLow, eHigh] {
+                    redbird_engine_set_parameter(e, 0x7100, Float(mode))
+                    redbird_engine_set_parameter(e, 0x1001, 0.8)
+                    if mode == 5 && extraParam == 0x7106 {
+                        redbird_engine_set_parameter(e, 0x7104, 0.25)
+                    }
+                }
+                redbird_engine_set_parameter(eLow, extraParam, 0.0)
+                redbird_engine_set_parameter(eHigh, extraParam, 1.0)
+                redbird_engine_trigger_bass(eLow, 0, 48, 1, false, false)
+                redbird_engine_trigger_bass(eHigh, 0, 48, 1, false, false)
+                var l0 = [Float](repeating: 0, count: 512), r0 = l0
+                var l1 = [Float](repeating: 0, count: 512), r1 = l1
+                var diffEnergy = 0.0
+                for _ in 0..<12 {
+                    redbird_engine_render(eLow, 512, &l0, &r0)
+                    redbird_engine_render(eHigh, 512, &l1, &r1)
+                    for i in 0..<512 {
+                        let dl = Double(l1[i] - l0[i])
+                        let dr = Double(r1[i] - r0[i])
+                        diffEnergy += 0.5 * (dl * dl + dr * dr)
+                    }
+                }
+                let diffRms = sqrt(diffEnergy / Double(12 * 512))
+                XCTAssertGreaterThan(diffRms, 0.005, "Extra parameter \(String(format: "0x%04x", extraParam)) must audibly affect engine \(mode)")
+            }
+        }
+    }
+
 }

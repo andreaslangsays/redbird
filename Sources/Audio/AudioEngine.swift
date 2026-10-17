@@ -38,6 +38,8 @@ public final class VUMeterState: ObservableObject {
     @Published var documentTitle = "Untitled song"
     var documentURL: URL?
     private var settingsSubscription: AnyCancellable?
+    weak var settingsStore: SettingsStore?
+    let engineTrimsSubject = CurrentValueSubject<[Float], Never>(Array(repeating: 0, count: 6))
     var appliedSettings: SettingsProfile?
     weak var audioUnitHost: RackAudioUnit?
     var suppressAUParameterFeedback = false
@@ -73,6 +75,7 @@ public final class VUMeterState: ObservableObject {
     public init(startDevice: Bool = true, startPolling: Bool = true, sampleURLs: [Int: URL]? = nil, backend: SoundEngineBackend = .cxxDirect, settings: SettingsStore? = nil, audioUnit: RackAudioUnit? = nil) {
         let initialKernel = audioUnit?.kernel ?? RenderKernel(backend:backend)
         audioUnitHost = audioUnit
+        settingsStore = settings
         kernel = initialKernel;soundEngineBackend = backend
         pollingEnabled = startPolling
         controller = EngineController(mailbox: initialKernel.mailbox)
@@ -107,6 +110,28 @@ public final class VUMeterState: ObservableObject {
         adapter?.waitForCallbacks()
         if let sourceNode { engine.detach(sourceNode) }
     }
+    public func engineTrim(_ kind: SynthEngineKind) -> Float {
+        let trims = engineTrimsSubject.value
+        guard trims.indices.contains(kind.rawValue) else { return 0 }
+        return trims[kind.rawValue]
+    }
+    public func setEngineTrim(_ kind: SynthEngineKind, db: Float) {
+        guard db.isFinite else { return }
+        let clamped = max(-12, min(12, db))
+        let index = kind.rawValue
+        var current = engineTrimsSubject.value
+        guard current.indices.contains(index) else { return }
+        if current[index] != clamped {
+            current[index] = clamped
+            engineTrimsSubject.send(current)
+        }
+        controller.setParameter(ParameterID.engineTrimIDs[index], value: clamped)
+        if let settingsStore, settingsStore.profile.engineTrims.indices.contains(index) {
+            if settingsStore.profile.engineTrims[index] != clamped {
+                settingsStore.profile.engineTrims[index] = clamped
+            }
+        }
+    }
     func applySettings(_ profile: SettingsProfile) {
         guard profile.isValid else { return }
         publishUnitTrims(profile)
@@ -126,6 +151,13 @@ public final class VUMeterState: ObservableObject {
         let ids: [ParameterID] = [.trim303One, .trim303Two, .trim808, .trim909]
         for i in ids.indices where replacingOwner || appliedSettings?.unitTrims[i] != profile.unitTrims[i] {
             controller.setParameter(ids[i], value: profile.unitTrims[i])
+        }
+        let engineIDs = ParameterID.engineTrimIDs
+        for i in engineIDs.indices where replacingOwner || appliedSettings?.engineTrims[i] != profile.engineTrims[i] {
+            controller.setParameter(engineIDs[i], value: profile.engineTrims[i])
+        }
+        if engineTrimsSubject.value != profile.engineTrims {
+            engineTrimsSubject.send(profile.engineTrims)
         }
     }
     private func bindStates() {

@@ -122,10 +122,18 @@ public enum ParameterID: UInt32, CaseIterable {
     case trim303One, trim303Two, trim808, trim909
     case s1Engine, s1Attack, s1Release, s1Sustain, s1Shape, s1Spread, s1Motion
     case s2Engine, s2Attack, s2Release, s2Sustain, s2Shape, s2Spread, s2Motion
+    case trimEngine303, trimEngineMini3, trimEngineJunoDCO, trimEngineSupersaw, trimEngineFM2, trimEngineWavetable
+    public static let engineTrimIDs: [ParameterID] = [
+        .trimEngine303, .trimEngineMini3, .trimEngineJunoDCO,
+        .trimEngineSupersaw, .trimEngineFM2, .trimEngineWavetable
+    ]
     public func validated(_ value: Float) -> Float? {
         guard value.isFinite else { return nil }
         switch self {
-        case .trim303One, .trim303Two, .trim808, .trim909: return max(-12, min(12, value))
+        case .trim303One, .trim303Two, .trim808, .trim909,
+             .trimEngine303, .trimEngineMini3, .trimEngineJunoDCO,
+             .trimEngineSupersaw, .trimEngineFM2, .trimEngineWavetable:
+            return max(-12, min(12, value))
         case .s1Engine, .s2Engine: return max(0, min(5, value.rounded()))
         case .tempo: return max(20, min(240, value))
         case .fxDelaySteps: return max(1, min(16, value.rounded()))

@@ -592,7 +592,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                         let duration = max(FreeSynthRollInteraction.minimumDurationBeats, endBeat - current.startBeat)
                         _ = state.resizeFreeNote(id: id, durationBeats: duration)
                     case .create(let id, let startBeat):
-                        guard g.location.x - g.startLocation.x > 4 else { return }
+                        guard g.location.x - g.startLocation.x > max(6, col * 0.25) else { return }
                         let endBeat = FreeSynthRollInteraction.beat(atX: max(0, g.location.x + originX), columnWidth: col, stepBeats: stepBeats)
                         let duration = max(FreeSynthRollInteraction.minimumDurationBeats, endBeat - startBeat)
                         _ = state.resizeFreeNote(id: id, durationBeats: duration)

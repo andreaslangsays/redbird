@@ -68,15 +68,42 @@ import RedbirdCore
         let controls = RackSynthCatalog.controls(kind: kind, unit: unit)
         return HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                SynthEngineSelector(state: state, kind: state.engineKind, large: true)
-                Text("Pattern-Engine").font(.system(size: 10, weight: .semibold))
-                RackPopupMenu(state.currentPattern.engineOverride?.title ?? "Spur-Engine verwenden", width: 200,
-                    items: [RackPopupItem("Spur-Engine verwenden") { state.currentPattern.engineOverride = nil }] + SynthEngineKind.allCases.map { kind in
-                        RackPopupItem(kind.title) { state.currentPattern.engineOverride = kind }
-                    })
-                    .accessibilityLabel("Pattern-Engine Synth \(state.unitId)")
-                Text(state.activeEngineText).font(.system(size: 11, weight: .bold)).lineLimit(1)
-                Text(state.pendingEngineText ?? " ").font(.system(size: 10)).lineLimit(1)
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        SynthEngineSelector(state: state, kind: state.engineKind, large: true)
+                        Text("Pattern-Engine").font(.system(size: 10, weight: .semibold))
+                        RackPopupMenu(state.currentPattern.engineOverride?.title ?? "Spur-Engine verwenden", width: 200,
+                            items: [RackPopupItem("Spur-Engine verwenden") { state.currentPattern.engineOverride = nil }] + SynthEngineKind.allCases.map { kind in
+                                RackPopupItem(kind.title) { state.currentPattern.engineOverride = kind }
+                            })
+                            .accessibilityLabel("Pattern-Engine Synth \(state.unitId)")
+                        Text(state.activeEngineText).font(.system(size: 11, weight: .bold)).lineLimit(1)
+                        Text(state.pendingEngineText ?? " ").font(.system(size: 10)).lineLimit(1)
+                    }
+                    RackKnob(
+                        "ENG PEGEL",
+                        value: Binding(
+                            get: { (engine.engineTrim(kind) + 12) / 24 },
+                            set: { engine.setEngineTrim(kind, db: $0 * 24 - 12) }
+                        ),
+                        publisher: engine.engineTrimsSubject
+                            .combineLatest(state.$effectiveEngineKind)
+                            .map { trims, activeKind in
+                                ((trims.indices.contains(activeKind.rawValue) ? trims[activeKind.rawValue] : 0) + 12) / 24
+                            }
+                            .removeDuplicates()
+                            .eraseToAnyPublisher(),
+                        diameter: 36,
+                        tint: palette.accent,
+                        dark: palette.dark,
+                        defaultValue: 0.5,
+                        formatter: { String(format: "%+.1f dB", $0 * 24 - 12) },
+                        accessibilityTitle: "\(kind.title) Engine-Pegel"
+                    )
+                    .id(kind)
+                    .frame(width: 72)
+                    .help("Lautstärkeabgleich für die aktive Engine (\(kind.title), -12 dB bis +12 dB)")
+                }
                 HStack(spacing: 8) {
                     Button(scopeEnabled ? "Scope an" : "Scope aus") { scopeEnabled.toggle() }
                         .buttonStyle(RackButtonStyle(selected: scopeEnabled, tint: palette.accent, compact: true, height: 23))
