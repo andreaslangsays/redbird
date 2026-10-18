@@ -15,7 +15,9 @@ import RedbirdCore
         let _ = presentation
         RackDrumMachine(state: state, engine: engine, title: "Drum 1", unit: 2, channels: RackDrumCatalog.channels808, playback: engine.playbackIndicators[2], selected: state.controlBinding(\.selectedInstrument),
             stepValues: state.currentPattern.steps[state.selectedInstrument].map { $0 ? 1 : 0 }, length: state.currentPattern.stepCount,
-            stepAction: { state.toggleStepForSelectedInstrument(step: $0) }, channelTitle: channelTitle, variant: variant,
+            stepAction: { state.toggleStepForSelectedInstrument(step: $0) },
+            setStepAction: { step, val in state.setStepForSelectedInstrument(step: step, on: val > 0) },
+            channelTitle: channelTitle, variant: variant,
             audition: { if $0 > 0 { engine.controller.liveNoteOn(unit: 2, note: $0, velocity: 0.8) } }) {
                 RackPatternRail(title: "PATTERN", bank: state.controlBinding(\.selectedBank), pattern: state.controlBinding(\.selectedPatternInBank), length: Binding(get: { state.currentPattern.stepCount }, set: { state.currentPattern.stepCount = $0 }), editorTitle: "Raster", editorActive: editorTarget == 2,
                     toggleEditor: { editorTarget = editorTarget == 2 ? nil : 2 }, randomize: { PatternOperations.randomizeTR808(pattern: &state.currentPattern) }, clear: { state.clearCurrentPattern() },
@@ -59,6 +61,7 @@ import RedbirdCore
         RackDrumMachine(state: state, engine: engine, title: "Drum 2", unit: 3, channels: RackDrumCatalog.channels909, playback: engine.playbackIndicators[3], selected: state.controlBinding(\.selectedInstrument),
             stepValues: state.currentPattern.steps[state.selectedInstrument], length: state.currentPattern.stepCount,
             stepAction: { state.handleStepClick(step: $0, commandKey: NSEvent.modifierFlags.contains(.command), optionKey: NSEvent.modifierFlags.contains(.option)) },
+            setStepAction: { step, val in state.setStepForSelectedInstrument(step: step, value: val) },
             channelTitle: { RackDrumCatalog.channels909[$0].title }, variant: { _ in nil },
             audition: { if $0 > 0 { engine.controller.liveNoteOn(unit: 3, note: $0, velocity: 0.8) } }, flam: state.controlBinding(\.flamButtonActive)) {
                 RackPatternRail(title: "PATTERN", bank: state.controlBinding(\.selectedBank), pattern: state.controlBinding(\.selectedPatternInBank), length: Binding(get: { state.currentPattern.stepCount }, set: { state.currentPattern.stepCount = $0 }), editorTitle: "Raster", editorActive: editorTarget == 3,
@@ -80,6 +83,7 @@ import RedbirdCore
     let stepValues: [UInt8]
     let length: Int
     let stepAction: (Int) -> Void
+    let setStepAction: (Int, UInt8) -> Void
     let channelTitle: (Int) -> String
     let variant: (Int) -> Binding<Bool>?
     let audition: (Int) -> Void
@@ -154,13 +158,30 @@ import RedbirdCore
                             .clipShape(RoundedRectangle(cornerRadius: 2))
                             .overlay(RoundedRectangle(cornerRadius: 2).stroke(stepValues[index] > 0 ? RackDesign.orange : Color.black, lineWidth: 1))
                             .overlay(alignment:.top){RoundedRectangle(cornerRadius:1).fill(Color.black.opacity(0.6)).frame(width:5,height:2).padding(.top,3)}
-                    }.buttonStyle(.plain).disabled(index >= length)
-                        .overlay(NativePressSurface(action: { if index < length { stepAction(index) } }, onPressedChanged: { _ in }))
-                        .accessibilityLabel("\(title) \(channelTitle(selected)) Step \(index + 1)")
-                        .accessibilityValue(stepValues[index] == 0 ? "aus" : stepValues[index] == 3 ? "Flam" : stepValues[index] == 2 ? "Accent" : "an")
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(index >= length)
+                    .accessibilityLabel("\(title) \(channelTitle(selected)) Step \(index + 1)")
+                    .accessibilityValue(stepValues[index] == 0 ? "aus" : stepValues[index] == 3 ? "Flam" : stepValues[index] == 2 ? "Accent" : "an")
                 }
             }
-        }.padding(.bottom, 5)
+        }
+        .padding(.bottom, 5)
+        .overlay(
+            StepRowDragSurface(
+                stepPage: stepPage,
+                stepCount: length,
+                stepValues: stepValues,
+                is909: unit == 3,
+                flamActive: flam?.wrappedValue ?? false,
+                onSingleClick: { step in
+                    stepAction(step)
+                },
+                onSetStep: { step, val in
+                    setStepAction(step, val)
+                }
+            )
+        )
     }
     private func stepColor(_ index: Int) -> Color {
         guard index < length else { return Color(white: 0.3) }
@@ -175,3 +196,139 @@ import RedbirdCore
         return [Color(red: 0.85, green: 0.19, blue: 0.12), RackDesign.orange, Color(red: 0.95, green: 0.77, blue: 0.15), Color(white: 0.8)][index % 16 / 4]
     }
 }
+
+/// Drag gesture surface allowing users to click and drag across step buttons to activate or deactivate multiple steps at once.
+@MainActor private struct StepRowDragSurface: NSViewRepresentable {
+    let stepPage: Int
+    let stepCount: Int
+    let stepValues: [UInt8]
+    let is909: Bool
+    let flamActive: Bool
+    let onSingleClick: (Int) -> Void
+    let onSetStep: (Int, UInt8) -> Void
+    
+    func makeNSView(context: Context) -> StepRowDragView {
+        StepRowDragView()
+    }
+    
+    func updateNSView(_ view: StepRowDragView, context: Context) {
+        view.stepPage = stepPage
+        view.stepCount = stepCount
+        view.stepValues = stepValues
+        view.is909 = is909
+        view.flamActive = flamActive
+        view.onSingleClick = onSingleClick
+        view.onSetStep = onSetStep
+    }
+}
+
+@MainActor private final class StepRowDragView: NSView {
+    var stepPage: Int = 0
+    var stepCount: Int = 16
+    var stepValues: [UInt8] = []
+    var is909: Bool = false
+    var flamActive: Bool = false
+    var onSingleClick: ((Int) -> Void)?
+    var onSetStep: ((Int, UInt8) -> Void)?
+    
+    private var initialStepIndex: Int?
+    private var initialStepNeedsDeactivationOnDrag = false
+    private var dragTargetValue: UInt8 = 0
+    private var lastAppliedStep: Int?
+    private var didDrag = false
+    
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        setAccessibilityElement(false)
+    }
+    
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+    
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+        true
+    }
+    
+    private func stepIndex(at location: NSPoint) -> Int? {
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
+        let yMin: CGFloat = didDrag ? -40 : 0
+        let yMax: CGFloat = didDrag ? (bounds.height + 40) : bounds.height
+        guard location.y >= yMin && location.y <= yMax else { return nil }
+        
+        let x = max(0, min(bounds.width - 0.1, location.x))
+        let pitch = (bounds.width + 3.0) / 16.0
+        guard pitch > 0 else { return nil }
+        let local = max(0, min(15, Int(x / pitch)))
+        let globalIndex = stepPage * 16 + local
+        guard globalIndex < stepCount else { return nil }
+        return globalIndex
+    }
+    
+    override func mouseDown(with event: NSEvent) {
+        let loc = convert(event.locationInWindow, from: nil)
+        guard let step = stepIndex(at: loc) else { return }
+        
+        initialStepIndex = step
+        lastAppliedStep = step
+        didDrag = false
+        
+        let currentVal = step < stepValues.count ? stepValues[step] : 0
+        let command = event.modifierFlags.contains(.command)
+        let option = event.modifierFlags.contains(.option)
+        
+        if currentVal > 0 {
+            // Starting on an active step -> intent to DEACTIVATE (0)
+            dragTargetValue = 0
+            if is909 && currentVal == 1 && !command && !option && !flamActive {
+                // In 909 normal cycle mode, step 1 single click cycles to 2,
+                // but dragging will deactivate it to 0!
+                initialStepNeedsDeactivationOnDrag = true
+            } else {
+                initialStepNeedsDeactivationOnDrag = false
+                onSetStep?(step, 0)
+            }
+        } else {
+            // Starting on an inactive step -> intent to ACTIVATE
+            initialStepNeedsDeactivationOnDrag = false
+            let target: UInt8 = flamActive ? 3 : (command && option ? 3 : (option ? 2 : 1))
+            dragTargetValue = target
+            onSetStep?(step, target)
+        }
+    }
+    
+    override func mouseDragged(with event: NSEvent) {
+        let loc = convert(event.locationInWindow, from: nil)
+        guard let step = stepIndex(at: loc) else { return }
+        
+        if step != initialStepIndex {
+            didDrag = true
+            if initialStepNeedsDeactivationOnDrag, let initStep = initialStepIndex {
+                initialStepNeedsDeactivationOnDrag = false
+                onSetStep?(initStep, 0)
+            }
+        }
+        
+        if lastAppliedStep != step {
+            lastAppliedStep = step
+            onSetStep?(step, dragTargetValue)
+        }
+    }
+    
+    override func mouseUp(with event: NSEvent) {
+        defer {
+            initialStepIndex = nil
+            lastAppliedStep = nil
+            initialStepNeedsDeactivationOnDrag = false
+            didDrag = false
+        }
+        
+        guard let initial = initialStepIndex else { return }
+        
+        if !didDrag && initialStepNeedsDeactivationOnDrag {
+            // Single-click on 909 step 1 without dragging -> cycle to 2
+            onSingleClick?(initial)
+        }
+    }
+}
+

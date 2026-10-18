@@ -8,6 +8,7 @@ import AppKit
     @State private var showAudioError = false
     @State private var canvasHeight: CGFloat = 1066
     @State private var isFullScreen = false
+    @State private var hasRestoredProject = false
     @AppStorage("rackReferenceZoomMode") private var zoomMode: String = "fit"
     public init() {}
     public var body: some View {
@@ -29,9 +30,21 @@ import AppKit
         .background(RackMIDILearnShortcuts(learn: MIDIManager.shared.rackLearn))
         .navigationTitle(audioEngine.documentTitle + (KitReviewStore.isReviewBuild ? " · Klangset-Test" : ""))
         .focusedSceneValue(\.audioTransport, audioEngine).preferredColorScheme(.dark)
-        .onAppear { showAudioError = audioEngine.preparationError != nil }
+        .onAppear {
+            showAudioError = audioEngine.preparationError != nil
+            if !hasRestoredProject {
+                hasRestoredProject = true
+                audioEngine.restoreLastProjectIfAvailable()
+            }
+        }
         .onChange(of: audioEngine.preparationError) { showAudioError = $0 != nil }
         .alert("Audio konnte nicht vorbereitet werden", isPresented: $showAudioError) { Button("OK", role: .cancel) {} } message: { Text(audioEngine.preparationError ?? "") }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+            audioEngine.autoSaveCurrentSession()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            audioEngine.autoSaveCurrentSession()
+        }
     }
     private var designCanvas: some View {
         VStack(spacing: 0) {

@@ -75,7 +75,11 @@ import RedbirdCore
         }
     }
     func openFactorySong(_ preset: FactorySongPreset) {
-        do { try loadFactorySong(preset) }
+        do {
+            try loadFactorySong(preset)
+            RecentFilesStore.shared.addRecent(url: nil, name: preset.title, kind: .factorySong)
+            autoSaveCurrentSession()
+        }
         catch { showPresetError(error) }
     }
     func saveSoundPreset(unit: Int?) {

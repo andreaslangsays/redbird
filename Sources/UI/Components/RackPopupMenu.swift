@@ -24,12 +24,26 @@ struct RackPopupMenu: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(items) { item in
-                            Button { presented = false; item.action() } label: {
-                                Text(item.title).font(.system(size: 12)).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 10).padding(.vertical, 7).contentShape(Rectangle())
-                            }.buttonStyle(.plain)
+                            if item.title.hasPrefix("──") {
+                                Text(item.title)
+                                    .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(Color(white: 0.5))
+                                    .frame(maxWidth: .infinity, alignment: .center)
+                                    .padding(.top, 6)
+                                    .padding(.bottom, 2)
+                            } else {
+                                Button { presented = false; item.action() } label: {
+                                    Text(item.title)
+                                        .font(.system(size: 11, design: .monospaced))
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                            }
                         }
                     }.padding(6)
-                }.frame(width: max(220, width), height: min(380, CGFloat(items.count) * 30 + 12)).background(RackDesign.graphite).foregroundStyle(Color(white: 0.9))
+                }.frame(width: max(240, width), height: min(420, CGFloat(items.count) * 26 + 16)).background(RackDesign.graphite).foregroundStyle(Color(white: 0.9))
             }
     }
 }

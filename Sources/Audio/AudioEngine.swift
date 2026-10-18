@@ -457,7 +457,7 @@ public final class VUMeterState: ObservableObject {
         }
         controller.publishEditedPatterns(unit:unit,id:selectedID,patterns:changes,synthPatterns:synthChanges)
     }
-    private func publishPatterns() {
+    func publishPatterns() {
         patternRevision &+= 1
         var rack = RackPatternSnapshot()
         for slot in 0..<32 {

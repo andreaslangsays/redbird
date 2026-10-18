@@ -122,6 +122,12 @@ public final class TR909State: ObservableObject {
         currentPattern = pat
     }
     
+    public func setStepForSelectedInstrument(step: Int, value: UInt8) {
+        var pat = currentPattern
+        pat.setStep(instrument: selectedInstrument, step: step, value: value)
+        currentPattern = pat
+    }
+    
     public func clearCurrentPattern() {
         currentPattern = TR909Pattern.empty()
     }

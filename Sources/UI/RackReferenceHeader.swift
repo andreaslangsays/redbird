@@ -4,12 +4,43 @@ import RedbirdCore
 
 @MainActor struct RackReferenceHeader: View {
     @ObservedObject var engine: AudioEngine
+    @ObservedObject private var recentStore = RecentFilesStore.shared
     @Binding var zoomMode: String
     @State private var panel: Panel?
     private enum Panel { case library, settings }
     private var kitTitle: String {
         let names = (2...3).map { engine.builtinModID(unit: $0).flatMap(BuiltinModCatalog.preset)?.name ?? "Werkssamples" }
         return names[0] == names[1] ? names[0] : "808: \(names[0]) · 909: \(names[1])"
+    }
+    private var songMenuItems: [RackPopupItem] {
+        var items: [RackPopupItem] = [
+            RackPopupItem("Neuer Song") { engine.newSong() },
+            RackPopupItem("Song öffnen …") { engine.openSong() },
+            RackPopupItem("Sichern") { engine.saveSong(saveAs: false) },
+            RackPopupItem("Sichern unter …") { engine.saveSong(saveAs: true) }
+        ]
+        
+        let recents = recentStore.items
+        if !recents.isEmpty {
+            items.append(RackPopupItem("── ZULETZT GEÖFFNET ──") {})
+            for recent in recents.prefix(15) {
+                items.append(RackPopupItem(recent.displayTitle, id: recent.id) {
+                    engine.openRecent(recent)
+                })
+            }
+            items.append(RackPopupItem("Verlauf leeren", id: "clear_recents") {
+                recentStore.clearRecents()
+            })
+        }
+        
+        items.append(RackPopupItem("── MITGELIEFERTE SONGS ──") {})
+        for song in FactorySongPreset.allCases {
+            items.append(RackPopupItem(song.title, id: "factory_\(song.rawValue)") {
+                engine.openFactorySong(song)
+            })
+        }
+        
+        return items
     }
     var body: some View {
         VStack(spacing: 0) {
@@ -33,7 +64,7 @@ import RedbirdCore
                 }
                 .frame(width: 215, alignment: .leading)
                 
-                RackPopupMenu(engine.documentTitle, width: 180, items: [RackPopupItem("Song öffnen …") { engine.openSong() }, RackPopupItem("Sichern unter …") { engine.saveSong(saveAs: true) }] + FactorySongPreset.allCases.map { song in RackPopupItem(song.title) { engine.openFactorySong(song) } }).accessibilityLabel("Songmenü")
+                RackPopupMenu(engine.documentTitle, width: 180, items: songMenuItems).accessibilityLabel("Songmenü")
                 Button("Öffnen") { engine.openSong() }.frame(width: 68).accessibilityLabel("Song öffnen")
                 Button("Sichern") { engine.saveSong(saveAs: false) }.frame(width: 68).accessibilityLabel("Song sichern")
                 HStack(spacing: 2) {
