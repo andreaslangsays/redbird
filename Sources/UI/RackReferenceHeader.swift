@@ -14,8 +14,25 @@ import RedbirdCore
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                (Text("RED").foregroundColor(Color(white: 0.79)) + Text("BIRD").foregroundColor(RackDesign.orange))
-                    .font(.system(size: 27, weight: .heavy, design: .monospaced)).tracking(-0.7).frame(width: 238, alignment: .leading)
+                HStack(spacing: 10) {
+                    RedbirdEmblemView(size: 34, glow: true)
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 2) {
+                            Text("RED").foregroundColor(Color(white: 0.90))
+                            Text("BIRD").foregroundColor(RackDesign.red)
+                        }
+                        .font(.system(size: 20, weight: .black, design: .monospaced))
+                        .tracking(1.4)
+                        .shadow(color: Color.black.opacity(0.9), radius: 1, y: 1)
+                        
+                        Text("VIRTUAL SYNTH")
+                            .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                            .tracking(2.0)
+                            .foregroundColor(RackDesign.amber.opacity(0.85))
+                    }
+                }
+                .frame(width: 215, alignment: .leading)
+                
                 RackPopupMenu(engine.documentTitle, width: 180, items: [RackPopupItem("Song öffnen …") { engine.openSong() }, RackPopupItem("Sichern unter …") { engine.saveSong(saveAs: true) }] + FactorySongPreset.allCases.map { song in RackPopupItem(song.title) { engine.openFactorySong(song) } }).accessibilityLabel("Songmenü")
                 Button("Öffnen") { engine.openSong() }.frame(width: 68).accessibilityLabel("Song öffnen")
                 Button("Sichern") { engine.saveSong(saveAs: false) }.frame(width: 68).accessibilityLabel("Song sichern")
@@ -27,23 +44,50 @@ import RedbirdCore
                 Button { toggle(.library) } label: { Label(KitReviewStore.isReviewBuild ? "Sets prüfen" : "Bibliothek", systemImage: "star").fixedSize() }.frame(width: 108)
                 Button("Einstellungen") { toggle(.settings) }.frame(width: 102)
                 RackMIDILearnToolbarButton().frame(width: 88)
+                
+                // Hardware 16-Step Sequencer LED Indicator Bar (matching icon)
+                HStack(spacing: 4) {
+                    ForEach(0..<16, id: \.self) { step in
+                        PlaybackLED(
+                            playback: engine.playbackIndicators[0],
+                            step: step,
+                            color: step % 4 == 0 ? .red : (step % 2 == 0 ? .orange : .yellow),
+                            diameter: 5.5
+                        )
+                    }
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(Color(red: 0.05, green: 0.05, blue: 0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 3))
+                .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.black, lineWidth: 1.2))
+                .help("16-Step Sequencer Aktivitätsanzeige")
+                
                 Spacer(minLength: 0)
                 HStack(spacing: 2) {
-                    Button("Breite") { zoomMode = "width" }.buttonStyle(RackButtonStyle(selected: zoomMode == "width", tint: RackDesign.cyan, compact: true))
+                    Button("Breite") { zoomMode = "width" }.buttonStyle(RackButtonStyle(selected: zoomMode == "width", tint: RackDesign.amber, compact: true))
                     ForEach(["1.0", "1.5", "2.0"], id: \.self) { mode in
                         Button(mode == "1.0" ? "1×" : mode == "1.5" ? "1,5×" : "2×") { zoomMode = mode }
-                            .buttonStyle(RackButtonStyle(selected: zoomMode == mode, tint: RackDesign.cyan, compact: true))
+                            .buttonStyle(RackButtonStyle(selected: zoomMode == mode, tint: RackDesign.amber, compact: true))
                     }
                     Button { zoomMode = "fit" } label: { Image(systemName: "arrow.down.right.and.arrow.up.left") }
-                        .buttonStyle(RackButtonStyle(selected: zoomMode == "fit", tint: RackDesign.cyan, compact: true)).help("Gesamten Entwurf einpassen")
+                        .buttonStyle(RackButtonStyle(selected: zoomMode == "fit", tint: RackDesign.amber, compact: true)).help("Gesamten Entwurf einpassen")
                 }
                 Button { NSApp.keyWindow?.toggleFullScreen(nil) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }.accessibilityLabel("Vollbild")
             }.frame(height: 50)
             RackReferenceTransport(engine: engine, clock: engine.clock).frame(height: 44)
         }.padding(.horizontal, 24).padding(.bottom, 6).frame(width: RackDesignLayout.width, height: RackDesignLayout.headerHeight)
-            .buttonStyle(RackButtonStyle()).foregroundStyle(Color(white: 0.85))
-            .background(LinearGradient(colors: [Color(red: 0.18, green: 0.2, blue: 0.21), Color(red: 0.1, green: 0.12, blue: 0.13)], startPoint: .top, endPoint: .bottom))
-            .overlay(alignment: .bottom) { Rectangle().fill(Color.black).frame(height: 2) }
+            .buttonStyle(RackButtonStyle()).foregroundStyle(Color(white: 0.88))
+            .background(RackDesign.chassisGradient)
+            .overlay(alignment: .top) {
+                Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
+            }
+            .overlay(alignment: .bottom) {
+                VStack(spacing: 0) {
+                    Rectangle().fill(Color.black).frame(height: 1.5)
+                    Rectangle().fill(Color.white.opacity(0.08)).frame(height: 0.8)
+                }
+            }
             .overlay(alignment: .topLeading) {
                 VStack(spacing: 0) {
                     RackMIDILearnActiveStatus()
@@ -80,24 +124,43 @@ import RedbirdCore
         HStack(spacing: 20) {
             HStack(spacing: 5) {
                 Button { engine.rewind() } label: { Image(systemName: "backward.end.fill").frame(width: 52) }.accessibilityLabel("Zurück zum Anfang")
-                Button { engine.startPlayback() } label: { Image(systemName: "play.fill").frame(width: 52) }.accessibilityLabel("Wiedergabe starten").buttonStyle(RackButtonStyle(selected: clock.isPlaying, tint: RackDesign.cyan))
+                Button { engine.startPlayback() } label: { Image(systemName: "play.fill").frame(width: 52) }.accessibilityLabel("Wiedergabe starten").buttonStyle(RackButtonStyle(selected: clock.isPlaying, tint: RackDesign.amber))
                 Button { engine.stopPlayback() } label: { Image(systemName: "stop.fill").frame(width: 52) }.accessibilityLabel("Wiedergabe stoppen")
                 RackRecordButton(engine: engine)
             }
             HStack(spacing: 5) {
                 RackTempoInput(engine: engine, bpm: $clock.bpm).frame(width: 62)
-                Text("BPM")
-            }.font(.system(size: 14, design: .monospaced)).frame(width: 154, height: 30).background(Color.black.opacity(0.5)).overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.black)).midiLearnParameter(.tempo)
+                Text("BPM").font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(RackDesign.amber.opacity(0.85))
+            }
+            .font(.system(size: 14, design: .monospaced))
+            .frame(width: 154, height: 30)
+            .background(Color(red: 0.05, green: 0.05, blue: 0.06))
+            .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.black, lineWidth: 1.2))
+            .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color.white.opacity(0.08), lineWidth: 0.8).padding(1))
+            .midiLearnParameter(.tempo)
+            
             HStack(spacing: 12) {
-                Text("Shuffle").foregroundStyle(.gray)
+                Text("Shuffle").foregroundStyle(Color(white: 0.6))
                 HStack(spacing: 4) {
                     TextField("Shuffle", value: Binding(get: { Int((clock.shuffle * 100).rounded()) }, set: { clock.shuffle = Float(max(0, min(100, $0))) / 100 }), format: .number).textFieldStyle(.plain).frame(width: 26).accessibilityLabel("Shuffle in Prozent")
-                    Text("%")
-                }.frame(width: 90, height: 28).background(Color.black.opacity(0.5)).midiLearnParameter(.shuffle)
+                    Text("%").foregroundStyle(RackDesign.amber.opacity(0.85))
+                }
+                .frame(width: 90, height: 28)
+                .background(Color(red: 0.05, green: 0.05, blue: 0.06))
+                .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.black, lineWidth: 1.2))
+                .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color.white.opacity(0.08), lineWidth: 0.8).padding(1))
+                .midiLearnParameter(.shuffle)
             }.font(.system(size: 12))
+            
             HStack(spacing: 10) {
-                Text("Takt").foregroundStyle(.gray)
-                Text(String(format: "%03d", clock.songBar)).font(.system(size: 14, design: .monospaced)).frame(width: 100, height: 29).background(Color.black.opacity(0.5))
+                Text("Takt").foregroundStyle(Color(white: 0.6))
+                Text(String(format: "%03d", clock.songBar))
+                    .font(.system(size: 14, weight: .bold, design: .monospaced))
+                    .foregroundStyle(RackDesign.amber)
+                    .frame(width: 100, height: 29)
+                    .background(Color(red: 0.05, green: 0.05, blue: 0.06))
+                    .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.black, lineWidth: 1.2))
+                    .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color.white.opacity(0.08), lineWidth: 0.8).padding(1))
             }
             RackReferenceMIDIStatus()
             Spacer()

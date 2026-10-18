@@ -53,13 +53,17 @@ cat > "$RB_APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Redbird</string>
 <key>CFBundleDisplayName</key><string>Redbird</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.9.1</string>
-<key>CFBundleVersion</key><string>11</string>
+<key>CFBundleShortVersionString</key><string>0.9.2</string>
+<key>CFBundleVersion</key><string>12</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+if [ -f "$RB_ROOT/Assets/AppIcon.icns" ]; then
+    cp "$RB_ROOT/Assets/AppIcon.icns" "$RB_APP/Contents/Resources/AppIcon.icns"
+fi
 plutil -replace CFBundleIdentifier -string "$RB_IDENTIFIER" "$RB_APP/Contents/Info.plist"
 plutil -replace CFBundleDisplayName -string "$RB_NAME" "$RB_APP/Contents/Info.plist"
 if [ "$RB_REVIEW" = true ]; then
@@ -70,7 +74,7 @@ sh "$RB_ROOT/Tools/package-audio-unit.sh" "$RB_APP" "$RB_PRODUCTS" "$RB_IDENTIFI
 RB_DESTINATION="$RB_ROOT/.build/$RB_NAME.app"
 if [ -e "$RB_DESTINATION" ]; then mv "$RB_DESTINATION" "$RB_STAGE/previous.app"; fi
 mv "$RB_APP" "$RB_DESTINATION"
-RB_VERSION="0.9.1"
+RB_VERSION="0.9.2"
 sh "$RB_ROOT/Tools/package-installer.sh" "$RB_DESTINATION" "$RB_ROOT/.build/$RB_NAME-Installer.pkg" "$RB_IDENTIFIER" "$RB_VERSION"
 cp "$RB_ROOT/.build/$RB_NAME-Installer.pkg" "$RB_ROOT/.build/$RB_NAME-v$RB_VERSION-Installer.pkg"
 du -sh "$RB_DESTINATION" "$RB_ROOT/.build/$RB_NAME-Installer.pkg" "$RB_ROOT/.build/$RB_NAME-v$RB_VERSION-Installer.pkg"
