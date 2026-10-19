@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import Combine
 import RedbirdCore
 
@@ -40,8 +41,8 @@ import RedbirdCore
                 header
                 if expanded {
                     VStack(spacing: 0) {
-                        SynthPatternEditorHost(engine: engine, state: state, playback: playback, columnWidth: 62, editorHeight: currentEditorHeight - 8, onClose: { expanded = false })
-                            .frame(height: currentEditorHeight - 8)
+                        SynthPatternEditorHost(engine: engine, state: state, playback: playback, columnWidth: 62, editorHeight: currentEditorHeight - 10, onClose: { expanded = false })
+                            .frame(height: currentEditorHeight - 10)
                         EditorResizeHandle(height: editorHeightBinding)
                     }
                 } else {
@@ -164,53 +165,188 @@ import RedbirdCore
 
 @MainActor struct EditorResizeHandle: View {
     @Binding var height: CGFloat
-    @State private var dragStartHeight: CGFloat?
-    @State private var isHovered = false
     
     var body: some View {
-        ZStack {
-            Rectangle()
-                .fill(isHovered ? Color(white: 0.20) : Color(white: 0.11))
-            
-            HStack(spacing: 6) {
-                Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
-                Capsule()
-                    .fill(isHovered ? RackDesign.amber : Color(white: 0.45))
-                    .frame(width: 38, height: 3)
-                Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1)
-            }
-            .padding(.horizontal, 16)
+        EditorResizeHandleRepresentable(height: $height)
+            .frame(height: 10)
+            .help("Ziehen zum Vergrößern/Verkleinern · Doppelklick für Standardhöhe (222 pt) · Rechtsklick für Voreinstellungen")
+    }
+}
+
+@MainActor private struct EditorResizeHandleRepresentable: NSViewRepresentable {
+    @Binding var height: CGFloat
+    
+    func makeNSView(context: Context) -> EditorResizeHandleNSView {
+        let view = EditorResizeHandleNSView()
+        view.heightGetter = { height }
+        view.onHeightChange = { newH in height = newH }
+        view.onReset = { height = RackDesignLayout.pianoHeight }
+        return view
+    }
+    
+    func updateNSView(_ nsView: EditorResizeHandleNSView, context: Context) {
+        nsView.heightGetter = { height }
+        nsView.onHeightChange = { newH in height = newH }
+        nsView.onReset = { height = RackDesignLayout.pianoHeight }
+    }
+}
+
+@MainActor private final class EditorResizeHandleNSView: NSView {
+    var heightGetter: (() -> CGFloat)?
+    var onHeightChange: ((CGFloat) -> Void)?
+    var onReset: (() -> Void)?
+    
+    private var isHovered = false
+    private var isDragging = false
+    private var dragStartScreenY: CGFloat?
+    private var dragStartHeight: CGFloat = RackDesignLayout.pianoHeight
+    private var trackingArea: NSTrackingArea?
+    
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+    
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+    
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let trackingArea { removeTrackingArea(trackingArea) }
+        let options: NSTrackingArea.Options = [.mouseEnteredAndExited, .activeInActiveApp, .cursorUpdate]
+        let newArea = NSTrackingArea(rect: bounds, options: options, owner: self, userInfo: nil)
+        addTrackingArea(newArea)
+        trackingArea = newArea
+    }
+    
+    override func cursorUpdate(with event: NSEvent) {
+        NSCursor.resizeUpDown.set()
+    }
+    
+    override func mouseEntered(with event: NSEvent) {
+        isHovered = true
+        NSCursor.resizeUpDown.set()
+        needsDisplay = true
+    }
+    
+    override func mouseExited(with event: NSEvent) {
+        if !isDragging {
+            isHovered = false
+            needsDisplay = true
         }
-        .frame(height: 8)
-        .contentShape(Rectangle())
-        .onHover { inside in
-            isHovered = inside
-            if inside {
-                NSCursor.resizeUpDown.push()
-            } else {
-                NSCursor.pop()
+    }
+    
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .resizeUpDown)
+    }
+    
+    override func mouseDown(with event: NSEvent) {
+        if event.clickCount == 2 {
+            onReset?()
+            return
+        }
+        
+        isDragging = true
+        isHovered = true
+        dragStartHeight = heightGetter?() ?? RackDesignLayout.pianoHeight
+        dragStartScreenY = NSEvent.mouseLocation.y
+        NSCursor.resizeUpDown.set()
+        needsDisplay = true
+    }
+    
+    override func mouseDragged(with event: NSEvent) {
+        guard isDragging, let startScreenY = dragStartScreenY else { return }
+        
+        let currentScreenY = NSEvent.mouseLocation.y
+        // On macOS screens, screen Y is 0 at the bottom and increases upwards.
+        // Dragging DOWNWARDS towards the floor decreases mouseLocation.y.
+        // Therefore, (startScreenY - currentScreenY) is positive when dragging downwards.
+        let screenDeltaY = startScreenY - currentScreenY
+        
+        // Calculate canvas scale factor if view or window has a scale transform:
+        var scale: CGFloat = 1.0
+        if let window = self.window {
+            let p0 = convert(NSPoint.zero, to: nil)
+            let p1 = convert(NSPoint(x: 0, y: 100), to: nil)
+            let windowDistance = abs(p1.y - p0.y)
+            let screenDistance = window.convertPoint(toScreen: NSPoint(x: 0, y: windowDistance)).y - window.convertPoint(toScreen: NSPoint(x: 0, y: 0)).y
+            let effectiveDistance = abs(screenDistance)
+            if effectiveDistance > 0.001 {
+                scale = effectiveDistance / 100.0
             }
         }
-        .gesture(
-            DragGesture(minimumDistance: 1)
-                .onChanged { g in
-                    if dragStartHeight == nil {
-                        dragStartHeight = height
-                    }
-                    if let start = dragStartHeight {
-                        let newHeight = max(RackDesignLayout.minPianoHeight, min(RackDesignLayout.maxPianoHeight, start + g.translation.height))
-                        height = newHeight
-                    }
-                }
-                .onEnded { _ in
-                    dragStartHeight = nil
-                }
+        
+        let unscaledDelta = screenDeltaY / scale
+        let targetHeight = max(RackDesignLayout.minPianoHeight, min(RackDesignLayout.maxPianoHeight, dragStartHeight + unscaledDelta))
+        onHeightChange?(targetHeight)
+    }
+    
+    override func mouseUp(with event: NSEvent) {
+        isDragging = false
+        dragStartScreenY = nil
+        let mouseInBounds = bounds.contains(convert(event.locationInWindow, from: nil))
+        isHovered = mouseInBounds
+        needsDisplay = true
+    }
+    
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu(title: "Editorhöhe")
+        menu.addItem(NSMenuItem(title: "Standardhöhe (222 pt)", action: #selector(menuSetStandard), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Mittel (360 pt · ca. 3 Oktaven)", action: #selector(menuSetMedium), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Groß (520 pt · ca. 4 Oktaven)", action: #selector(menuSetLarge), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Maximum (720 pt · alle 5–6 Oktaven)", action: #selector(menuSetMax), keyEquivalent: ""))
+        for item in menu.items { item.target = self }
+        return menu
+    }
+    
+    @objc private func menuSetStandard() {
+        onReset?()
+    }
+    
+    @objc private func menuSetMedium() {
+        onHeightChange?(360)
+    }
+    
+    @objc private func menuSetLarge() {
+        onHeightChange?(520)
+    }
+    
+    @objc private func menuSetMax() {
+        onHeightChange?(RackDesignLayout.maxPianoHeight)
+    }
+    
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        
+        // Background bar
+        let isLit = isHovered || isDragging
+        let bgColor = isLit ? NSColor(white: 0.20, alpha: 1.0) : NSColor(white: 0.10, alpha: 1.0)
+        bgColor.setFill()
+        bounds.fill()
+        
+        // Top highlight line
+        NSColor(white: 1.0, alpha: 0.08).setFill()
+        NSRect(x: 0, y: bounds.maxY - 1, width: bounds.width, height: 1).fill()
+        
+        // Subtle side divider lines
+        let lineColor = NSColor(white: 1.0, alpha: 0.12)
+        lineColor.setFill()
+        let lineY = bounds.midY - 0.5
+        NSRect(x: 16, y: lineY, width: bounds.width - 32, height: 1).fill()
+        
+        // Center handle pill
+        let pillWidth: CGFloat = 46
+        let pillHeight: CGFloat = 4
+        let pillRect = NSRect(
+            x: bounds.midX - pillWidth / 2,
+            y: bounds.midY - pillHeight / 2,
+            width: pillWidth,
+            height: pillHeight
         )
-        .simultaneousGesture(
-            TapGesture(count: 2).onEnded {
-                height = RackDesignLayout.pianoHeight
-            }
-        )
-        .help("Ziehen zum Vergrößern/Verkleinern · Doppelklick für Standardhöhe")
+        let pillColor = isLit ? NSColor(calibratedRed: 1.0, green: 0.68, blue: 0.14, alpha: 1.0) : NSColor(white: 0.45, alpha: 1.0)
+        pillColor.setFill()
+        let path = NSBezierPath(roundedRect: pillRect, xRadius: 2, yRadius: 2)
+        path.fill()
     }
 }
