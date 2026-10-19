@@ -1,0 +1,180 @@
+# Redbird
+
+<p align="center">
+  <img src="Assets/AppIcon-Transparent.png" width="160" alt="Redbird Logo" />
+</p>
+
+<p align="center">
+  <strong>Virtual Analog Rack Synthesizer & Drum Workstation for macOS</strong><br>
+  <em>Standalone Application & AUv3 Audio Unit Plugin</em>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-13.0+-black?style=flat&logo=apple" alt="macOS 13+">
+  <img src="https://img.shields.io/badge/Swift-5.9-orange?style=flat&logo=swift" alt="Swift 5.9">
+  <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20%7C%20Intel-blue?style=flat" alt="Universal Binary">
+  <img src="https://img.shields.io/badge/Plugin-AUv3-green?style=flat" alt="AUv3">
+  <img src="https://img.shields.io/badge/Version-0.9.4-crimson?style=flat" alt="v0.9.4">
+  <img src="https://img.shields.io/badge/License-Proprietary-lightgrey?style=flat" alt="License">
+</p>
+
+---
+
+**Redbird** is a high-performance virtual analog studio rack workstation inspired by legendary hardware synthesizers and drum machines. Designed from the ground up for macOS using modern Swift, SwiftUI, and lock-free C++ DSP, Redbird combines vintage analog warmth, tactile hardware ergonomics, and seamless DAW integration.
+
+---
+
+## 🎛 The Rack Architecture
+
+Redbird mounts five essential studio units into a classic 19″ brushed-metal rack chassis with authentic warm amber/crimson LED indicators, tactile knobs, and dark walnut wood cheeks:
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│  REDBIRD MASTER HEADER  ·  [BPM] [SHUFFLE] [TRANSPORT] [PRESETS] [ZOOM]    │
+├──────────────────────────────────────────────────────────────┬──────────────┤
+│  SYNTH 1: TB-303 / Multi-Engine Bass Line                    │  MASTER FX   │
+│  · Pitch, Cutoff, Resonance, Env Mod, Decay, Accent, Wave    │  · VU Meter  │
+│  · Piano Roll Editor (Follow Playhead, Multi-Octave Zoom)    │  · Master Vol│
+├──────────────────────────────────────────────────────────────┤  · PCF       │
+│  SYNTH 2: TB-303 / Multi-Engine Bass Line                    │  · Delay     │
+│  · Independent Engine, Patch Parameters & Patterns           │  · Distort   │
+├──────────────────────────────┬───────────────────────────────┤  · Compressor│
+│  DRUM 808: TR-808 Computer   │  DRUM 909: TR-909 Computer    │              │
+│  · Bass, Snare, Toms/Congas  │  · Bass, Snare, Toms, Cymbals │              │
+│  · Claves/Rimshot, Maracas   │  · Flam, Accent, Level, Decay │              │
+├──────────────────────────────┴───────────────────────────────┴──────────────┤
+│  DRUM STEP SEQUENCER: 16-Step Drag-to-Paint & Velocity Grid                 │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## ✨ Key Features
+
+### 🎹 Synthesizers (SYNTH 1 & SYNTH 2)
+- **Authentic TB-303 Bass Line**:
+  - Transistor-ladder filter modeling with non-linear resonance squeal.
+  - Dual octave up/down shifting, authentic slide portamento, and accent decay.
+  - Waveform selector (Sawtooth / Square).
+- **Modern Multi-Synthesis Engines**:
+  - **Mini-3**: Triple-oscillator fat vintage analog synth.
+  - **Juno DCO**: Classic 80s chorus-infused polyphonic DCO warmth.
+  - **Supersaw**: Wide detuned unison saws for modern electronic music.
+  - **FM 2**: 2-operator frequency modulation with crisp metallic textures.
+  - **Wavetable**: Digital wavetable synthesis with wave position and scan motion.
+- **Advanced Piano Roll Editor**:
+  - **Follow Playhead**: Automatically tracks playback and recording in real time.
+  - **Vertical Resize**: Drag handle scales editor height from 180 pt to 720 pt with double-click reset and right-click presets.
+  - **Octave Zoom**: Compact (8 pt · 5–6 octaves visible simultaneously), Normal (10 pt), and Large (12 pt).
+  - **Free & Pattern Modes**: Polyphonic chord editing, slide ties, gate fraction trimming, and live MIDI recording.
+
+### 🥁 Drum Machines (DRUM 808 & DRUM 909)
+- **Circuit-Accurate Analog Percussion**:
+  - Full voice complement for both 808 (BD, SD, LT, MT, HT, RS, CP, CB, CY, OH, CH) and 909.
+  - Dedicated tone, snap, tuning, and decay parameters.
+- **27 Built-in Vintage Sound Packs**:
+  - Instant switching between iconic drum kits: TR-606, CR-78, LinnDrum, SP-1200, Oberheim DMX, and more.
+- **Tactile Step Sequencer**:
+  - **Drag-to-Paint**: Click and drag across step buttons to swiftly enable or disable sequences.
+  - Velocity and Flam accent editing per step.
+
+### ⚡️ Master Effects & Routing
+- **Pattern-Controlled Filter (PCF)**:
+  - Tempo-synced resonant lowpass and bandpass filter with rhythmic pattern modulation.
+- **Stereo Delay**:
+  - Straight and triplet delay modes, feedback control, pan spread, and tempo sync.
+- **Analog Distortion & Compressor**:
+  - Soft-clip to heavy overdrive with shape control.
+  - Punchy VCA compressor with variable ratio and threshold.
+- **Flexible Audio Routing**:
+  - Individual instruments can be routed independently through the Distortion, PCF, or Compressor.
+
+### 💾 Session Management & Compatibility
+- **Reliable Auto-Save & State Restoration**:
+  - Automatically preserves exact state (engines, sound packs, knobs, mixer, volumes, patterns, tempo) on close or app switch.
+  - Reopens instantly at the exact state you left off.
+- **Recent Projects & ReBirth RBS Support**:
+  - Opens and saves `.redbirdsong` and `.redbirdpattern` files.
+  - Native parser and loader for classic Propellerhead ReBirth 338 (`.rbs`) songs and patterns.
+- **Full MIDI Integration**:
+  - MIDI Learn for all rack knobs and faders.
+  - Live MIDI recording directly into sequencer patterns.
+
+---
+
+## 🚀 Getting Started
+
+### Requirements
+- macOS 13.0 (Ventura) or newer
+- Apple Silicon (M1/M2/M3/M4) or Intel Core processor
+- Standalone host or AUv3-compatible DAW (Logic Pro, Ableton Live, Reaper, GarageBand)
+
+### Building from Source
+
+Ensure you have Xcode 15+ and the Swift toolchain installed:
+
+```bash
+# Clone the repository
+git clone https://github.com/andreaslangsays/redbird.git
+cd redbird
+
+# Build the project
+swift build -c release
+
+# Run the test suite (202 unit & integration tests)
+swift test
+```
+
+### Packaging Application & Installer
+
+Run the included packaging script to create the signed `.app` bundle and standalone `.pkg` installer:
+
+```bash
+sh Tools/package-app.sh
+```
+
+The output artifacts will be available in `.build/`:
+- `.build/Redbird.app`
+- `.build/Redbird-Installer.pkg`
+
+---
+
+## ⌨️ Shortcuts & Navigation
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Space` | Play / Stop transport |
+| `Enter` | Commit tempo / Return to beginning |
+| `Cmd + N` | New song |
+| `Cmd + O` | Open song (`.redbirdsong` or `.rbs`) |
+| `Cmd + S` | Save current song |
+| `Cmd + Shift + S` | Save song as... |
+| `Cmd + Control + F` | Toggle fullscreen mode |
+| `Double-Click Handle` | Reset synth piano roll height to standard (222 pt) |
+| `Right-Click Handle` | Synth piano roll height presets (360 pt, 520 pt, 720 pt) |
+
+---
+
+## 🧱 Repository Structure
+
+```
+.
+├── Package.swift               # Swift Package Manager configuration
+├── Sources/
+│   ├── AppMain.swift           # Application entry point & lifecycle
+│   ├── Audio/                  # Audio engine, clock, MIDI router, state management
+│   ├── Model/                  # Sequencer patterns, synth models, control bindings
+│   ├── UI/                     # SwiftUI & AppKit rack components, panels, editors
+│   ├── RedbirdCore/            # Cross-platform core DSP and document codecs
+│   ├── RedbirdNativeEngine/    # High-performance C++ audio rendering engine
+│   └── RealtimeSupport/        # Real-time allocation-free audio thread primitives
+├── Tests/                      # Comprehensive unit and integration test suite
+├── Tools/                      # Packaging and verification scripts
+└── Assets/                     # Application icons and branding assets
+```
+
+---
+
+## 📄 License
+
+Copyright © 2026 Redbird Contributors. All rights reserved.
