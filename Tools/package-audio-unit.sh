@@ -55,4 +55,5 @@ if [ -z "$RB_SIGN_ID" ]; then RB_SIGN_ID=-; fi
 codesign --force --sign "$RB_SIGN_ID" --timestamp=none --entitlements "$RB_APP/../au-entitlements.plist" "$RB_EXTENSION"
 codesign --force --sign "$RB_SIGN_ID" --timestamp=none "$RB_APP"
 codesign --verify --deep --strict "$RB_APP"
+rm -f "$RB_APP/../au-entitlements.plist"
 printf '%s\n' "AUv3 bundle: $RB_EXTENSION"

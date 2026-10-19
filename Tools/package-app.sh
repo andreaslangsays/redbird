@@ -77,6 +77,19 @@ mv "$RB_APP" "$RB_DESTINATION"
 RB_VERSION="0.9.4"
 sh "$RB_ROOT/Tools/package-installer.sh" "$RB_DESTINATION" "$RB_ROOT/.build/$RB_NAME-Installer.pkg" "$RB_IDENTIFIER" "$RB_VERSION"
 cp "$RB_ROOT/.build/$RB_NAME-Installer.pkg" "$RB_ROOT/.build/$RB_NAME-v$RB_VERSION-Installer.pkg"
+# Post-build cleanup of temporary files and stale artifacts
+rm -rf "$RB_STAGE" 2>/dev/null || true
+rm -f "$RB_ROOT/.build"/*.plist 2>/dev/null || true
+for old_pkg in "$RB_ROOT/.build/$RB_NAME-v"*-Installer.pkg; do
+    [ -f "$old_pkg" ] || continue
+    if [ "$old_pkg" != "$RB_ROOT/.build/$RB_NAME-v$RB_VERSION-Installer.pkg" ]; then
+        rm -f "$old_pkg"
+    fi
+done
+find "$RB_ROOT/.build" -maxdepth 2 -name "redbird-package.*" -exec rm -rf {} + 2>/dev/null || true
+find /private/tmp /tmp -maxdepth 1 -name "redbird-installer.*" -exec rm -rf {} + 2>/dev/null || true
+find "$RB_ROOT/.build" -name ".DS_Store" -delete 2>/dev/null || true
+
 du -sh "$RB_DESTINATION" "$RB_ROOT/.build/$RB_NAME-Installer.pkg" "$RB_ROOT/.build/$RB_NAME-v$RB_VERSION-Installer.pkg"
 printf '%s\n' "$RB_DESTINATION"
 printf '%s\n' "$RB_ROOT/.build/$RB_NAME-Installer.pkg"
