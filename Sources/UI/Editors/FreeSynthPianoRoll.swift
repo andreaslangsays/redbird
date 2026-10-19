@@ -128,14 +128,16 @@ private func freeBlackKey(_ midi: Int) -> Bool {
     let state: TB303State
     let playback: PlaybackIndicator
     let columnWidth: CGFloat
+    let editorHeight: CGFloat
     let onClose: (() -> Void)?
     @StateObject private var observer: FreeEditorStateObserver
 
-    init(engine: AudioEngine, state: TB303State, playback: PlaybackIndicator, columnWidth: CGFloat = 62, onClose: (() -> Void)? = nil) {
+    init(engine: AudioEngine, state: TB303State, playback: PlaybackIndicator, columnWidth: CGFloat = 62, editorHeight: CGFloat = RackDesignLayout.pianoHeight, onClose: (() -> Void)? = nil) {
         self.engine = engine
         self.state = state
         self.playback = playback
         self.columnWidth = columnWidth
+        self.editorHeight = editorHeight
         self.onClose = onClose
         _observer = StateObject(wrappedValue: FreeEditorStateObserver([
             discreteChanges(engine.$soundEngineBackend),
@@ -159,6 +161,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                 audition: { engine.previewNote(unit: state.unitId, midiNote: $0) },
                 columnWidth: columnWidth,
                 bpm: engine.clock.bpm,
+                editorHeight: editorHeight,
                 onClose: onClose
             )
         } else {
@@ -170,6 +173,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                 supportsFreeNotes: engine.soundEngineBackend.supportsFreeSynthNotes,
                 bpm: engine.clock.bpm,
                 isRecording: engine.isRecording,
+                editorHeight: editorHeight,
                 onClose: onClose
             )
         }
@@ -199,6 +203,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
     let supportsFreeNotes: Bool
     let bpm: Double
     let isRecording: Bool
+    let editorHeight: CGFloat
     let onClose: (() -> Void)?
 
     @StateObject private var observer: FreeEditorStateObserver
@@ -207,10 +212,13 @@ private func freeBlackKey(_ midi: Int) -> Bool {
     @State private var dragMode: DragMode?
     @State private var didDrag = false
     @State private var followsRecording = true
+    @State private var followPlayhead = true
+    @State private var lastFollowPage: Int = -1
+    @State private var followTrigger: Int = 0
     @State private var horizontalOffset: CGFloat = 0
     @State private var noteIndex = FreeSynthRollNoteIndex(notes: [])
+    @State private var noteHeight: CGFloat = 10
 
-    private let noteHeight: CGFloat = 10
     private let totalRows = 128
 
     init(
@@ -221,6 +229,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
         supportsFreeNotes: Bool = true,
         bpm: Double = 120,
         isRecording: Bool = false,
+        editorHeight: CGFloat = RackDesignLayout.pianoHeight,
         onClose: (() -> Void)? = nil
     ) {
         self.state = state
@@ -230,6 +239,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
         self.supportsFreeNotes = supportsFreeNotes
         self.bpm = bpm
         self.isRecording = isRecording
+        self.editorHeight = editorHeight
         self.onClose = onClose
         _observer = StateObject(wrappedValue: FreeEditorStateObserver([
             discreteChanges(state.$patterns),
@@ -244,6 +254,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
     private var col: CGFloat { columnWidth * zoom }
     private var stepBeats: Double { FreeSynthRollInteraction.stepBeats(for: state.currentPattern) }
     private var canvasHeight: CGFloat { CGFloat(totalRows) * noteHeight }
+    private var gridViewportHeight: CGFloat { max(100, editorHeight - 56) }
 
     /// Displays existing free notes, or a non-mutating preview of legacy steps without materializing `freeNotes`.
     private var displayedNotes: [SynthNoteEvent] {
@@ -288,20 +299,43 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                                         }.id(page)
                                     }
                                 }
-                                .background(ManualTimelineScrollObserver(onScroll: { followsRecording = false }, onOffset: { horizontalOffset = $0 }))
+                                .background(ManualTimelineScrollObserver(onScroll: {
+                                    followPlayhead = false
+                                    followsRecording = false
+                                }, onOffset: { offset in
+                                    DispatchQueue.main.async {
+                                        horizontalOffset = offset
+                                    }
+                                }))
                             }
-                            .simultaneousGesture(DragGesture(minimumDistance: 3).onChanged { _ in followsRecording = false })
+                            .simultaneousGesture(DragGesture(minimumDistance: 3).onChanged { _ in followPlayhead = false; followsRecording = false })
                             .onReceive(playback.$beatPosition) { beat in
-                                guard isRecording, followsRecording, state.currentPattern.mode == .free else { return }
-                                let page = min(pageCount - 1, max(0, Int(beat / stepBeats) / 16))
+                                guard followPlayhead, playback.pattern == state.activePatternIndex, state.currentPattern.mode == .free else { return }
+                                if isRecording {
+                                    guard followsRecording else { return }
+                                } else {
+                                    guard playback.isPlaying else { return }
+                                }
+                                let page = min(pageCount - 1, max(0, Int(beat / max(0.01, stepBeats)) / 16))
+                                if lastFollowPage != page {
+                                    lastFollowPage = page
+                                    horizontal.scrollTo(page, anchor: .trailing)
+                                }
+                            }
+                            .onChange(of: followTrigger) { _ in
+                                guard followPlayhead else { return }
+                                let page = min(pageCount - 1, max(0, Int(playback.beatPosition / max(0.01, stepBeats)) / 16))
+                                lastFollowPage = page
                                 horizontal.scrollTo(page, anchor: .trailing)
                             }
-                            .onChange(of: isRecording) { recording in if recording { followsRecording = true } }
+                            .onChange(of: isRecording) { recording in
+                                if recording { followsRecording = true; followPlayhead = true }
+                            }
                         }
                     }
                 }
                 .overlay(alignment: .topLeading) { timelineRuler }
-                .frame(height: 166)
+                .frame(height: gridViewportHeight)
                 .onAppear { vertical.scrollTo(48, anchor: .center) }
             }
             footerBar
@@ -313,7 +347,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
         .onReceive(state.$selectedBank) { bank in refreshNoteIndex(slot: bank * 8 + state.selectedPatternInBank) }
         .onReceive(state.$selectedPatternInBank) { pattern in refreshNoteIndex(slot: state.selectedBank * 8 + pattern) }
         .padding(.vertical, 3)
-        .frame(height: RackDesignLayout.pianoHeight)
+        .frame(height: editorHeight)
         .background(Color(white: 0.08))
         .foregroundColor(.white)
         .help("Klick: freie Note/Akkord setzen oder löschen · Ziehen: frei verschieben · rechter Notenrand: Dauer · Snap optional")
@@ -349,6 +383,30 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                     .accessibilityLabel(statusMessage)
             }
             Spacer()
+            Button {
+                followPlayhead.toggle()
+                followsRecording = followPlayhead
+                if followPlayhead {
+                    followTrigger &+= 1
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "arrow.right.to.line")
+                    Text("Follow")
+                }
+            }
+            .buttonStyle(RackButtonStyle(selected: followPlayhead, tint: RackDesign.amber, compact: true))
+            .help("Playhead bei Wiedergabe automatisch folgen (pausiert bei manuellem Scrollen)")
+            RackPopupMenu(
+                noteHeight == 8 ? "Tasten: Klein" : (noteHeight == 12 ? "Tasten: Groß" : "Tasten: Normal"),
+                width: 98,
+                items: [
+                    RackPopupItem("Tasten: Klein (8 pt · Mehr Oktaven)") { noteHeight = 8 },
+                    RackPopupItem("Tasten: Normal (10 pt)") { noteHeight = 10 },
+                    RackPopupItem("Tasten: Groß (12 pt)") { noteHeight = 12 }
+                ]
+            )
+            .help("Tastenhöhe und sichtbare Oktavenanzahl anpassen")
             RackPopupMenu(
                 "Snap: \(state.snap.title)",
                 width: 92,

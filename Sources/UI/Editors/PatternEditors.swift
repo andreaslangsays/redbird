@@ -100,62 +100,115 @@ struct CompactStepPagePicker: View {
     let audition:(Int)->Void
     let columnWidth: CGFloat
     let bpm: Double
+    let editorHeight: CGFloat
     let onClose: (() -> Void)?
     @StateObject private var observer:PatternEditorObserver
     @State private var zoom:CGFloat=1
+    @State private var followPlayhead: Bool = true
+    @State private var lastFollowPage: Int = -1
+    @State private var followTrigger: Int = 0
+    @State private var noteHeight: CGFloat = 10
     @ObservedObject private var clipboard=PatternEditorClipboard.shared
     @State private var dragStep:Int?
     @State private var resizing=false
     @State private var original:TB303Step?
     @State private var moved=false
-    init(state:TB303State,playback:PlaybackIndicator,audition:@escaping(Int)->Void,columnWidth:CGFloat=45,bpm:Double=120,onClose:(()->Void)?=nil){
+    init(state:TB303State,playback:PlaybackIndicator,audition:@escaping(Int)->Void,columnWidth:CGFloat=45,bpm:Double=120,editorHeight:CGFloat=RackDesignLayout.pianoHeight,onClose:(()->Void)?=nil){
         self.state=state;self.playback=playback;self.audition=audition
         self.columnWidth=columnWidth
         self.bpm=bpm
+        self.editorHeight=editorHeight
         self.onClose=onClose
         _observer=StateObject(wrappedValue:PatternEditorObserver([patternChanges(state.$patterns),patternChanges(state.$selectedBank),patternChanges(state.$selectedPatternInBank)]))
     }
     private var col:CGFloat{columnWidth*zoom}
-    private let noteHeight: CGFloat = 10
+    private var gridViewportHeight: CGFloat { max(100, editorHeight - 86) }
+    private var totalCanvasHeight: CGFloat { 37.0 * noteHeight }
     var body:some View {
         let _=observer
         VStack(spacing:2){
             HStack(spacing:8){
                 Text("PIANO ROLL · \(String(Character(UnicodeScalar(65+state.selectedBank)!)))\(state.selectedPatternInBank+1)").font(.system(size:13,weight:.medium))
                 Spacer()
+                Button {
+                    followPlayhead.toggle()
+                    if followPlayhead {
+                        followTrigger &+= 1
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.right.to.line")
+                        Text("Follow")
+                    }
+                }
+                .buttonStyle(RackButtonStyle(selected: followPlayhead, tint: RackDesign.amber, compact: true))
+                .help("Playhead bei Wiedergabe automatisch folgen (pausiert bei manuellem Scrollen)")
+                RackPopupMenu(
+                    noteHeight == 8 ? "Tasten: Klein" : (noteHeight == 12 ? "Tasten: Groß" : "Tasten: Normal"),
+                    width: 98,
+                    items: [
+                        RackPopupItem("Tasten: Klein (8 pt · 3 Oktaven komplett)") { noteHeight = 8 },
+                        RackPopupItem("Tasten: Normal (10 pt)") { noteHeight = 10 },
+                        RackPopupItem("Tasten: Groß (12 pt)") { noteHeight = 12 }
+                    ]
+                )
+                .help("Tastenhöhe und sichtbare Oktavenanzahl anpassen")
                 SynthPatternLengthControls(state: state, bpm: bpm)
                 RackPopupMenu("Zoom", width:85, items:[CGFloat(1),1.5,2].map { level in RackPopupItem("\(Int(level*100)) %") { zoom=level } })
                 Button("Kopieren"){clipboard.bass=state.currentPattern};Button("Einfügen"){if let p=clipboard.bass{state.currentPattern=p}}.disabled(clipboard.bass == nil)
                 Button("Leeren"){state.clearCurrentPattern()}
                 if let onClose {Button(action:onClose){Image(systemName:"chevron.up")}.accessibilityLabel("Piano Roll schließen")}
             }.buttonStyle(RackButtonStyle(compact:true)).font(.system(size:11)).padding(.horizontal,10).frame(height:28).background(RackDesign.graphite)
-            ScrollView(.horizontal){
-                VStack(spacing:2){
-                    HStack(spacing:0){Text("Note").frame(width:62);ForEach(0..<64,id:\.self){i in Text("\(i+1)").frame(width:col).foregroundColor(i<state.currentPattern.stepCount ? .white:.gray)}}.font(.system(size:8)).frame(height:14)
-                    ScrollViewReader{proxy in
-                        ScrollView(.vertical){
-                            HStack(spacing:0){
-                                VStack(spacing:0){ForEach((24...60).reversed(),id:\.self){midi in
-                                    Button { audition(midi) } label:{
-                                        ZStack(alignment:.leading){
-                                            Rectangle().fill(Color(white:0.8))
-                                            if blackKey(midi){Rectangle().fill(Color(white:0.08)).frame(width:38)}
-                                            if midi%12==0 {Text(noteLabel(midi)).font(.system(size:8)).foregroundStyle(Color(white:0.3)).frame(maxWidth:.infinity,alignment:.trailing).padding(.trailing,3)}
-                                        }.frame(width:62,height:noteHeight).overlay(alignment:.bottom){Rectangle().fill(Color.black.opacity(0.3)).frame(height:0.5)}
-                                    }
-                                        .buttonStyle(.plain).id(midi).accessibilityLabel("Ton \(noteLabel(midi)) vorhören")
-                                }}
-                                ZStack(alignment:.topLeading){
-                                    pianoCanvas
-                                    EditorPlayhead(playback:playback,selected:state.activePatternIndex,column:col,height:370).allowsHitTesting(false)
-                                }.frame(width:col*64,height:370)
+            ScrollViewReader { horizProxy in
+                ScrollView(.horizontal){
+                    VStack(spacing:2){
+                        HStack(spacing:0){
+                            Text("Note").frame(width:62)
+                            ForEach(0..<64,id:\.self){i in
+                                Text("\(i+1)").frame(width:col).foregroundColor(i<state.currentPattern.stepCount ? .white:.gray)
+                                    .id("piano_step_\(i)")
                             }
-                        }.frame(height:136).onAppear{proxy.scrollTo(36,anchor:.center)}
+                        }.font(.system(size:8)).frame(height:14)
+                        ScrollViewReader{proxy in
+                            ScrollView(.vertical){
+                                HStack(spacing:0){
+                                    VStack(spacing:0){ForEach((24...60).reversed(),id:\.self){midi in
+                                        Button { audition(midi) } label:{
+                                            ZStack(alignment:.leading){
+                                                Rectangle().fill(Color(white:0.8))
+                                                if blackKey(midi){Rectangle().fill(Color(white:0.08)).frame(width:38)}
+                                                if midi%12==0 {Text(noteLabel(midi)).font(.system(size:noteHeight < 10 ? 7 : 8)).foregroundStyle(Color(white:0.3)).frame(maxWidth:.infinity,alignment:.trailing).padding(.trailing,3)}
+                                            }.frame(width:62,height:noteHeight).overlay(alignment:.bottom){Rectangle().fill(Color.black.opacity(0.3)).frame(height:0.5)}
+                                        }
+                                            .buttonStyle(.plain).id(midi).accessibilityLabel("Ton \(noteLabel(midi)) vorhören")
+                                    }}
+                                    ZStack(alignment:.topLeading){
+                                        pianoCanvas
+                                        EditorPlayhead(playback:playback,selected:state.activePatternIndex,column:col,height:totalCanvasHeight).allowsHitTesting(false)
+                                    }.frame(width:col*64,height:totalCanvasHeight)
+                                }
+                            }.frame(height:gridViewportHeight).onAppear{proxy.scrollTo(36,anchor:.center)}
+                        }
+                        flagRow("Accent",slide:false);flagRow("Slide",slide:true)
                     }
-                    flagRow("Accent",slide:false);flagRow("Slide",slide:true)
+                }
+                .simultaneousGesture(DragGesture(minimumDistance: 3).onChanged { _ in followPlayhead = false })
+                .onReceive(playback.$step) { step in
+                    guard followPlayhead, playback.isPlaying, playback.pattern == state.activePatternIndex else { return }
+                    let page = step / 16
+                    if lastFollowPage != page {
+                        lastFollowPage = page
+                        horizProxy.scrollTo("piano_step_\(page * 16)", anchor: .leading)
+                    }
+                }
+                .onChange(of: followTrigger) { _ in
+                    guard followPlayhead else { return }
+                    let page = playback.step / 16
+                    lastFollowPage = page
+                    horizProxy.scrollTo("piano_step_\(page * 16)", anchor: .leading)
                 }
             }
-        }.padding(.vertical,3).frame(height:RackDesignLayout.pianoHeight).background(Color(white:0.08)).foregroundColor(.white)
+        }.padding(.vertical,3).frame(height:editorHeight).background(Color(white:0.08)).foregroundColor(.white)
             .help("Klick: Note setzen/löschen · Ziehen: Tonhöhe · rechter Notenrand: Gate · Klaviatur: vorhören")
     }
     private func flagRow(_ title:String,slide:Bool)->some View {
@@ -179,10 +232,10 @@ struct CompactStepPagePicker: View {
                 if i>=state.currentPattern.stepCount{context.fill(Path(CGRect(x:CGFloat(i)*col,y:0,width:col,height:size.height)),with:.color(.black.opacity(0.55)));continue}
                 let s=state.currentPattern.steps[i]
                 if !s.isRest {
-                    let rect=CGRect(x:CGFloat(i)*col+1,y:CGFloat(60-s.midiNoteNumber)*noteHeight+2,width:max(5,col*CGFloat(s.isSlide ? 1:s.gateFraction)-2),height:6)
+                    let rect=CGRect(x:CGFloat(i)*col+1,y:CGFloat(60-s.midiNoteNumber)*noteHeight+2,width:max(5,col*CGFloat(s.isSlide ? 1:s.gateFraction)-2),height:max(4, noteHeight - 4))
                     let palette:[Color] = [Color(red:0.87,green:0.36,blue:0.33),Color(red:0.89,green:0.63,blue:0.28),Color(red:0.76,green:0.72,blue:0.25),Color(red:0.4,green:0.74,blue:0.36),Color(red:0.27,green:0.72,blue:0.56),Color(red:0.3,green:0.64,blue:0.79),Color(red:0.77,green:0.38,blue:0.64)]
                     context.fill(Path(rect),with:.color(palette[s.midiNoteNumber%palette.count]))
-                    context.stroke(Path(CGRect(x:rect.maxX-3,y:rect.minY+2,width:1,height:8)),with:.color(.black.opacity(0.5)),lineWidth:1)
+                    context.stroke(Path(CGRect(x:rect.maxX-3,y:rect.minY+1,width:1,height:max(2, noteHeight - 2))),with:.color(.black.opacity(0.5)),lineWidth:1)
                 }
             }
         }.gesture(DragGesture(minimumDistance:0).onChanged{g in
