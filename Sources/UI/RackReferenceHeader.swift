@@ -159,29 +159,65 @@ import RedbirdCore
                 Button { engine.stopPlayback() } label: { Image(systemName: "stop.fill").frame(width: 52) }.accessibilityLabel("Wiedergabe stoppen")
                 RackRecordButton(engine: engine)
             }
-            HStack(spacing: 5) {
-                RackTempoInput(engine: engine, bpm: $clock.bpm).frame(width: 62)
-                Text("BPM").font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(RackDesign.amber.opacity(0.85))
-            }
-            .font(.system(size: 14, design: .monospaced))
-            .frame(width: 154, height: 30)
-            .background(Color(red: 0.05, green: 0.05, blue: 0.06))
-            .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.black, lineWidth: 1.2))
-            .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color.white.opacity(0.08), lineWidth: 0.8).padding(1))
-            .midiLearnParameter(.tempo)
-            
-            HStack(spacing: 12) {
-                Text("Shuffle").foregroundStyle(Color(white: 0.6))
-                HStack(spacing: 4) {
-                    TextField("Shuffle", value: Binding(get: { Int((clock.shuffle * 100).rounded()) }, set: { clock.shuffle = Float(max(0, min(100, $0))) / 100 }), format: .number).textFieldStyle(.plain).frame(width: 26).accessibilityLabel("Shuffle in Prozent")
-                    Text("%").foregroundStyle(RackDesign.amber.opacity(0.85))
+            // BPM Potentiometer Control
+            HStack(spacing: 8) {
+                Text("Tempo").foregroundStyle(Color(white: 0.6))
+                RackPotentiometer(
+                    value: clock.bpmPotentiometerBinding,
+                    defaultValue: SequencerClock.defaultNormalizedBPM,
+                    diameter: 28,
+                    tint: RackDesign.amber,
+                    tooltip: { _ in "\(String(format: "%.1f", clock.bpm)) BPM" },
+                    accessibilityLabel: "Tempo",
+                    accessibilityValue: "\(String(format: "%.1f", clock.bpm)) BPM"
+                ) { direction in
+                    let step = NSEvent.modifierFlags.contains(.shift) ? 0.1 : 1.0
+                    clock.bpm = max(20.0, min(240.0, clock.bpm + Double(direction) * step))
                 }
-                .frame(width: 90, height: 28)
+                HStack(spacing: 4) {
+                    RackTempoInput(engine: engine, bpm: $clock.bpm).frame(width: 56)
+                    Text("BPM").font(.system(size: 11, weight: .bold, design: .monospaced)).foregroundStyle(RackDesign.amber.opacity(0.85))
+                }
+                .font(.system(size: 14, design: .monospaced))
+                .frame(width: 104, height: 30)
                 .background(Color(red: 0.05, green: 0.05, blue: 0.06))
                 .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.black, lineWidth: 1.2))
                 .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color.white.opacity(0.08), lineWidth: 0.8).padding(1))
-                .midiLearnParameter(.shuffle)
-            }.font(.system(size: 12))
+            }
+            .midiLearnParameter(.tempo)
+            .help("Tempo / BPM: Potentiometer drehen · Umschalt: Feinabstimmung · Doppelklick: 120 BPM · Klicken zum Eintippen")
+            
+            // Swing / Shuffle Potentiometer Control
+            HStack(spacing: 8) {
+                Text("Shuffle").foregroundStyle(Color(white: 0.6))
+                RackPotentiometer(
+                    value: clock.shufflePotentiometerBinding,
+                    defaultValue: 0.0,
+                    diameter: 28,
+                    tint: RackDesign.amber,
+                    tooltip: { _ in "\(Int((clock.shuffle * 100).rounded())) %" },
+                    accessibilityLabel: "Shuffle",
+                    accessibilityValue: "\(Int((clock.shuffle * 100).rounded())) Prozent"
+                ) { direction in
+                    let step: Float = NSEvent.modifierFlags.contains(.shift) ? 0.005 : 0.01
+                    clock.shuffle = max(0.0, min(1.0, clock.shuffle + Float(direction) * step))
+                }
+                HStack(spacing: 3) {
+                    TextField("Shuffle", value: Binding(get: { Int((clock.shuffle * 100).rounded()) }, set: { clock.shuffle = Float(max(0, min(100, $0))) / 100 }), format: .number)
+                        .textFieldStyle(.plain)
+                        .frame(width: 28)
+                        .multilineTextAlignment(.trailing)
+                        .accessibilityLabel("Shuffle in Prozent")
+                    Text("%").foregroundStyle(RackDesign.amber.opacity(0.85))
+                }
+                .frame(width: 68, height: 28)
+                .background(Color(red: 0.05, green: 0.05, blue: 0.06))
+                .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.black, lineWidth: 1.2))
+                .overlay(RoundedRectangle(cornerRadius: 2).stroke(Color.white.opacity(0.08), lineWidth: 0.8).padding(1))
+            }
+            .font(.system(size: 12))
+            .midiLearnParameter(.shuffle)
+            .help("Shuffle / Swing: Potentiometer drehen · Umschalt: Feinabstimmung · Doppelklick: 0 % · Klicken zum Eintippen")
             
             HStack(spacing: 10) {
                 Text("Takt").foregroundStyle(Color(white: 0.6))

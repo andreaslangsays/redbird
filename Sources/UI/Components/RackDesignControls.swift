@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import Combine
 import RedbirdCore
 
@@ -242,7 +243,7 @@ struct RackPanelSurface: ViewModifier {
     }
 }
 
-private struct RackKnobFace: View, Equatable {
+struct RackKnobFace: View, Equatable {
     let value: Float
     let diameter: CGFloat
     let tint: Color
@@ -309,5 +310,120 @@ private struct RackKnobFace: View, Equatable {
     var body: some View {
         RackKnob(control.title, value: state.controlBinding(control.path), publisher: state[keyPath: control.publisher].eraseToAnyPublisher(), diameter: 19, tint: RackDesign.orange, dark: dark, defaultValue: control.defaultValue, accessibilityTitle: MIDIParameterChoice.title(control.id.controlAddress!))
             .midiLearnParameter(control.id)
+    }
+}
+
+@MainActor struct RackPotentiometer: View {
+    let binding: Binding<Float>
+    let defaultValue: Float
+    let diameter: CGFloat
+    let tint: Color
+    let tooltip: ((Float) -> String)?
+    let accessibilityLabel: String
+    let accessibilityValue: String
+    var onStep: ((Int) -> Void)? = nil
+
+    @State private var tracking = false
+    @State private var hovering = false
+
+    init(
+        value: Binding<Float>,
+        defaultValue: Float = 0.5,
+        diameter: CGFloat = 26,
+        tint: Color = RackDesign.amber,
+        tooltip: ((Float) -> String)? = nil,
+        accessibilityLabel: String = "Potentiometer",
+        accessibilityValue: String = "",
+        onStep: ((Int) -> Void)? = nil
+    ) {
+        self.binding = value
+        self.defaultValue = defaultValue
+        self.diameter = diameter
+        self.tint = tint
+        self.tooltip = tooltip
+        self.accessibilityLabel = accessibilityLabel
+        self.accessibilityValue = accessibilityValue
+        self.onStep = onStep
+    }
+
+    var body: some View {
+        RackKnobFace(value: binding.wrappedValue, diameter: diameter, tint: tint)
+            .overlay(
+                NativeControlSurface(
+                    kind: .knob,
+                    logicalHeight: diameter,
+                    value: binding,
+                    defaultValue: defaultValue,
+                    onTrackingChanged: { tracking = $0 },
+                    onHoverChanged: { hovering = $0 }
+                )
+            )
+            .overlay(alignment: .top) {
+                if tracking, let tooltipText = tooltip?(binding.wrappedValue) {
+                    Text(tooltipText)
+                        .font(.system(size: 10, weight: .bold, design: .monospaced))
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Color.black.opacity(0.92))
+                        .foregroundStyle(tint)
+                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                        .overlay(RoundedRectangle(cornerRadius: 3).stroke(tint.opacity(0.4), lineWidth: 0.8))
+                        .shadow(color: tint.opacity(0.35), radius: 3)
+                        .fixedSize()
+                        .offset(y: -26)
+                        .allowsHitTesting(false)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibilityLabel)
+            .accessibilityValue(accessibilityValue)
+            .accessibilityAdjustableAction { direction in
+                if let onStep {
+                    onStep(direction == .increment ? 1 : -1)
+                } else {
+                    binding.wrappedValue = max(0, min(1, binding.wrappedValue + (direction == .increment ? 0.02 : -0.02)))
+                }
+            }
+            .help("\(accessibilityLabel): ziehen · Umschalt: fein · Doppelklick: Standard")
+    }
+}
+
+extension SequencerClock {
+    public static let minBPM: Double = 20.0
+    public static let maxBPM: Double = 240.0
+    public static let defaultBPM: Double = 120.0
+    public static let defaultNormalizedBPM: Float = Float((120.0 - 20.0) / (240.0 - 20.0)) // 100/220 ≈ 0.4545455
+
+    public func setNormalizedBPM(_ normalized: Float, fine: Bool = false) {
+        let raw = Self.minBPM + Double(max(0.0, min(1.0, normalized))) * (Self.maxBPM - Self.minBPM)
+        let clamped = max(Self.minBPM, min(Self.maxBPM, raw))
+        if fine {
+            bpm = (clamped * 10.0).rounded() / 10.0
+        } else {
+            bpm = clamped.rounded()
+        }
+    }
+
+    public func setNormalizedShuffle(_ normalized: Float, fine: Bool = false) {
+        let clamped = max(0.0, min(1.0, normalized))
+        if fine {
+            shuffle = (clamped * 200.0).rounded() / 200.0
+        } else {
+            shuffle = (clamped * 100.0).rounded() / 100.0
+        }
+    }
+
+    public var bpmPotentiometerBinding: Binding<Float> {
+        Binding(
+            get: { Float(max(0.0, min(1.0, (self.bpm - Self.minBPM) / (Self.maxBPM - Self.minBPM)))) },
+            set: { self.setNormalizedBPM($0, fine: NSEvent.modifierFlags.contains(.shift)) }
+        )
+    }
+
+    public var shufflePotentiometerBinding: Binding<Float> {
+        Binding(
+            get: { max(0.0, min(1.0, self.shuffle)) },
+            set: { self.setNormalizedShuffle($0, fine: NSEvent.modifierFlags.contains(.shift)) }
+        )
     }
 }

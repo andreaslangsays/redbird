@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 import RedbirdCore
 
 @MainActor struct RackWorkspaceTransport: View {
@@ -13,20 +14,62 @@ import RedbirdCore
                 Button { engine.stopPlayback() } label: { Image(systemName: "stop.fill").frame(width: 28) }.accessibilityLabel("Wiedergabe stoppen")
                 RackRecordButton(engine: engine)
             }.buttonStyle(RackButtonStyle())
+            
+            // BPM Potentiometer Control
             HStack(spacing: 6) {
-                RackTempoInput(engine: engine, bpm: $clock.bpm).frame(width: 55)
+                RackPotentiometer(
+                    value: clock.bpmPotentiometerBinding,
+                    defaultValue: SequencerClock.defaultNormalizedBPM,
+                    diameter: 22,
+                    tint: RackDesign.amber,
+                    tooltip: { _ in "\(String(format: "%.1f", clock.bpm)) BPM" },
+                    accessibilityLabel: "Tempo",
+                    accessibilityValue: "\(String(format: "%.1f", clock.bpm)) BPM"
+                ) { direction in
+                    let step = NSEvent.modifierFlags.contains(.shift) ? 0.1 : 1.0
+                    clock.bpm = max(20.0, min(240.0, clock.bpm + Double(direction) * step))
+                }
+                RackTempoInput(engine: engine, bpm: $clock.bpm).frame(width: 52)
                 Text("BPM").foregroundStyle(.gray).fixedSize()
-                Stepper("Tempo", value: Binding(get: { clock.bpm }, set: { clock.bpm = max(20, min(240, $0)) }), in: 20...240).labelsHidden()
-            }.font(.system(size: 13, weight: .medium, design: .monospaced))
-                .padding(.horizontal, 10).frame(height: 29).background(Color.black.opacity(0.45)).clipShape(RoundedRectangle(cornerRadius: 4))
-                .midiLearnParameter(.tempo)
-            HStack(spacing: 7) {
+            }
+            .font(.system(size: 13, weight: .medium, design: .monospaced))
+            .padding(.horizontal, 8)
+            .frame(height: 29)
+            .background(Color.black.opacity(0.45))
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .midiLearnParameter(.tempo)
+            .help("Tempo / BPM: Potentiometer drehen · Umschalt: Feinabstimmung · Doppelklick: 120 BPM · Klicken zum Eintippen")
+            
+            // Shuffle Potentiometer Control
+            HStack(spacing: 6) {
                 Text("Shuffle").foregroundStyle(.gray)
+                RackPotentiometer(
+                    value: clock.shufflePotentiometerBinding,
+                    defaultValue: 0.0,
+                    diameter: 22,
+                    tint: RackDesign.amber,
+                    tooltip: { _ in "\(Int((clock.shuffle * 100).rounded())) %" },
+                    accessibilityLabel: "Shuffle",
+                    accessibilityValue: "\(Int((clock.shuffle * 100).rounded())) Prozent"
+                ) { direction in
+                    let step: Float = NSEvent.modifierFlags.contains(.shift) ? 0.005 : 0.01
+                    clock.shuffle = max(0.0, min(1.0, clock.shuffle + Float(direction) * step))
+                }
                 TextField("Shuffle", value: Binding(get: { Int((clock.shuffle * 100).rounded()) }, set: { clock.shuffle = Float(max(0, min(100, $0))) / 100 }), format: .number)
-                    .textFieldStyle(.plain).frame(width: 28).accessibilityLabel("Shuffle in Prozent")
+                    .textFieldStyle(.plain)
+                    .frame(width: 26)
+                    .multilineTextAlignment(.trailing)
+                    .accessibilityLabel("Shuffle in Prozent")
                 Text("%")
-                Stepper("Shuffle", value: Binding(get: { Int((clock.shuffle * 100).rounded()) }, set: { clock.shuffle = Float(max(0, min(100, $0))) / 100 }), in: 0...100).labelsHidden()
-            }.font(.system(size: 11, weight: .medium, design: .monospaced)).midiLearnParameter(.shuffle)
+            }
+            .font(.system(size: 11, weight: .medium, design: .monospaced))
+            .padding(.horizontal, 8)
+            .frame(height: 29)
+            .background(Color.black.opacity(0.45))
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .midiLearnParameter(.shuffle)
+            .help("Shuffle / Swing: Potentiometer drehen · Umschalt: Feinabstimmung · Doppelklick: 0 % · Klicken zum Eintippen")
+            
             Text(String(format: "TAKT %03d", clock.songBar)).font(.system(size: 11, weight: .medium, design: .monospaced)).foregroundStyle(Color(white: 0.6))
             Spacer(minLength: 6)
             RackMIDIConnectionStatus()
