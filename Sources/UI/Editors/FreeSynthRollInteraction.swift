@@ -267,6 +267,45 @@ public enum FreeSynthRollInteraction {
         return true
     }
 
+    @discardableResult
+    public static func toggleSlide(id: UInt32, in pattern: inout TB303Pattern) -> Bool {
+        guard id != 0 else { return false }
+        var working = FreeSynthPatternEditing.materialize(pattern)
+        guard var notes = working.freeNotes, let index = notes.firstIndex(where: { $0.id == id }) else { return false }
+        let currentNote = notes[index]
+        if currentNote.isSlide {
+            notes[index].legatoFromID = nil
+            notes[index].legatoFromPreviousLoop = false
+        } else {
+            let predecessors = notes.filter { $0.id != id && $0.startBeat < currentNote.startBeat + 1e-6 }
+                .sorted { ($0.startBeat + $0.durationBeats) > ($1.startBeat + $1.durationBeats) }
+            if let pred = predecessors.first {
+                if pred.startBeat + pred.durationBeats < currentNote.startBeat - 1e-6 {
+                    if let predIdx = notes.firstIndex(where: { $0.id == pred.id }) {
+                        notes[predIdx].durationBeats = currentNote.startBeat - pred.startBeat
+                    }
+                }
+                notes[index].legatoFromID = pred.id
+                notes[index].legatoFromPreviousLoop = false
+            } else if currentNote.startBeat <= 0.05 {
+                let loopEnd = working.durationBeats
+                if let lastNote = notes.filter({ $0.id != id }).sorted(by: { ($0.startBeat + $0.durationBeats) > ($1.startBeat + $1.durationBeats) }).first {
+                    if let lastIdx = notes.firstIndex(where: { $0.id == lastNote.id }) {
+                        notes[lastIdx].durationBeats = max(0.05, loopEnd - lastNote.startBeat)
+                    }
+                    notes[index].startBeat = 0
+                    notes[index].legatoFromID = lastNote.id
+                    notes[index].legatoFromPreviousLoop = true
+                }
+            }
+        }
+        working.freeNotes = notes
+        cleanupBrokenLegatoLinks(in: &working)
+        guard (try? FreeSynthPatternEditing.validate(working)) != nil else { return false }
+        pattern = working
+        return true
+    }
+
     public static func cleanupBrokenLegatoLinks(in pattern: inout TB303Pattern) {
         guard var notes = pattern.freeNotes else { return }
         let end = pattern.durationBeats

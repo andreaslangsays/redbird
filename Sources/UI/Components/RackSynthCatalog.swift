@@ -28,7 +28,7 @@ enum RackSynthCatalog {
         let common: [RackControlDescriptor<TB303State>] = [
             .init("TUNE",ids[0],\.tune,\.$tune), .init("CUTOFF",ids[1],\.cutoff,\.$cutoff),
             .init("RESO",ids[2],\.resonance,\.$resonance), .init("ENV MOD",ids[3],\.envMod,\.$envMod),
-            .init("DECAY",ids[4],\.decay,\.$decay), .init(kind == .tb303 ? "ACCENT" : "VOICE LVL",ids[5],\.accent,\.$accent)
+            .init("DECAY",ids[4],\.decay,\.$decay), .init("ACCENT",ids[5],\.accent,\.$accent)
         ]
         guard kind != .tb303 else { return common }
         return common + [

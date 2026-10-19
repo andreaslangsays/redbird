@@ -11,6 +11,16 @@ public struct SynthNoteEvent: Codable, Equatable, Identifiable {
     /// The predecessor belongs to the preceding iteration, including a one-note loop.
     public var legatoFromPreviousLoop: Bool
 
+    public var isSlide: Bool {
+        get { legatoFromID != nil || legatoFromPreviousLoop }
+        set {
+            if !newValue {
+                legatoFromID = nil
+                legatoFromPreviousLoop = false
+            }
+        }
+    }
+
     public init(id: UInt32, midiNote: UInt8, startBeat: Double, durationBeats: Double,
                 velocity: Float = 1, isAccent: Bool = false, legatoFromID: UInt32? = nil, legatoFromPreviousLoop: Bool = false) {
         self.id = id; self.midiNote = midiNote

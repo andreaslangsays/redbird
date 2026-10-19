@@ -53,17 +53,59 @@ import RedbirdCore
                                     CompactStepPagePicker(page: $stepPage).frame(width: 220)
                                     ForEach(0..<16, id: \.self) { local in
                                         let index = stepPage * 16 + local
+                                        let step = state.currentPattern.steps[index]
                                         Button {
                                             state.editStepIndex = index
-                                            let step = state.currentPattern.steps[index]
                                             if !step.isRest { engine.previewNote(unit: state.unitId, midiNote: step.midiNoteNumber) }
                                         } label: {
-                                            Text("\(index + 1)").font(.system(size: 9, weight: .semibold))
-                                                .frame(width: 26, height: 18)
-                                                .background(state.editStepIndex == index ? RackDesign.orange : Color(white: 0.15))
-                                                .clipShape(RoundedRectangle(cornerRadius: 2))
+                                            ZStack(alignment: .topTrailing) {
+                                                Text("\(index + 1)").font(.system(size: 9, weight: .semibold))
+                                                    .frame(width: 26, height: 18)
+                                                    .background(state.editStepIndex == index ? RackDesign.orange : Color(white: 0.15))
+                                                    .clipShape(RoundedRectangle(cornerRadius: 2))
+                                                HStack(spacing: 1.5) {
+                                                    if step.isAccent {
+                                                        Circle().fill(Color.orange).frame(width: 3.5, height: 3.5)
+                                                    }
+                                                    if step.isSlide {
+                                                        Circle().fill(RackDesign.amber).frame(width: 3.5, height: 3.5)
+                                                    }
+                                                }
+                                                .padding(1.5)
+                                            }
                                         }.buttonStyle(.plain).disabled(index >= state.currentPattern.stepCount)
                                             .accessibilityLabel("Synth \(state.unitId) Step \(index + 1)")
+                                    }
+                                    HStack(spacing: 3) {
+                                        Button {
+                                            state.toggleAccentForCurrentStep()
+                                        } label: {
+                                            HStack(spacing: 2) {
+                                                Circle().fill(state.currentEditStep.isAccent ? RackDesign.orange : Color(white: 0.3)).frame(width: 4, height: 4)
+                                                Text("ACC").font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                            }
+                                            .padding(.horizontal, 5).frame(height: 18)
+                                            .background(state.currentEditStep.isAccent ? RackDesign.orange.opacity(0.3) : Color(white: 0.15))
+                                            .clipShape(RoundedRectangle(cornerRadius: 2))
+                                            .overlay(RoundedRectangle(cornerRadius: 2).stroke(state.currentEditStep.isAccent ? RackDesign.orange : Color.black.opacity(0.6), lineWidth: 0.8))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("Accent für aktuellen Step \(state.editStepIndex + 1) umschalten")
+                                        
+                                        Button {
+                                            state.toggleSlideForCurrentStep()
+                                        } label: {
+                                            HStack(spacing: 2) {
+                                                Circle().fill(state.currentEditStep.isSlide ? RackDesign.amber : Color(white: 0.3)).frame(width: 4, height: 4)
+                                                Text("SLI").font(.system(size: 8.5, weight: .bold, design: .monospaced))
+                                            }
+                                            .padding(.horizontal, 5).frame(height: 18)
+                                            .background(state.currentEditStep.isSlide ? RackDesign.amber.opacity(0.3) : Color(white: 0.15))
+                                            .clipShape(RoundedRectangle(cornerRadius: 2))
+                                            .overlay(RoundedRectangle(cornerRadius: 2).stroke(state.currentEditStep.isSlide ? RackDesign.amber : Color.black.opacity(0.6), lineWidth: 0.8))
+                                        }
+                                        .buttonStyle(.plain)
+                                        .help("Slide für aktuellen Step \(state.editStepIndex + 1) umschalten")
                                     }
                                 } else {
                                     Text("Free · \(state.displayedStepCount) Steps").font(.system(size: 10))

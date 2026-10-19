@@ -16,7 +16,29 @@ extension TB303State {
             s.note=midiNote-36-octave*12;s.octave=octave;s.isRest=false
         }
         if let gate { s.gateFraction=gate };if let rest { s.isRest=rest };if let accent { s.isAccent=accent };if let slide { s.isSlide=slide }
-        guard s != p.steps[index] else { return };p.steps[index]=s;currentPattern=p
+        guard s != p.steps[index] else { return }
+        p.steps[index]=s
+        if var notes = p.freeNotes {
+            let beat = p.stepDurationBeats
+            let start = Double(index) * beat
+            let end = start + beat
+            for i in notes.indices where notes[i].startBeat >= start - 1e-4 && notes[i].startBeat < end - 1e-4 {
+                if let accent { notes[i].isAccent = accent }
+                if let slide {
+                    if slide {
+                        let prevStart = start - beat
+                        if let pred = notes.first(where: { $0.startBeat >= prevStart - 1e-4 && $0.startBeat < start - 1e-4 }) {
+                            notes[i].legatoFromID = pred.id
+                        }
+                    } else {
+                        notes[i].legatoFromID = nil
+                        notes[i].legatoFromPreviousLoop = false
+                    }
+                }
+            }
+            p.freeNotes = notes
+        }
+        currentPattern=p
     }
 
     @discardableResult
@@ -57,6 +79,14 @@ extension TB303State {
     func toggleFreeNoteAccent(id: UInt32) -> Bool {
         var p = currentPattern
         guard FreeSynthRollInteraction.toggleAccent(id: id, in: &p) else { return false }
+        currentPattern = p
+        return true
+    }
+
+    @discardableResult
+    func toggleFreeNoteSlide(id: UInt32) -> Bool {
+        var p = currentPattern
+        guard FreeSynthRollInteraction.toggleSlide(id: id, in: &p) else { return false }
         currentPattern = p
         return true
     }

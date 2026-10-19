@@ -254,7 +254,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
     private var col: CGFloat { columnWidth * zoom }
     private var stepBeats: Double { FreeSynthRollInteraction.stepBeats(for: state.currentPattern) }
     private var canvasHeight: CGFloat { CGFloat(totalRows) * noteHeight }
-    private var gridViewportHeight: CGFloat { max(100, editorHeight - 56) }
+    private var gridViewportHeight: CGFloat { max(100, editorHeight - 86) }
 
     /// Displays existing free notes, or a non-mutating preview of legacy steps without materializing `freeNotes`.
     private var displayedNotes: [SynthNoteEvent] {
@@ -338,6 +338,8 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                 .frame(height: gridViewportHeight)
                 .onAppear { vertical.scrollTo(48, anchor: .center) }
             }
+            flagRow("ACCENT", isSlide: false)
+            flagRow("SLIDE", isSlide: true)
             footerBar
         }
         .onAppear { refreshNoteIndex() }
@@ -422,6 +424,13 @@ private func freeBlackKey(_ midi: Int) -> Bool {
             }
             .buttonStyle(RackButtonStyle(selected: selectedNote?.isAccent == true, compact: true))
             .disabled(selectedNote == nil)
+            Button("Slide") {
+                if let id = selectedNote?.id {
+                    _ = state.toggleFreeNoteSlide(id: id)
+                }
+            }
+            .buttonStyle(RackButtonStyle(selected: selectedNote?.isSlide == true, compact: true))
+            .disabled(selectedNote == nil)
             Button("Löschen") {
                 if let id = selectedNote?.id, state.deleteFreeNote(id: id) {
                     selectedNoteID = nil
@@ -498,7 +507,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                 .font(.system(size: 9, weight: .medium))
                 .foregroundColor(Color(white: 0.72))
             if let sel = selectedNote {
-                Text("Auswahl: \(freeNoteLabel(Int(sel.midiNote))) · Start \(String(format: "%.3f", sel.startBeat)) B · Dauer \(String(format: "%.3f", sel.durationBeats)) B\(sel.isAccent ? " · Accent" : "")")
+                Text("Auswahl: \(freeNoteLabel(Int(sel.midiNote))) · Start \(String(format: "%.3f", sel.startBeat)) B · Dauer \(String(format: "%.3f", sel.durationBeats)) B\(sel.isAccent ? " · Accent" : "")\(sel.isSlide ? " · Slide" : "")")
                     .font(.system(size: 9))
                     .foregroundColor(.orange)
             }
@@ -578,6 +587,12 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                 )
                 let handleX = max(rect.minX + 2, rect.maxX - 3)
                 context.fill(Path(CGRect(x: handleX, y: rect.minY + 1, width: 2, height: max(2, rect.height - 2))), with: .color(.black.opacity(0.55)))
+                if note.isSlide && rect.width >= 8 {
+                    var slidePath = Path()
+                    slidePath.move(to: CGPoint(x: rect.minX + 2, y: rect.maxY - 2))
+                    slidePath.addQuadCurve(to: CGPoint(x: rect.maxX - 4, y: rect.minY + 2), control: CGPoint(x: rect.midX, y: rect.maxY - 2))
+                    context.stroke(slidePath, with: .color(.white.opacity(0.85)), lineWidth: 1.2)
+                }
             }
 
             if steps.upperBound == activeSteps {
@@ -667,5 +682,123 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                 }
         )
         .accessibilityLabel("Freier Poly-Piano-Roll: 5 Stimmen, Snap \(state.snap.title)")
+    }
+
+    private func isStepAccent(_ index: Int) -> Bool {
+        if let notes = state.currentPattern.freeNotes {
+            let beat = stepBeats
+            let start = Double(index) * beat
+            let end = start + beat
+            if let note = notes.first(where: { $0.startBeat >= start - 1e-4 && $0.startBeat < end - 1e-4 }) {
+                return note.isAccent
+            }
+        }
+        guard index < state.currentPattern.steps.count else { return false }
+        return state.currentPattern.steps[index].isAccent
+    }
+
+    private func isStepSlide(_ index: Int) -> Bool {
+        if let notes = state.currentPattern.freeNotes {
+            let beat = stepBeats
+            let start = Double(index) * beat
+            let end = start + beat
+            if let note = notes.first(where: { $0.startBeat >= start - 1e-4 && $0.startBeat < end - 1e-4 }) {
+                return note.isSlide
+            }
+        }
+        guard index < state.currentPattern.steps.count else { return false }
+        return state.currentPattern.steps[index].isSlide
+    }
+
+    private func toggleStepAccent(_ index: Int) {
+        if var notes = state.currentPattern.freeNotes {
+            let beat = stepBeats
+            let start = Double(index) * beat
+            let end = start + beat
+            var modified = false
+            for i in notes.indices where notes[i].startBeat >= start - 1e-4 && notes[i].startBeat < end - 1e-4 {
+                notes[i].isAccent.toggle()
+                modified = true
+            }
+            if modified {
+                var p = state.currentPattern
+                p.freeNotes = notes
+                state.currentPattern = p
+                return
+            }
+        }
+        guard (0..<state.displayedStepCount).contains(index) else { return }
+        let current = state.currentPattern.steps[index].isAccent
+        state.editPianoStep(index, accent: !current)
+    }
+
+    private func toggleStepSlide(_ index: Int) {
+        if var notes = state.currentPattern.freeNotes {
+            let beat = stepBeats
+            let start = Double(index) * beat
+            let end = start + beat
+            var modified = false
+            for i in notes.indices where notes[i].startBeat >= start - 1e-4 && notes[i].startBeat < end - 1e-4 {
+                if notes[i].isSlide {
+                    notes[i].legatoFromID = nil
+                    notes[i].legatoFromPreviousLoop = false
+                } else {
+                    let prevStart = start - beat
+                    if let pred = notes.first(where: { $0.startBeat >= prevStart - 1e-4 && $0.startBeat < start - 1e-4 }) {
+                        notes[i].legatoFromID = pred.id
+                    } else {
+                        notes[i].legatoFromPreviousLoop = true
+                    }
+                }
+                modified = true
+            }
+            if modified {
+                var p = state.currentPattern
+                p.freeNotes = notes
+                state.currentPattern = p
+                return
+            }
+        }
+        guard (0..<state.displayedStepCount).contains(index) else { return }
+        let current = state.currentPattern.steps[index].isSlide
+        state.editPianoStep(index, slide: !current)
+    }
+
+    private func flagRow(_ title: String, isSlide: Bool) -> some View {
+        HStack(spacing: 0) {
+            Text(title).font(.system(size: 8, weight: .bold, design: .monospaced))
+                .foregroundColor(Color(white: 0.6))
+                .frame(width: 62, alignment: .trailing)
+                .padding(.trailing, 4)
+            GeometryReader { geo in
+                let totalSteps = state.displayedStepCount
+                let visible = FreeSynthRollInteraction.visibleStepRange(offset: horizontalOffset, width: geo.size.width, columnWidth: col, totalSteps: totalSteps)
+                ZStack(alignment: .leading) {
+                    ForEach(visible, id: \.self) { step in
+                        let active = isSlide ? isStepSlide(step) : isStepAccent(step)
+                        let x = CGFloat(step) * col - horizontalOffset
+                        Button {
+                            if isSlide {
+                                toggleStepSlide(step)
+                            } else {
+                                toggleStepAccent(step)
+                            }
+                        } label: {
+                            RoundedRectangle(cornerRadius: 1.5)
+                                .fill(active ? (isSlide ? RackDesign.amber : RackDesign.orange) : Color(white: 0.22))
+                                .frame(width: max(10, min(col - 2, 22)), height: 11)
+                                .overlay(RoundedRectangle(cornerRadius: 1.5).stroke(Color.black.opacity(0.6), lineWidth: 0.5))
+                        }
+                        .buttonStyle(.plain)
+                        .position(x: x + col / 2, y: geo.size.height / 2)
+                        .accessibilityLabel("\(title) Step \(step + 1)")
+                    }
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+                .clipped()
+            }
+        }
+        .frame(height: 14)
+        .background(RackDesign.graphite.opacity(0.85))
     }
 }

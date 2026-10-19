@@ -284,7 +284,7 @@ public struct TB303UnitView: View {
                 ObservedKnob(title: "RESO", value: state.controlBinding(\.resonance), publisher: state.$resonance.eraseToAnyPublisher(), diameter: 28, defaultValue: 0.5).midiLearnParameter(state.unitId == 1 ? .s1Resonance : .s2Resonance)
                 ObservedKnob(title: "ENV.MOD", value: state.controlBinding(\.envMod), publisher: state.$envMod.eraseToAnyPublisher(), diameter: 28, defaultValue: 0.5).midiLearnParameter(state.unitId == 1 ? .s1EnvMod : .s2EnvMod)
                 ObservedKnob(title: "DECAY", value: state.controlBinding(\.decay), publisher: state.$decay.eraseToAnyPublisher(), diameter: 28, defaultValue: 0.5).midiLearnParameter(state.unitId == 1 ? .s1Decay : .s2Decay)
-                ObservedKnob(title: state.engineKind == .tb303 ? "ACCENT" : "VOICE LVL", value: state.controlBinding(\.accent), publisher: state.$accent.eraseToAnyPublisher(), diameter: 28, defaultValue: 0.5).midiLearnParameter(state.unitId == 1 ? .s1Accent : .s2Accent)
+                ObservedKnob(title: "ACCENT", value: state.controlBinding(\.accent), publisher: state.$accent.eraseToAnyPublisher(), diameter: 28, defaultValue: 0.5).midiLearnParameter(state.unitId == 1 ? .s1Accent : .s2Accent)
                 
                 // EDIT STEP LED display
                 VStack(spacing: 1) {
