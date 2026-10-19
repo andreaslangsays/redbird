@@ -45,6 +45,12 @@ import AppKit
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             audioEngine.autoSaveCurrentSession()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { _ in
+            audioEngine.autoSaveCurrentSession()
+        }
+        .onReceive(Timer.publish(every: 20, on: .main, in: .common).autoconnect()) { _ in
+            audioEngine.autoSaveCurrentSession()
+        }
     }
     private var designCanvas: some View {
         VStack(spacing: 0) {

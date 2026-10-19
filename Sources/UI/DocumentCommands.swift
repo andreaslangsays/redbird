@@ -178,7 +178,25 @@ import RedbirdCore
     func restoreLastProjectIfAvailable() {
         guard audioUnitHost == nil else { return }
         
-        // 1. If the last opened project was a factory song preset
+        // 1. Try autosaved session if available - ALWAYS restore the exact state the user left off with!
+        let autoSaveURL = RecentFilesStore.shared.autoSaveSessionURL
+        if FileManager.default.fileExists(atPath: autoSaveURL.path) {
+            do {
+                let data = try Data(contentsOf: autoSaveURL)
+                let doc = try RackDocumentCodec.decodeSong(data)
+                try restoreSong(doc)
+                documentTitle = doc.title
+                if let lastURL = RecentFilesStore.shared.lastProjectURL, FileManager.default.fileExists(atPath: lastURL.path) {
+                    documentURL = lastURL
+                }
+                return
+            } catch {
+                print("Autosave restore failed: \(error)")
+                // fall through to backup options if autosave file is corrupted
+            }
+        }
+        
+        // 2. If the last opened project was a factory song preset
         if RecentFilesStore.shared.lastProjectKind == .factorySong,
            let name = RecentFilesStore.shared.lastProjectName,
            let preset = FactorySongPreset.allCases.first(where: { $0.title == name }) {
@@ -190,7 +208,7 @@ import RedbirdCore
             }
         }
         
-        // 2. Try explicit lastProjectURL
+        // 3. Try explicit lastProjectURL
         if let lastURL = RecentFilesStore.shared.lastProjectURL,
            FileManager.default.fileExists(atPath: lastURL.path) {
             do {
@@ -214,7 +232,7 @@ import RedbirdCore
             }
         }
         
-        // 3. Try most recent song/rbs or factorySong in recents list that exists on disk
+        // 4. Try most recent song/rbs or factorySong in recents list that exists on disk
         for item in RecentFilesStore.shared.items {
             if let url = item.url, FileManager.default.fileExists(atPath: url.path) {
                 if item.kind == .song || item.kind == .rbs {
@@ -246,19 +264,6 @@ import RedbirdCore
                 }
             }
         }
-        
-        // 4. Try autosaved session if available
-        let autoSaveURL = RecentFilesStore.shared.autoSaveSessionURL
-        if FileManager.default.fileExists(atPath: autoSaveURL.path) {
-            do {
-                let data = try Data(contentsOf: autoSaveURL)
-                let doc = try RackDocumentCodec.decodeSong(data)
-                try restoreSong(doc)
-                documentTitle = doc.title
-            } catch {
-                // ignore
-            }
-        }
     }
     
     func autoSaveCurrentSession() {
@@ -274,7 +279,7 @@ import RedbirdCore
                 RecentFilesStore.shared.lastProjectKind = url.pathExtension.lowercased() == "rbs" ? .rbs : .song
             }
         } catch {
-            // ignore
+            print("AutoSave error: \(error)")
         }
     }
 }

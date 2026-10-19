@@ -137,7 +137,7 @@ extension AudioEngine {
               selections: [synth1State.activePatternIndex, synth2State.activePatternIndex, tr808State.activePatternIndex, tr909State.activePatternIndex],
               parameters: parameterBindings().map { .init(address: UInt32($0.id.nativeParameter!.rawValue), value: $0.read()) })
         if loadedModIDs.contains(where: { $0 != nil }) { document.drumKitIDs = loadedModIDs }
-        if synth1State.engineKind != .tb303 || synth2State.engineKind != .tb303 { document.synthPatches = [synth1State.synthPatch,synth2State.synthPatch] }
+        if synth1State.synthPatch != SynthPatch() || synth2State.synthPatch != SynthPatch() { document.synthPatches = [synth1State.synthPatch, synth2State.synthPatch] }
         return document
     }
     func restoreSong(_ document: RackSongDocument, preservingHostTransport: Bool = false) throws {
@@ -161,6 +161,7 @@ extension AudioEngine {
             for binding in bindings { binding.write(values[UInt32(binding.id.nativeParameter!.rawValue)]!) }
         }
         documentTitle = document.title
+        if !preservingHostTransport { publishPatterns() }
     }
     func patternDocument(unit: Int) -> RackPatternDocument {
         switch unit {
