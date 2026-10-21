@@ -1,0 +1,272 @@
+(function () {
+  'use strict';
+  const M=RedbirdModel,$=id=>document.getElementById(id);
+  const KEY='redbird-web-session-v1',SHORT=['BD','SD','LT','MT','HT','RS','CP','CB','CY','OH','CH'];
+  const NOTES=['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'];
+  const noteName=n=>NOTES[n%12]+(Math.floor(n/12)-1);
+  const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  let session=M.demo(0),selected=0,base=36,selectedVoice=[0,0],clipboard=null,lastEvent=null,saveTimer,noticeTimer;
+  let dirty=false,persistFailed=false;
+  const pianoPositions=[null,null];
+  try {const saved=localStorage.getItem(KEY);if(saved)session=M.validateSession(JSON.parse(saved));}catch {persistFailed=true;}
+  const engine=new RedbirdAudio(()=>session,onStep);
+  const get=path=>path.split('.').reduce((o,k)=>o[k],session);
+  function set(path,value) {const keys=path.split('.'),key=keys.pop();keys.reduce((o,k)=>o[k],session)[key]=value;}
+  const displayValue=(value,kind)=>kind==='semi'?(value>0?'+':'')+value+' st':kind==='db'?Math.round(value)+' dB':kind==='ratio'?value.toFixed(1)+':1':kind==='pan'?(Math.abs(value)<.02?'C':Math.round(Math.abs(value)*100)+(value<0?' L':' R')):Math.round(value*100)+'%';
+  function knob(label,path,min=0,max=1,step=.01,kind='percent',defaultValue=.5,small=false) {
+    const value=get(path),angle=-135+270*(value-min)/(max-min),display=displayValue(value,kind);
+    return `<div class="knob-control${small?' small':''}"><label>${label}</label><button class="knob" role="slider" aria-label="${label}" aria-valuemin="${min}" aria-valuemax="${max}" aria-valuenow="${value}" aria-valuetext="${display}" data-knob="${path}" data-min="${min}" data-max="${max}" data-step="${step}" data-kind="${kind}" data-default="${defaultValue}" style="--angle:${angle}deg" title="${label}: ${display}"></button><output>${display}</output></div>`;
+  }
+  function button(action,text,data='',active=false,title='') {
+    return `<button data-action="${action}" ${data} class="${active?'active':''}" ${title?`title="${escape(title)}"`:''}>${text}</button>`;
+  }
+  function patternIndex(i) {return session.mode==='song'&&engine.playing&&lastEvent?lastEvent.position.pattern:session.tracks[i].pattern;}
+  function pattern(i) {return session.tracks[i].patterns[patternIndex(i)];}
+  function mixSwitches(i) {
+    const t=session.tracks[i];
+    return `<div class="mix-switches"><button class="mute${t.mute?' active':''}" data-action="mute" data-track="${i}" aria-pressed="${t.mute}">MUTE</button><button class="${t.solo?'active':''}" data-action="solo" data-track="${i}" aria-pressed="${t.solo}">SOLO</button></div>`;
+  }
+  function miniSteps(i) {
+    const p=pattern(i);
+    return `<div class="mini-steps">${Array.from({length:16},(_,n)=>{
+      const on=i<2?p[n].on:p.some(row=>row[n]);
+      return `<button class="mini-step${on?' lit':''}${i<2&&p[n].accent?' accent':''}" data-action="mini" data-track="${i}" data-step="${n}" aria-label="${i<2?'Synth '+(i+1):session.tracks[i].type} Step ${n+1}" title="Editor öffnen · Step ${n+1}">${String(n+1).padStart(2,'0')}</button>`;
+    }).join('')}</div>`;
+  }
+  function patternKeys(i) {
+    return `<div class="pattern-keys">${Array.from({length:8},(_,p)=>button('pattern',p+1,`data-track="${i}" data-pattern="${p}"`,p===patternIndex(i),'Pattern '+(p+1))).join('')}</div>`;
+  }
+  function renderSynth(i) {
+    const t=session.tracks[i],path='tracks.'+i+'.';
+    $('synth-'+i).innerHTML=`<div class="pattern-rail"><h2 class="unit-title">SYNTH ${i+1}</h2><p class="unit-subtitle">MONOPHONIC BASS LINE</p><div class="pattern-label"><span>PATTERN</span><span>16 STEPS</span></div>${patternKeys(i)}<div class="rail-actions">${button('copy','COPY',`data-track="${i}"`)}${button('paste','PASTE',`data-track="${i}"`)}${button('random','RANDOM',`data-track="${i}"`)}${button('clear','CLEAR',`data-track="${i}"`)}</div></div><div class="instrument-main"><div class="instrument-topline"><div class="instrument-name"><h2>Transistor Bass<span class="number">0${i+1}</span></h2><span class="tag">ANALOG MODELING / 303</span></div>${mixSwitches(i)}</div><div class="controls"><div class="wave-select">${button('wave','SAW ↗',`data-track="${i}" data-wave="sawtooth"`,t.wave==='sawtooth')}${button('wave','SQR ⊓',`data-track="${i}" data-wave="square"`,t.wave==='square')}</div>${knob('TUNE',path+'tune',-12,12,1,'semi',0)}${knob('CUTOFF',path+'cutoff')}${knob('RESONANCE',path+'resonance')}${knob('ENV MOD',path+'env')}${knob('DECAY',path+'decay')}${knob('ACCENT',path+'accent')}${knob('LEVEL',path+'level',0,1,.01,'percent',.65)}${knob('PAN',path+'pan',-1,1,.01,'pan',0)}</div>${miniSteps(i)}<div class="instrument-bottom"><span><i class="led ${t.mute?'':'on'}"></i> ${t.wave==='square'?'SQUARE':'SAWTOOTH'} OSCILLATOR</span><span>ACCENT / SLIDE SEQUENCER</span>${button('edit','PIANO ROLL ↗',`data-track="${i}"`,selected===i)}</div></div>`;
+  }
+  function renderDrum(i) {
+    const t=session.tracks[i],v=selectedVoice[i-2];
+    $('drum-'+i).classList.toggle('dr909',i===3);
+    $('drum-'+i).innerHTML=`<div class="instrument-topline"><div class="instrument-name"><h2>Rhythm ${t.type}</h2><span class="tag">RHYTHM COMPOSER</span></div>${mixSwitches(i)}</div><div class="drum-voice-strip">${SHORT.map((name,j)=>button('voice',name,`data-track="${i}" data-voice="${j}"`,v===j,M.VOICES[j]+' vorhören')).join('')}</div><div class="drum-controls"><div class="drum-description">11 ANALOG VOICES<br>ACCENT / STEP WRITE</div>${knob('LEVEL','tracks.'+i+'.level',0,1,.01,'percent',.8,true)}${knob('PAN','tracks.'+i+'.pan',-1,1,.01,'pan',0,true)}${button('edit','EDIT ↗',`data-track="${i}"`,selected===i)}</div>${miniSteps(i)}<div class="instrument-bottom"><span>PTN <b style="color:var(--amber)">${String(patternIndex(i)+1).padStart(2,'0')}</b></span><span>16 STEP / ${i===2?'808':'909'} SYNTHESIS</span><div>${Array.from({length:8},(_,p)=>`<button data-action="pattern" data-track="${i}" data-pattern="${p}" class="${patternIndex(i)===p?'active':''}" style="padding:2px 4px;font-size:7px" title="Pattern ${p+1}">${p+1}</button>`).join('')}</div></div>`;
+  }
+  function renderInstruments() {for(let i=0;i<2;i++)renderSynth(i);for(let i=2;i<4;i++)renderDrum(i);}
+  function renderEditor(recenter=false) {
+    const previous=$('editor').querySelector('.piano-scroll');
+    if(previous)pianoPositions[Number(previous.dataset.track)]={top:previous.scrollTop,left:previous.scrollLeft};
+    const i=selected,t=session.tracks[i],p=pattern(i),isBass=i<2;
+    const tabs=['SYNTH 1','SYNTH 2','DRUM 808','DRUM 909'].map((name,n)=>button('edit',name,`data-track="${n}"`,selected===n)).join('');
+    let toolbar=`<strong>${isBass?'BASS LINE '+(i+1):'RHYTHM '+t.type} / PATTERN ${patternIndex(i)+1}</strong>`;
+    if(isBass) {
+      toolbar+=`<label for="octave">OCTAVE</label><select id="octave">${[24,36,48,60,72].map(n=>`<option value="${n}" ${base===n?'selected':''}>${noteName(n)}–${noteName(n+12)}</option>`).join('')}</select>${button('transpose','−',`data-track="${i}" data-amount="-1"`,false,'Alle Noten −1 Halbton')}${button('transpose','+',`data-track="${i}" data-amount="1"`,false,'Alle Noten +1 Halbton')}`;
+    } else {
+      const voice=selectedVoice[i-2],path=`tracks.${i}.voices.${voice}.`;
+      toolbar+=`<label for="voice-select">VOICE</label><select id="voice-select">${SHORT.map((x,n)=>`<option value="${n}" ${n===voice?'selected':''}>${x} · ${M.VOICES[n]}</option>`).join('')}</select>`;
+      toolbar+=knob('LEVEL',path+'level',0,1,.01,'percent',.8,true)+knob('TUNE',path+'tune',-12,12,1,'semi',0,true)+knob('DECAY',path+'decay',0,1,.01,'percent',.45,true);
+    }
+    toolbar+=button('copy','COPY',`data-track="${i}"`)+button('paste','PASTE',`data-track="${i}"`)+button('random','RANDOM',`data-track="${i}"`)+button('clear','CLEAR',`data-track="${i}"`);
+    let grid='<div class="sequence-grid" role="group" aria-label="'+(isBass?'Piano-Roll':'Drum-Sequencer')+'"><span class="grid-label number-label">'+(isBass?'NOTE':'VOICE')+'</span>'+Array.from({length:16},(_,n)=>`<span class="grid-label number-label" data-column="${n}">${String(n+1).padStart(2,'0')}</span>`).join('');
+    if(isBass) {
+      for(let note=84;note>=24;note--) {
+        const black=[1,3,6,8,10].includes(note%12);
+        grid+=`<button class="grid-label${black?' key-black':''}${note%12===0?' key-c':''}" data-action="audition" data-track="${i}" data-note="${note}" title="${noteName(note)} vorhören">${noteName(note)}</button>`;
+        for(let n=0;n<16;n++)grid+=`<button class="grid-cell${black?' black-row':''}${n%4===0?' beat-start':''}${p[n].on&&p[n].note===note?' note-on':''}" data-cell="bass" data-step="${n}" data-note="${note}" data-column="${n}" aria-label="Step ${n+1}, ${noteName(note)}" aria-pressed="${p[n].on&&p[n].note===note}"></button>`;
+      }
+      for(const [flag,label] of [['accent','ACC'],['slide','SLIDE']]) {
+        grid+=`<span class="grid-label flag-label flag-${flag}">${label}</span>`;
+        for(let n=0;n<16;n++)grid+=`<button class="grid-cell flag-cell flag-${flag}${p[n][flag]?' flag-on':''}" data-cell="${flag}" data-step="${n}" data-column="${n}" aria-label="Step ${n+1} ${label}" aria-pressed="${p[n][flag]}">${p[n][flag]?'●':'·'}</button>`;
+      }
+    } else {
+      for(let v=0;v<11;v++) {
+        grid+=`<button class="grid-label drum-label" data-action="voice" data-track="${i}" data-voice="${v}" title="${M.VOICES[v]} vorhören">${SHORT[v]} ${v===selectedVoice[i-2]?'·':''}</button>`;
+        for(let n=0;n<16;n++)grid+=`<button class="grid-cell drum-cell${n%4===0?' beat-start':''}${p[v][n]?' drum-on':''}${p[v][n]===2?' drum-accent':''}" data-cell="drum" data-step="${n}" data-voice="${v}" data-column="${n}" aria-label="${M.VOICES[v]}, Step ${n+1}, ${['aus','normal','Accent'][p[v][n]]}" aria-pressed="${p[v][n]>0}"></button>`;
+      }
+    }
+    grid+='</div>';
+
+    $('editor').innerHTML=`<div class="section-title"><h2>${isBass?'PIANO ROLL':'DRUM SEQUENCER'}</h2><div class="editor-tabs">${tabs}</div></div><div class="editor-toolbar">${toolbar}</div><div class="grid-scroll${isBass?' piano-scroll':''}" ${isBass?`data-track="${i}" tabindex="0" aria-label="Notenbereich C1 bis C6, vertikal scrollbar"`:''}>${grid}</div><p class="editor-hint">${isBass?'SCROLLEN · C1–C6 &nbsp; / &nbsp; KLICK · NOTE SETZEN / ENTFERNEN &nbsp; / &nbsp; ACC · BETONUNG &nbsp; / &nbsp; SLIDE · PORTAMENTO':'KLICK / ZIEHEN · STEPS MALEN &nbsp; / &nbsp; SHIFT-KLICK · ACCENT &nbsp; / &nbsp; RECHTSKLICK · ACCENT WECHSELN'}</p>`;
+    if(isBass) {
+      const viewport=$('editor').querySelector('.piano-scroll'),saved=pianoPositions[i];
+      if(saved&&!recenter) {viewport.scrollTop=saved.top;viewport.scrollLeft=saved.left;}
+      else {
+        const target=viewport.querySelector(`[data-cell="bass"][data-step="0"][data-note="${base+12}"]`);
+        viewport.scrollTop=target.getBoundingClientRect().top-viewport.getBoundingClientRect().top-21;
+      }
+    }
+    highlight();
+  }
+  function fxBlock(title,key,body) {return `<section class="fx-block"><div class="fx-block-header"><h3>${title}</h3><button class="fx-toggle ${session.fx[key]?'active':''}" data-action="fx" data-key="${key}" aria-pressed="${session.fx[key]}">${session.fx[key]?'ON':'OFF'}</button></div>${body}</section>`;}
+  function renderFX() {
+    const f=session.fx;
+    $('effects').innerHTML=`<div class="fx-master"><h2>MASTER</h2><p class="fx-subtitle">STEREO OUTPUT</p><div class="master-meter-section"><div class="vu-meter" aria-label="Ausgangspegel"><div class="vu-track"><div class="vu-fill"></div></div><div class="vu-track"><div class="vu-fill"></div></div></div><label class="fader-control"><input type="range" min="0" max="1" step=".01" value="${f.volume}" data-bind="fx.volume" aria-label="Master-Lautstärke"><output>${Math.round(f.volume*100)}%</output></label></div><span class="fx-subtitle">−∞ &nbsp;&nbsp; −12 &nbsp;&nbsp; 0 dB</span></div>`+
+      fxBlock('DISTORTION','distOn',`<div class="fx-controls">${knob('DRIVE','fx.drive',0,1,.01,'percent',.22)}</div>`)+
+      fxBlock('PCF FILTER','pcfOn',`<div class="fx-controls">${knob('CUTOFF','fx.pcfCutoff',0,1,.01,'percent',.65)}${knob('RES','fx.pcfRes',0,1,.01,'percent',.35)}</div><div class="fx-controls" style="margin-top:10px">${knob('DEPTH','fx.pcfDepth',0,1,.01,'percent',.5)}</div><label class="fx-select">MODE<select data-bind="fx.pcfType"><option value="lowpass" ${f.pcfType==='lowpass'?'selected':''}>LOW PASS</option><option value="bandpass" ${f.pcfType==='bandpass'?'selected':''}>BAND PASS</option></select></label><label class="fx-select">PATTERN<select data-bind="fx.pcfPattern" data-number>${['PULSE','GATE','SWEEP','SYNCOPATE'].map((x,i)=>`<option value="${i}" ${f.pcfPattern===i?'selected':''}>${x}</option>`).join('')}</select></label>`)+
+      fxBlock('STEREO DELAY','delayOn',`<div class="fx-controls">${knob('FEEDBACK','fx.feedback',0,.85,.01,'percent',.32)}${knob('MIX','fx.delayMix',0,1,.01,'percent',.18)}</div><label class="fx-select">SYNC<select data-bind="fx.delayTime" data-number>${['1/16','1/8','1/8 D','1/4','1/4 D','1/2'].map((x,i)=>`<option value="${i}" ${f.delayTime===i?'selected':''}>${x}</option>`).join('')}</select></label>`)+
+      fxBlock('COMPRESSOR','compOn',`<div class="fx-controls">${knob('THRESHOLD','fx.threshold',-48,0,1,'db',-18)}${knob('RATIO','fx.ratio',1,20,.5,'ratio',4)}</div>`)+
+      '<div class="fx-bottom"><b>REDBIRD SIGNAL CHAIN</b>DIST → PCF → DELAY → COMP</div>';
+  }
+  function renderSong() {
+    $('pattern-mode').classList.toggle('active',session.mode==='pattern');$('song-mode').classList.toggle('active',session.mode==='song');
+    $('song-chain').innerHTML=session.song.map((x,i)=>`<div class="song-slot" data-slot="${i}"><span>${String(i+1).padStart(2,'0')} / PATTERN · REPEAT</span><select data-song="pattern" data-index="${i}" aria-label="Slot ${i+1} Pattern">${Array.from({length:8},(_,n)=>`<option value="${n}" ${x.pattern===n?'selected':''}>P${n+1}</option>`).join('')}</select><select data-song="repeats" data-index="${i}" aria-label="Slot ${i+1} Wiederholungen">${Array.from({length:8},(_,n)=>`<option value="${n+1}" ${x.repeats===n+1?'selected':''}>× ${n+1}</option>`).join('')}</select><button data-action="remove-song" data-index="${i}" aria-label="Slot ${i+1} entfernen" ${session.song.length===1?'disabled':''}>×</button></div>`).join('');highlight();
+  }
+  function render() {
+    $('session-title').value=session.title;$('tempo').value=session.tempo;$('swing').value=session.swing;$('swing-value').textContent=Math.round(session.swing*100)+'%';
+    renderInstruments();renderEditor();renderFX();renderSong();
+  }
+  function notice(message) {clearTimeout(noticeTimer);$('notice').textContent=message;$('notice').classList.add('visible');noticeTimer=setTimeout(()=>$('notice').classList.remove('visible'),4500);}
+  function persist() {
+    clearTimeout(saveTimer);
+    try {localStorage.setItem(KEY,JSON.stringify(session));$('save-status').textContent='Lokal gespeichert · '+new Date().toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});persistFailed=false;}
+    catch {$('save-status').textContent='Lokales Speichern nicht verfügbar · Datei sichern';if(!persistFailed)notice('Lokales Speichern nicht verfügbar. Bitte die Session als Datei speichern.');persistFailed=true;}
+  }
+  function changed() {dirty=true;engine.update();$('save-status').textContent='Änderungen werden gesichert …';clearTimeout(saveTimer);saveTimer=setTimeout(persist,350);}
+  function stop() {engine.stop();lastEvent=null;$('play').setAttribute('aria-pressed','false');$('run-led').classList.remove('on');$('transport-status').textContent='STOPPED';$('position').textContent='001:01';renderInstruments();renderEditor();highlight();}
+  let starting=false;
+  async function play() {
+    if(starting)return;
+    if(engine.playing){stop();return;}
+    starting=true;
+    try {await engine.start();if(engine.playing){$('play').setAttribute('aria-pressed','true');$('run-led').classList.add('on');$('transport-status').textContent='RUNNING';}}
+    catch(error){stop();notice(error.message);}finally{starting=false;}
+  }
+  function onStep(event) {
+    const oldPattern=lastEvent?.position.pattern;lastEvent=event;
+    $('position').textContent=String(event.bar+1).padStart(3,'0')+':'+String(event.step+1).padStart(2,'0');
+    if(session.mode==='song'&&oldPattern!==event.position.pattern){renderInstruments();renderEditor();}
+    highlight();
+  }
+  function highlight() {
+    document.querySelectorAll('.playhead').forEach(el=>el.classList.remove('playhead'));
+    document.querySelectorAll('.song-slot.current').forEach(el=>el.classList.remove('current'));
+    if(!lastEvent||!engine.playing)return;
+    const n=lastEvent.step;
+    document.querySelectorAll('.mini-steps').forEach(el=>el.children[n]?.classList.add('playhead'));
+    document.querySelectorAll(`[data-column="${n}"]`).forEach(el=>el.classList.add('playhead'));
+    if(session.mode==='song')document.querySelector(`[data-slot="${lastEvent.position.index}"]`)?.classList.add('current');
+  }
+  async function audition(i,n) {try{await engine.audition(i,n);}catch(e){notice(e.message);}}
+  function edit(i,scroll=false) {selected=i;if(i<2){const notes=pattern(i).filter(n=>n.on).map(n=>n.note);if(notes.length)base=Math.max(24,Math.min(72,Math.floor(Math.min(...notes)/12)*12));}renderInstruments();renderEditor();if(scroll)$('editor').scrollIntoView({behavior:'smooth',block:'nearest'});}
+  function replaceSession(next) {stop();session=next;dirty=false;selected=0;base=36;pianoPositions.fill(null);$('editor').replaceChildren();render();persist();}
+  function confirmReplace() {return !dirty||confirm('Aktuelle Session ersetzen? Sie ist lokal gesichert. Für eine separate Kopie zuerst „Speichern“ verwenden.');}
+  function exportFile() {
+    persist();const blob=new Blob([JSON.stringify(session,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+    a.href=url;a.download=(session.title.replace(/[^a-zA-Z0-9äöüÄÖÜß _-]/g,'').trim()||'Redbird')+'.redbirdweb';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);dirty=false;notice('Session als Datei exportiert.');
+  }
+  async function importFile(file) {
+    if(!file)return;
+    try {
+      if(file.size>2*1024*1024)throw new Error('Die Datei ist zu groß (maximal 2 MB).');
+      const next=M.validateSession(JSON.parse(await file.text()));
+      if(confirmReplace()){replaceSession(next);notice('Session geladen: '+session.title);}
+    }catch(error){notice(error instanceof SyntaxError?'Die Datei enthält kein gültiges JSON. Originale .rbs-Dateien werden nicht unterstützt.':error.message);}
+    $('file-input').value='';
+  }
+  document.addEventListener('click',e=>{
+    const b=e.target.closest('[data-action]');if(!b)return;
+    const action=b.dataset.action,i=Number(b.dataset.track),t=session.tracks[i];
+    if(action==='edit'){edit(i,true);return;}
+    if(action==='mini'){edit(i,true);return;}
+    if(action==='audition'){audition(i,Number(b.dataset.note));return;}
+    if(action==='voice'){selectedVoice[i-2]=Number(b.dataset.voice);selected=i;renderDrum(i);renderEditor();audition(i,Number(b.dataset.voice));return;}
+    if(action==='pattern'){t.pattern=Number(b.dataset.pattern);renderInstruments();renderEditor();changed();return;}
+    if(action==='mute'||action==='solo'){t[action]=!t[action];renderInstruments();changed();return;}
+    if(action==='wave'){t.wave=b.dataset.wave;renderSynth(i);changed();return;}
+    if(action==='copy'){clipboard={type:i<2?'bass':'drum',data:M.clone(pattern(i))};notice('Pattern '+(patternIndex(i)+1)+' kopiert.');return;}
+    if(action==='paste') {
+      if(!clipboard||clipboard.type!==(i<2?'bass':'drum')){notice('Zuerst ein Pattern desselben Instrumenttyps kopieren.');return;}
+      t.patterns[patternIndex(i)]=M.clone(clipboard.data);
+    }
+    if(action==='clear')t.patterns[patternIndex(i)]=i<2?M.blankBass():M.blankDrums();
+    if(action==='random') {
+      if(i<2)t.patterns[patternIndex(i)]=Array.from({length:16},()=>({on:Math.random()<.75,note:36+[0,0,3,7,10,12][Math.floor(Math.random()*6)],accent:Math.random()<.25,slide:Math.random()<.25}));
+      else t.patterns[patternIndex(i)]=Array.from({length:11},(_,v)=>Array.from({length:16},(_,n)=>v===0&&n%4===0?2:Math.random()<(v===10?.35:.07)?1:0));
+    }
+    if(action==='transpose')pattern(i).forEach(n=>n.note=Math.min(84,Math.max(24,n.note+Number(b.dataset.amount))));
+    if(['clear','paste','random','transpose'].includes(action)){renderInstruments();renderEditor();changed();return;}
+    if(action==='fx'){session.fx[b.dataset.key]=!session.fx[b.dataset.key];renderFX();changed();return;}
+    if(action==='remove-song'&&session.song.length>1){session.song.splice(Number(b.dataset.index),1);renderSong();changed();}
+  });
+  function applyKnob(el,value) {
+    const min=Number(el.dataset.min),max=Number(el.dataset.max),step=Number(el.dataset.step);
+    value=Math.max(min,Math.min(max,Math.round(value/step)*step));value=Number(value.toFixed(4));
+    set(el.dataset.knob,value);el.style.setProperty('--angle',(-135+270*(value-min)/(max-min))+'deg');
+    const text=displayValue(value,el.dataset.kind);el.setAttribute('aria-valuenow',value);el.setAttribute('aria-valuetext',text);el.title=el.getAttribute('aria-label')+': '+text;el.nextElementSibling.textContent=text;changed();
+  }
+  let dragKnob=null,paint=null;
+  document.addEventListener('pointerdown',e=>{
+    const knobEl=e.target.closest('[data-knob]');
+    if(knobEl&&e.button===0){e.preventDefault();knobEl.focus();dragKnob={el:knobEl,y:e.clientY,value:get(knobEl.dataset.knob),id:e.pointerId};knobEl.setPointerCapture(e.pointerId);return;}
+    const cell=e.target.closest('[data-cell]');
+    if(cell&&e.button===0){e.preventDefault();cell.focus();paint={kind:cell.dataset.cell,value:null,visited:new Set()};paintCell(cell,e.shiftKey);}
+  });
+  document.addEventListener('pointermove',e=>{
+    if(dragKnob){const {el,y,value}=dragKnob;applyKnob(el,value+(y-e.clientY)*(Number(el.dataset.max)-Number(el.dataset.min))/140);return;}
+    if(paint&&e.buttons===1){const cell=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-cell]');if(cell)paintCell(cell,e.shiftKey);}
+  });
+  document.addEventListener('pointerup',finishGesture);document.addEventListener('pointercancel',finishGesture);
+  window.addEventListener('blur',finishGesture);
+  function finishGesture() {
+    dragKnob=null;
+    if(paint){paint=null;renderInstruments();renderEditor();}
+  }
+  function paintCell(cell,accent=false) {
+    if(cell.dataset.cell!==paint.kind)return;
+    const n=Number(cell.dataset.step),note=Number(cell.dataset.note),voice=Number(cell.dataset.voice),p=pattern(selected),kind=cell.dataset.cell;
+    const key=kind==='bass'?n+':'+note:kind==='drum'?voice+':'+n:n;
+    if(paint.visited.has(key))return;paint.visited.add(key);
+    if(kind==='bass') {
+      if(paint.value===null)paint.value=!(p[n].on&&p[n].note===note);
+      p[n].note=note;p[n].on=paint.value;
+      document.querySelectorAll(`.grid-cell[data-cell="bass"][data-step="${n}"]`).forEach(el=>{const on=p[n].on&&Number(el.dataset.note)===note;el.classList.toggle('note-on',on);el.setAttribute('aria-pressed',on);});
+      if(paint.value&&!engine.playing)audition(selected,note);
+    } else if(kind==='drum') {
+      if(paint.value===null)paint.value=accent?(p[voice][n]===2?0:2):(p[voice][n]?0:1);
+      p[voice][n]=paint.value;cell.classList.toggle('drum-on',paint.value>0);cell.classList.toggle('drum-accent',paint.value===2);cell.setAttribute('aria-pressed',paint.value>0);
+    } else {
+      if(paint.value===null)paint.value=!p[n][kind];p[n][kind]=paint.value;cell.classList.toggle('flag-on',paint.value);cell.textContent=paint.value?'●':'·';cell.setAttribute('aria-pressed',paint.value);
+    }
+    changed();
+  }
+  document.addEventListener('click',e=>{
+    const cell=e.target.closest('[data-cell]');if(cell&&e.detail===0){paint={kind:cell.dataset.cell,value:null,visited:new Set()};paintCell(cell,e.shiftKey);finishGesture();}
+  });
+  document.addEventListener('contextmenu',e=>{
+    const cell=e.target.closest('[data-cell="drum"]');if(!cell)return;e.preventDefault();
+    const row=pattern(selected)[Number(cell.dataset.voice)],n=Number(cell.dataset.step);row[n]=row[n]===2?1:2;renderInstruments();renderEditor();changed();
+  });
+  document.addEventListener('dblclick',e=>{const el=e.target.closest('[data-knob]');if(el)applyKnob(el,Number(el.dataset.default));});
+  document.addEventListener('keydown',e=>{
+    const k=e.target.closest('[data-knob]');
+    if(k){
+      const delta=['ArrowUp','ArrowRight'].includes(e.key)?1:['ArrowDown','ArrowLeft'].includes(e.key)?-1:0;
+      if(delta){e.preventDefault();applyKnob(k,get(k.dataset.knob)+delta*Number(k.dataset.step)*(e.shiftKey?10:1));return;}
+      if(e.key==='Home'||e.key==='End'){e.preventDefault();applyKnob(k,Number(k.dataset[e.key==='Home'?'min':'max']));return;}
+    }
+    if(e.key===' '&&!e.repeat&&!e.target.closest('input,select,textarea,button,dialog')){e.preventDefault();play();}
+    if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();exportFile();}
+  });
+  document.addEventListener('input',e=>{
+    const el=e.target;
+    if(el.dataset.bind){set(el.dataset.bind,el.hasAttribute('data-number')||el.type==='range'?Number(el.value):el.value);if(el.nextElementSibling?.tagName==='OUTPUT')el.nextElementSibling.textContent=Math.round(Number(el.value)*100)+'%';changed();}
+    if(el.id==='swing'){session.swing=Number(el.value);$('swing-value').textContent=Math.round(session.swing*100)+'%';changed();}
+    if(el.id==='session-title'){session.title=el.value;changed();}
+  });
+  document.addEventListener('change',e=>{
+    const el=e.target;
+    if(el.id==='tempo'){const value=Number(el.value);session.tempo=Number.isFinite(value)?Math.max(60,Math.min(240,value)):128;el.value=session.tempo;changed();}
+    if(el.id==='octave'){base=Number(el.value);renderEditor(true);}
+    if(el.id==='voice-select'){selectedVoice[selected-2]=Number(el.value);renderDrum(selected);renderEditor();}
+    if(el.dataset.song){session.song[Number(el.dataset.index)][el.dataset.song]=Number(el.value);changed();}
+  });
+  $('play').addEventListener('click',play);$('stop').addEventListener('click',stop);
+  $('rewind').addEventListener('click',async()=>{const wasPlaying=engine.playing;stop();if(wasPlaying)await play();});
+  $('new').addEventListener('click',()=>{if(confirmReplace())replaceSession(M.createSession());});
+  $('save').addEventListener('click',exportFile);$('open').addEventListener('click',()=>$('file-input').click());
+  $('file-input').addEventListener('change',e=>importFile(e.target.files[0]));
+  $('load-demo').addEventListener('click',()=>{if(confirmReplace())replaceSession(M.demo(Number($('demo').value)));});
+  $('pattern-mode').addEventListener('click',()=>setMode('pattern'));$('song-mode').addEventListener('click',()=>setMode('song'));
+  function setMode(mode){const running=engine.playing;stop();session.mode=mode;render();changed();if(running)play();}
+  $('add-song').addEventListener('click',()=>{if(session.song.length>=64){notice('Maximal 64 Taktgruppen.');return;}session.song.push({pattern:session.song.at(-1).pattern,repeats:1});renderSong();changed();});
+  for(const id of ['help','footer-help'])$(id).addEventListener('click',()=>$('help-dialog').showModal());
+  $('close-help').addEventListener('click',()=>$('help-dialog').close());
+  window.addEventListener('pagehide',()=>{persist();engine.stop();});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)persist();});
+  function frame(){engine.frame();const level=engine.meter(),height=Math.min(100,Math.max(0,(20*Math.log10(level||.00001)+48)/48*100));document.querySelectorAll('.vu-fill').forEach(el=>el.style.height=height+'%');requestAnimationFrame(frame);}
+  render();requestAnimationFrame(frame);
+  if(persistFailed){$('save-status').textContent='Lokale Sicherung nicht verfügbar oder ungültig · Datei sichern';notice('Keine gültige lokale Sicherung verfügbar. Demo geladen.');}
+})();
