@@ -180,3 +180,68 @@ test('synth piano roll scrolls through C1–C6, keeps flags visible and preserve
  assert.equal(await roll.evaluate(el=>el.scrollTop),savedPosition);
  assert.deepEqual(p.errors,[]);await p.close();
 });
+
+test('Android Chrome touch swipes scroll both editors without editing, while taps still edit',async()=>{
+ const p=await browser.newPage({viewport:{width:393,height:851},isMobile:true,hasTouch:true,
+   userAgent:'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36'});
+ const errors=[];p.on('pageerror',e=>errors.push(e.message));await p.goto(url);
+ await p.fill('#session-title','Android gestures');await saveState(p);
+ const cdp=await p.context().newCDPSession(p);
+ async function swipe(x,y,dx,dy) {
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+  for(let n=1;n<=10;n++){await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x+dx*n/10,y:y+dy*n/10}]});await p.waitForTimeout(20);}
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await p.waitForTimeout(450);
+ }
+ for(const track of [0,2]) {
+  await p.locator(`.editor-tabs [data-track="${track}"]`).tap();
+  const roll=p.locator('#editor .grid-scroll');await roll.scrollIntoViewIfNeeded();
+  await roll.evaluate(el=>el.scrollLeft=0);
+  const before=await state(p),box=await roll.boundingBox();
+  await swipe(box.x+box.width-30,box.y+85,-210,0);
+  assert.ok(await roll.evaluate(el=>el.scrollLeft)>100,'Android swipe must scroll horizontally');
+  assert.deepEqual(await state(p),before,'swiping must not edit notes or drum steps');
+  const left=await roll.evaluate(el=>el.scrollLeft);
+  if(track===0) {
+   const top=await roll.evaluate(el=>el.scrollTop);
+   const box=await roll.boundingBox();await swipe(box.x+box.width/2,box.y+170,0,-85);
+   assert.ok(await roll.evaluate(el=>el.scrollTop)>top,'vertical touch scrolling must still work');
+   assert.deepEqual(await state(p),before);
+  }
+  // Tap the center of a visible cell. A fixed coordinate can hit the 1 px
+  // grid gap after native scrolling has settled at a fractional offset.
+  const target=await roll.evaluate(el=>{
+    const viewport=el.getBoundingClientRect();
+    return Array.from(el.querySelectorAll('[data-cell]')).map(cell=>{
+      const r=cell.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+      return {cell,x,y,distance:Math.hypot(x-(viewport.x+viewport.width/2),y-(viewport.y+85))};
+    }).filter(({cell,x,y})=>x>viewport.left+5&&x<viewport.right-5&&y>viewport.top+25&&y<Math.min(viewport.bottom-45,innerHeight-10)&&document.elementFromPoint(x,y)===cell)
+      .sort((a,b)=>a.distance-b.distance).map(({x,y})=>({x,y}))[0]||null;
+  });
+  assert.ok(target,'tap must land on a grid cell');
+  await p.touchscreen.tap(target.x,target.y);const after=await saveState(p);
+  assert.notDeepEqual(after.tracks[track].patterns,before.tracks[track].patterns,'tap must edit');
+  assert.ok(Math.abs(await roll.evaluate(el=>el.scrollLeft)-left)<2,'tap must preserve horizontal scroll');
+ }
+ assert.deepEqual(errors,[]);await p.close();
+});
+
+test('synth panels show LEDs, drum panel steps edit only the selected voice and synchronize the grid',async()=>{
+ const p=await page();
+ assert.equal(await p.locator('#synth-0 .mini-steps button, #synth-1 .mini-steps button').count(),0,'synth preview must not look interactive');
+ assert.equal(await p.locator('#synth-0 .step-led, #synth-1 .step-led').count(),32);
+ for(const track of [2,3]) {
+  await p.locator(`#drum-${track} [data-action="voice"][data-voice="5"]`).click();
+  await p.fill('#session-title','Panel editing');const before=await saveState(p);
+  const step=p.locator(`#drum-${track} .mini-steps [data-step="1"]`);
+  assert.equal(await step.getAttribute('aria-pressed'),'false');
+  await step.click();let s=await saveState(p);
+  assert.equal(s.tracks[track].patterns[0][5][1],1);
+  assert.equal(await p.locator('[data-cell="drum"][data-voice="5"][data-step="1"]').getAttribute('aria-pressed'),'true');
+  await step.click();s=await saveState(p);assert.equal(s.tracks[track].patterns[0][5][1],2);
+  await step.click();s=await saveState(p);assert.equal(s.tracks[track].patterns[0][5][1],0);
+  for(let v=0;v<11;v++)if(v!==5)assert.deepEqual(s.tracks[track].patterns[0][v],before.tracks[track].patterns[0][v]);
+  // Drum 808 kicks must not light the selected, empty rimshot step.
+  if(track===2)assert.equal(await p.locator(`#drum-${track} .mini-steps [data-step="0"]`).getAttribute('aria-pressed'),'false');
+ }
+ assert.deepEqual(p.errors,[]);await p.close();
+});

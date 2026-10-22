@@ -632,6 +632,46 @@ output {
   color:#fff;
 }
 
+.synth .step-indicator {
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:4px;
+  background:none;
+  border:0;
+  box-shadow:none;
+  color:#818979;
+  height:25px;
+  cursor:default;
+}
+.step-led {
+  width:6px;
+  height:6px;
+  border-radius:50%;
+  background:#353c2e;
+  box-shadow:inset 0 1px 2px #000b;
+}
+.step-indicator.lit .step-led {
+  background:var(--amber);
+  box-shadow:0 0 5px #ffb33170;
+}
+.step-indicator.playhead .step-led {
+  background:#fff0ba;
+  box-shadow:0 0 8px #ffd866;
+}
+.step-caption {
+  display:flex;
+  justify-content:space-between;
+  gap:6px;
+  margin-top:11px;
+  color:#a1a58f;
+  font:7px/1.5 var(--mono);
+}
+.step-caption+.mini-steps {
+  margin-top:5px;
+}
+
 .mini-step:nth-child(4n+1) {
   border-left-color:#8d8270;
 }
@@ -787,6 +827,7 @@ output {
   overflow-x:auto;
   padding:0 18px 12px;
   overscroll-behavior-x:contain;
+  -webkit-overflow-scrolling:touch;
 }
 
 .sequence-grid {
@@ -797,7 +838,23 @@ output {
   background:#0b0f10;
   border:1px solid #0b0f10;
   user-select:none;
-  touch-action:pan-y;
+  touch-action:pan-x pan-y pinch-zoom;
+}
+
+.touch-hint {
+  display:none;
+}
+
+@media (pointer:coarse) {
+  .touch-hint {
+    display:block;
+    padding:0 10px 10px;
+    color:var(--amber);
+    font:8px/1.6 var(--mono);
+  }
+  .sequence-grid {
+    -webkit-touch-callout:none;
+  }
 }
 
 .grid-label {

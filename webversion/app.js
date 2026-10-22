@@ -7,7 +7,7 @@
   const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   let session=M.demo(0),selected=0,base=36,selectedVoice=[0,0],clipboard=null,lastEvent=null,saveTimer,noticeTimer;
   let dirty=false,persistFailed=false;
-  const pianoPositions=[null,null];
+  const editorPositions=[null,null,null,null];
   try {const saved=localStorage.getItem(KEY);if(saved)session=M.validateSession(JSON.parse(saved));}catch {persistFailed=true;}
   const engine=new RedbirdAudio(()=>session,onStep);
   const get=path=>path.split('.').reduce((o,k)=>o[k],session);
@@ -27,10 +27,16 @@
     return `<div class="mix-switches"><button class="mute${t.mute?' active':''}" data-action="mute" data-track="${i}" aria-pressed="${t.mute}">MUTE</button><button class="${t.solo?'active':''}" data-action="solo" data-track="${i}" aria-pressed="${t.solo}">SOLO</button></div>`;
   }
   function miniSteps(i) {
-    const p=pattern(i);
-    return `<div class="mini-steps">${Array.from({length:16},(_,n)=>{
-      const on=i<2?p[n].on:p.some(row=>row[n]);
-      return `<button class="mini-step${on?' lit':''}${i<2&&p[n].accent?' accent':''}" data-action="mini" data-track="${i}" data-step="${n}" aria-label="${i<2?'Synth '+(i+1):session.tracks[i].type} Step ${n+1}" title="Editor öffnen · Step ${n+1}">${String(n+1).padStart(2,'0')}</button>`;
+    const p=pattern(i),voice=i<2?null:selectedVoice[i-2];
+    const caption=i<2?'':`<div class="step-caption"><span>${SHORT[voice]} · ${M.VOICES[voice]}</span><span>TAP: ON → ACC → OFF</span></div>`;
+    return caption+`<div class="mini-steps">${Array.from({length:16},(_,n)=>{
+      const number=String(n+1).padStart(2,'0');
+      if(i<2) {
+        const label=`Synth ${i+1} Step ${n+1}: ${p[n].on?'Note'+(p[n].accent?', Accent':''):'Pause'}`;
+        return `<span class="mini-step step-indicator${p[n].on?' lit':''}${p[n].on&&p[n].accent?' accent':''}" role="img" aria-label="${label}" title="${label}"><span class="step-led"></span><span>${number}</span></span>`;
+      }
+      const value=p[voice][n],label=`${session.tracks[i].type} ${M.VOICES[voice]} Step ${n+1}: ${['aus','normal','Accent'][value]}`;
+      return `<button class="mini-step${value?' lit':''}${value===2?' accent':''}" data-action="drum-step" data-track="${i}" data-step="${n}" aria-pressed="${value>0}" aria-label="${label}" title="${label} · Tippen: an / Accent / aus">${number}</button>`;
     }).join('')}</div>`;
   }
   function patternKeys(i) {
@@ -47,8 +53,8 @@
   }
   function renderInstruments() {for(let i=0;i<2;i++)renderSynth(i);for(let i=2;i<4;i++)renderDrum(i);}
   function renderEditor(recenter=false) {
-    const previous=$('editor').querySelector('.piano-scroll');
-    if(previous)pianoPositions[Number(previous.dataset.track)]={top:previous.scrollTop,left:previous.scrollLeft};
+    const previous=$('editor').querySelector('.grid-scroll');
+    if(previous)editorPositions[Number(previous.dataset.track)]={top:previous.scrollTop,left:previous.scrollLeft};
     const i=selected,t=session.tracks[i],p=pattern(i),isBass=i<2;
     const tabs=['SYNTH 1','SYNTH 2','DRUM 808','DRUM 909'].map((name,n)=>button('edit',name,`data-track="${n}"`,selected===n)).join('');
     let toolbar=`<strong>${isBass?'BASS LINE '+(i+1):'RHYTHM '+t.type} / PATTERN ${patternIndex(i)+1}</strong>`;
@@ -79,14 +85,16 @@
     }
     grid+='</div>';
 
-    $('editor').innerHTML=`<div class="section-title"><h2>${isBass?'PIANO ROLL':'DRUM SEQUENCER'}</h2><div class="editor-tabs">${tabs}</div></div><div class="editor-toolbar">${toolbar}</div><div class="grid-scroll${isBass?' piano-scroll':''}" ${isBass?`data-track="${i}" tabindex="0" aria-label="Notenbereich C1 bis C6, vertikal scrollbar"`:''}>${grid}</div><p class="editor-hint">${isBass?'SCROLLEN · C1–C6 &nbsp; / &nbsp; KLICK · NOTE SETZEN / ENTFERNEN &nbsp; / &nbsp; ACC · BETONUNG &nbsp; / &nbsp; SLIDE · PORTAMENTO':'KLICK / ZIEHEN · STEPS MALEN &nbsp; / &nbsp; SHIFT-KLICK · ACCENT &nbsp; / &nbsp; RECHTSKLICK · ACCENT WECHSELN'}</p>`;
+    $('editor').innerHTML=`<div class="section-title"><h2>${isBass?'PIANO ROLL':'DRUM SEQUENCER'}</h2><div class="editor-tabs">${tabs}</div></div><div class="editor-toolbar">${toolbar}</div><div class="grid-scroll${isBass?' piano-scroll':''}" data-track="${i}" tabindex="0" aria-label="${isBass?'Notenbereich C1 bis C6, horizontal und vertikal scrollbar':'Drum-Raster, horizontal scrollbar'}">${grid}</div><p class="touch-hint">↔ WISCHEN · SCROLLEN &nbsp; / &nbsp; TIPPEN · STEP BEARBEITEN</p><p class="editor-hint">${isBass?'SCROLLEN · C1–C6 &nbsp; / &nbsp; KLICK · NOTE SETZEN / ENTFERNEN &nbsp; / &nbsp; ACC · BETONUNG &nbsp; / &nbsp; SLIDE · PORTAMENTO':'KLICK / ZIEHEN · STEPS MALEN &nbsp; / &nbsp; SHIFT-KLICK · ACCENT &nbsp; / &nbsp; RECHTSKLICK · ACCENT WECHSELN'}</p>`;
     if(isBass) {
-      const viewport=$('editor').querySelector('.piano-scroll'),saved=pianoPositions[i];
+      const viewport=$('editor').querySelector('.piano-scroll'),saved=editorPositions[i];
       if(saved&&!recenter) {viewport.scrollTop=saved.top;viewport.scrollLeft=saved.left;}
       else {
         const target=viewport.querySelector(`[data-cell="bass"][data-step="0"][data-note="${base+12}"]`);
         viewport.scrollTop=target.getBoundingClientRect().top-viewport.getBoundingClientRect().top-21;
       }
+    } else if(editorPositions[i]) {
+      $('editor').querySelector('.grid-scroll').scrollLeft=editorPositions[i].left;
     }
     highlight();
   }
@@ -141,7 +149,7 @@
   }
   async function audition(i,n) {try{await engine.audition(i,n);}catch(e){notice(e.message);}}
   function edit(i,scroll=false) {selected=i;if(i<2){const notes=pattern(i).filter(n=>n.on).map(n=>n.note);if(notes.length)base=Math.max(24,Math.min(72,Math.floor(Math.min(...notes)/12)*12));}renderInstruments();renderEditor();if(scroll)$('editor').scrollIntoView({behavior:'smooth',block:'nearest'});}
-  function replaceSession(next) {stop();session=next;dirty=false;selected=0;base=36;pianoPositions.fill(null);$('editor').replaceChildren();render();persist();}
+  function replaceSession(next) {stop();session=next;dirty=false;selected=0;base=36;editorPositions.fill(null);$('editor').replaceChildren();render();persist();}
   function confirmReplace() {return !dirty||confirm('Aktuelle Session ersetzen? Sie ist lokal gesichert. Für eine separate Kopie zuerst „Speichern“ verwenden.');}
   function exportFile() {
     persist();const blob=new Blob([JSON.stringify(session,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');
@@ -160,7 +168,16 @@
     const b=e.target.closest('[data-action]');if(!b)return;
     const action=b.dataset.action,i=Number(b.dataset.track),t=session.tracks[i];
     if(action==='edit'){edit(i,true);return;}
-    if(action==='mini'){edit(i,true);return;}
+    if(action==='drum-step') {
+      const voice=selectedVoice[i-2],step=Number(b.dataset.step),row=pattern(i)[voice];
+      row[step]=(row[step]+1)%3;
+      // Update in place: keyboard focus and mobile page position stay stable.
+      b.classList.toggle('lit',row[step]>0);b.classList.toggle('accent',row[step]===2);
+      const label=`${t.type} ${M.VOICES[voice]} Step ${step+1}: ${['aus','normal','Accent'][row[step]]}`;
+      b.setAttribute('aria-pressed',row[step]>0);b.setAttribute('aria-label',label);b.title=label+' · Tippen: an / Accent / aus';
+      if(selected===i)renderEditor();
+      changed();return;
+    }
     if(action==='audition'){audition(i,Number(b.dataset.note));return;}
     if(action==='voice'){selectedVoice[i-2]=Number(b.dataset.voice);selected=i;renderDrum(i);renderEditor();audition(i,Number(b.dataset.voice));return;}
     if(action==='pattern'){t.pattern=Number(b.dataset.pattern);renderInstruments();renderEditor();changed();return;}
@@ -187,21 +204,38 @@
     set(el.dataset.knob,value);el.style.setProperty('--angle',(-135+270*(value-min)/(max-min))+'deg');
     const text=displayValue(value,el.dataset.kind);el.setAttribute('aria-valuenow',value);el.setAttribute('aria-valuetext',text);el.title=el.getAttribute('aria-label')+': '+text;el.nextElementSibling.textContent=text;changed();
   }
-  let dragKnob=null,paint=null;
+  let dragKnob=null,paint=null,touchTap=null;
   document.addEventListener('pointerdown',e=>{
     const knobEl=e.target.closest('[data-knob]');
     if(knobEl&&e.button===0){e.preventDefault();knobEl.focus();dragKnob={el:knobEl,y:e.clientY,value:get(knobEl.dataset.knob),id:e.pointerId};knobEl.setPointerCapture(e.pointerId);return;}
     const cell=e.target.closest('[data-cell]');
+    // Touch belongs to native scrolling until a stationary tap is complete.
+    // Editing on pointerdown would change a note before Android starts panning.
+    if(cell&&e.pointerType==='touch') {
+      if(touchTap)touchTap.moved=true;
+      else touchTap={cell,id:e.pointerId,x:e.clientX,y:e.clientY,moved:!e.isPrimary};
+      return;
+    }
     if(cell&&e.button===0){e.preventDefault();cell.focus();paint={kind:cell.dataset.cell,value:null,visited:new Set()};paintCell(cell,e.shiftKey);}
   });
   document.addEventListener('pointermove',e=>{
+    if(touchTap&&e.pointerId===touchTap.id&&Math.hypot(e.clientX-touchTap.x,e.clientY-touchTap.y)>8)touchTap.moved=true;
     if(dragKnob){const {el,y,value}=dragKnob;applyKnob(el,value+(y-e.clientY)*(Number(el.dataset.max)-Number(el.dataset.min))/140);return;}
     if(paint&&e.buttons===1){const cell=document.elementFromPoint(e.clientX,e.clientY)?.closest('[data-cell]');if(cell)paintCell(cell,e.shiftKey);}
   });
-  document.addEventListener('pointerup',finishGesture);document.addEventListener('pointercancel',finishGesture);
+  document.addEventListener('pointerup',e=>{
+    if(touchTap&&e.pointerId===touchTap.id) {
+      const tap=touchTap;touchTap=null;
+      if(!tap.moved&&tap.cell.isConnected) {
+        e.preventDefault();paint={kind:tap.cell.dataset.cell,value:null,visited:new Set()};paintCell(tap.cell,e.shiftKey);
+      }
+    }
+    finishGesture();
+  });
+  document.addEventListener('pointercancel',finishGesture);
   window.addEventListener('blur',finishGesture);
   function finishGesture() {
-    dragKnob=null;
+    dragKnob=null;touchTap=null;
     if(paint){paint=null;renderInstruments();renderEditor();}
   }
   function paintCell(cell,accent=false) {

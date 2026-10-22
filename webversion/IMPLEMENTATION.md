@@ -80,3 +80,26 @@ Tastaturbedienung ohne unbeabsichtigtes Transport-Toggle in Eingabefeldern.
   abschließend Scrollen und responsive Breiten erneut geprüft. Editor-Screenshot
   visuell kontrolliert. Kein Eingriff in die Swift-App.
 - Nutzerwunsch für separaten Ausbau: Solo-Button auch in der Swift-App.
+
+## Android-Touch-Scrolling 2026-10-22
+- Ursache: `touch-action: pan-y` blockierte horizontale native Touch-Gesten;
+  sofortiges Malen bei pointerdown änderte zudem Steps beim Wischbeginn.
+- Raster erlaubt beide Pan-Achsen und Pinch-Zoom. Touch editiert erst nach
+  einem stationären Tap; Wischen/pointercancel verändert keine Patterns.
+- Scrollposition wird jetzt für alle vier Instrumente erhalten, auch nach
+  Drum-Editing. Desktop-Malen mit Maus bleibt verfügbar.
+- Regression mit Android-Chrome-Emulation und echten CDP-Touch-Gesten zuerst
+  rot, danach grün: horizontales Scrollen beider Editoren ohne Änderungen,
+  vertikales Piano-Scrolling sowie Tap-Editing mit erhaltener Scrollposition.
+- Gesamtlauf: 18/18 Modell-/Browser-Tests bestanden. Kein physisches Android-
+  Gerät getestet. Für Hosting müssen app.js und style.css aktualisiert werden.
+
+## Eindeutige Step-Zeilen 2026-10-22
+- Synth-Panels: 16 nicht interaktive LEDs mit Step-Nummer, Accent-Punkt und
+  Playhead; der separate Piano-Roll-Button bleibt der Einstieg zum Editor.
+- Drum-Panels: 16 direkt bearbeitbare Steps der ausgewählten Stimme. Beschriftung
+  nennt Stimme und Bedienung. Klick/Tap schaltet aus → normal → Accent → aus.
+- Panel-Editing ändert ausschließlich die gewählte Stimme, synchronisiert den
+  großen Editor und lässt Button-Fokus sowie Scrollposition bestehen.
+- Regression zuerst rot, danach grün. 19/19 Tests bestanden; Synth-Panel und
+  mobiles Drum-Panel zusätzlich visuell geprüft.
