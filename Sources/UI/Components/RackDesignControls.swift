@@ -9,8 +9,8 @@ enum RackDesignLayout {
     static let instrumentsWidth: CGFloat = 1232
     static let patternRailWidth: CGFloat = 160
     static let synthHeight: CGFloat = 188
-    static let pianoHeight: CGFloat = 222
-    static let minPianoHeight: CGFloat = 180
+    static let pianoHeight: CGFloat = 250
+    static let minPianoHeight: CGFloat = 208
     static let maxPianoHeight: CGFloat = 720
     static func synthPanelHeight(expanded: Bool, editorHeight: CGFloat = pianoHeight) -> CGFloat {
         synthHeight + (expanded ? editorHeight : 28)

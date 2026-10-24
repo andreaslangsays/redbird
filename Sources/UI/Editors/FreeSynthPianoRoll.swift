@@ -79,17 +79,20 @@ private func freeBlackKey(_ midi: Int) -> Bool {
 @MainActor private struct ManualTimelineScrollObserver: NSViewRepresentable {
     let onScroll: () -> Void
     let onOffset: (CGFloat) -> Void
+    let onViewportChange: () -> Void
     func makeNSView(context: Context) -> ScrollObservationView {
         let view = ScrollObservationView()
         view.onScroll = onScroll
         view.onOffset = onOffset
+        view.onViewportChange = onViewportChange
         return view
     }
-    func updateNSView(_ view: ScrollObservationView, context: Context) { view.onScroll = onScroll; view.onOffset = onOffset }
+    func updateNSView(_ view: ScrollObservationView, context: Context) { view.onScroll = onScroll; view.onOffset = onOffset; view.onViewportChange = onViewportChange }
 
     final class ScrollObservationView: NSView {
         var onScroll: (() -> Void)?
         var onOffset: ((CGFloat) -> Void)?
+        var onViewportChange: (() -> Void)?
         private var offsetToken: NSObjectProtocol?
         private var token: NSObjectProtocol?
         override func viewDidMoveToWindow() {
@@ -102,7 +105,8 @@ private func freeBlackKey(_ midi: Int) -> Bool {
             offsetToken = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: nil, queue: .main) { [weak self] notification in
                 guard let self, let clip = notification.object as? NSClipView,
                       let scroll = clip.superview as? NSScrollView, self.ownsTimeline(scroll) else { return }
-                self.onOffset?(clip.bounds.origin.x)
+                self.onViewportChange?()
+                if (scroll.documentView?.frame.width ?? 0) > scroll.contentView.bounds.width + 1 { self.onOffset?(clip.bounds.origin.x) }
             }
             token = NotificationCenter.default.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: nil, queue: .main) { [weak self] notification in
                 guard let self, let scroll = notification.object as? NSScrollView, self.ownsTimeline(scroll) else { return }
@@ -111,7 +115,8 @@ private func freeBlackKey(_ midi: Int) -> Bool {
         }
         private func ownsTimeline(_ scroll: NSScrollView) -> Bool {
             guard let window, scroll.window === window,
-                  (scroll.documentView?.frame.width ?? 0) > scroll.contentView.bounds.width + 1 else { return false }
+                  ((scroll.documentView?.frame.width ?? 0) > scroll.contentView.bounds.width + 1 ||
+                   (scroll.documentView?.frame.height ?? 0) > scroll.contentView.bounds.height + 1) else { return false }
             let timelineFrame = scroll.convert(scroll.bounds, to: nil)
             return convert(visibleRect, to: nil).intersects(timelineFrame)
 
@@ -190,12 +195,6 @@ private func freeBlackKey(_ midi: Int) -> Bool {
 }
 
 @MainActor struct FreeSynthPianoRoll: View {
-    private enum DragMode {
-        case move(id: UInt32, offsetBeat: Double, initialStart: Double, initialMidi: UInt8, initialDuration: Double)
-        case resize(id: UInt32, initialDuration: Double)
-        case create(id: UInt32, startBeat: Double)
-    }
-
     let state: TB303State
     let playback: PlaybackIndicator
     let audition: (Int) -> Void
@@ -208,9 +207,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
 
     @StateObject private var observer: FreeEditorStateObserver
     @State private var zoom: CGFloat = 1
-    @State private var selectedNoteID: UInt32?
-    @State private var dragMode: DragMode?
-    @State private var didDrag = false
+    @State private var editor = FreeSynthRollEditorState()
     @State private var followsRecording = true
     @State private var followPlayhead = true
     @State private var lastFollowPage: Int = -1
@@ -254,7 +251,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
     private var col: CGFloat { columnWidth * zoom }
     private var stepBeats: Double { FreeSynthRollInteraction.stepBeats(for: state.currentPattern) }
     private var canvasHeight: CGFloat { CGFloat(totalRows) * noteHeight }
-    private var gridViewportHeight: CGFloat { max(100, editorHeight - 86) }
+    private var gridViewportHeight: CGFloat { max(100, editorHeight - 114) }
 
     /// Displays existing free notes, or a non-mutating preview of legacy steps without materializing `freeNotes`.
     private var displayedNotes: [SynthNoteEvent] {
@@ -262,8 +259,8 @@ private func freeBlackKey(_ midi: Int) -> Bool {
     }
 
     private var selectedNote: SynthNoteEvent? {
-        guard let selectedNoteID else { return nil }
-        return displayedNotes.first(where: { $0.id == selectedNoteID })
+        guard let id = editor.selectedNoteID else { return nil }
+        return displayedNotes.first(where: { $0.id == id })
     }
 
     private var statusMessage: String? {
@@ -302,11 +299,12 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                                 .background(ManualTimelineScrollObserver(onScroll: {
                                     followPlayhead = false
                                     followsRecording = false
+                                    editor.cancelGesture()
                                 }, onOffset: { offset in
                                     DispatchQueue.main.async {
                                         horizontalOffset = offset
                                     }
-                                }))
+                                }, onViewportChange: { editor.cancelGesture() }))
                             }
                             .simultaneousGesture(DragGesture(minimumDistance: 3).onChanged { _ in followPlayhead = false; followsRecording = false })
                             .onReceive(playback.$beatPosition) { beat in
@@ -319,6 +317,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                                 let page = min(pageCount - 1, max(0, Int(beat / max(0.01, stepBeats)) / 16))
                                 if lastFollowPage != page {
                                     lastFollowPage = page
+                                    editor.cancelGesture()
                                     horizontal.scrollTo(page, anchor: .trailing)
                                 }
                             }
@@ -326,6 +325,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                                 guard followPlayhead else { return }
                                 let page = min(pageCount - 1, max(0, Int(playback.beatPosition / max(0.01, stepBeats)) / 16))
                                 lastFollowPage = page
+                                editor.cancelGesture()
                                 horizontal.scrollTo(page, anchor: .trailing)
                             }
                             .onChange(of: isRecording) { recording in
@@ -346,13 +346,21 @@ private func freeBlackKey(_ midi: Int) -> Bool {
         .onReceive(state.$patterns) { patterns in
             if patterns.indices.contains(state.activePatternIndex) { noteIndex = FreeSynthRollNoteIndex(notes: FreeSynthPatternEditing.audibleNotes(patterns[state.activePatternIndex])) }
         }
-        .onReceive(state.$selectedBank) { bank in refreshNoteIndex(slot: bank * 8 + state.selectedPatternInBank) }
-        .onReceive(state.$selectedPatternInBank) { pattern in refreshNoteIndex(slot: state.selectedBank * 8 + pattern) }
+        .onReceive(state.$selectedBank) { bank in
+            refreshNoteIndex(slot: bank * 8 + state.selectedPatternInBank)
+        }
+        .onReceive(state.$selectedPatternInBank) { pattern in
+            refreshNoteIndex(slot: state.selectedBank * 8 + pattern)
+        }
+        .onChange(of: state.activePatternIndex) { _ in editor.resetForPatternChange() }
+        .onChange(of: zoom) { _ in editor.cancelGesture() }
+        .onChange(of: noteHeight) { _ in editor.cancelGesture() }
+        .onChange(of: state.snap) { _ in editor.cancelGesture() }
         .padding(.vertical, 3)
         .frame(height: editorHeight)
         .background(Color(white: 0.08))
         .foregroundColor(.white)
-        .help("Klick: freie Note/Akkord setzen oder löschen · Ziehen: frei verschieben · rechter Notenrand: Dauer · Snap optional")
+        .help("Zeichnen: Klick setzt eine Note · Auswählen/Verschieben: Ziehen bewegt, rechter Rand ändert die Dauer · Löschen: Klick entfernt eine Note")
     }
 
     private var timelineRuler: some View {
@@ -370,38 +378,37 @@ private func freeBlackKey(_ midi: Int) -> Bool {
     }
 
     private var toolbar: some View {
+        VStack(spacing: 0) {
+            toolbarNavigation.frame(height: 28)
+            toolbarNoteTools.frame(height: 28)
+        }
+        .buttonStyle(RackButtonStyle(compact: true))
+        .font(.system(size: 11))
+        .padding(.horizontal, 10)
+        .background(RackDesign.graphite)
+    }
+
+    private var toolbarNavigation: some View {
         let bankChar = String(Character(UnicodeScalar(65 + state.selectedBank)!))
-        return HStack(spacing: 8) {
+        return HStack(spacing: 6) {
             Text("\(state.currentPattern.mode == .free ? "FREE ROLL" : "POLY ROLL") · \(bankChar)\(state.selectedPatternInBank + 1) · \(state.editingEngineKind.title.uppercased())")
-                .font(.system(size: 13, weight: .medium))
-            if let statusMessage {
-                Text(statusMessage)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(.black)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: 3).fill(Color.orange))
-                    .lineLimit(1)
-                    .accessibilityLabel(statusMessage)
-            }
-            Spacer()
+                .font(.system(size: 12, weight: .medium))
+                .lineLimit(1)
+                .frame(maxWidth: 220, alignment: .leading)
+                .layoutPriority(-1)
+            Spacer(minLength: 0)
             Button {
                 followPlayhead.toggle()
                 followsRecording = followPlayhead
-                if followPlayhead {
-                    followTrigger &+= 1
-                }
+                if followPlayhead { followTrigger &+= 1 }
             } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: "arrow.right.to.line")
-                    Text("Follow")
-                }
+                Label("Follow", systemImage: "arrow.right.to.line")
             }
             .buttonStyle(RackButtonStyle(selected: followPlayhead, tint: RackDesign.amber, compact: true))
             .help("Playhead bei Wiedergabe automatisch folgen (pausiert bei manuellem Scrollen)")
             RackPopupMenu(
-                noteHeight == 8 ? "Tasten: Klein" : (noteHeight == 12 ? "Tasten: Groß" : "Tasten: Normal"),
-                width: 98,
+                "Tasten \(Int(noteHeight)) pt",
+                width: 110,
                 items: [
                     RackPopupItem("Tasten: Klein (8 pt · Mehr Oktaven)") { noteHeight = 8 },
                     RackPopupItem("Tasten: Normal (10 pt)") { noteHeight = 10 },
@@ -409,63 +416,103 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                 ]
             )
             .help("Tastenhöhe und sichtbare Oktavenanzahl anpassen")
-            RackPopupMenu(
-                "Snap: \(state.snap.title)",
-                width: 92,
-                items: SynthSnap.allCases.map { mode in
-                    RackPopupItem(mode.title) { state.snap = mode }
-                }
-            )
-            .accessibilityLabel("Snap Synth \(state.unitId)")
-            Button("Accent") {
-                if let id = selectedNote?.id {
-                    _ = state.toggleFreeNoteAccent(id: id)
-                }
-            }
-            .buttonStyle(RackButtonStyle(selected: selectedNote?.isAccent == true, compact: true))
-            .disabled(selectedNote == nil)
-            Button("Slide") {
-                if let id = selectedNote?.id {
-                    _ = state.toggleFreeNoteSlide(id: id)
-                }
-            }
-            .buttonStyle(RackButtonStyle(selected: selectedNote?.isSlide == true, compact: true))
-            .disabled(selectedNote == nil)
-            Button("Löschen") {
-                if let id = selectedNote?.id, state.deleteFreeNote(id: id) {
-                    selectedNoteID = nil
-                }
-            }
-            .disabled(selectedNote == nil)
             SynthPatternLengthControls(state: state, bpm: bpm)
-            RackPopupMenu(
-                "Zoom",
-                width: 85,
-                items: [CGFloat(1), 1.5, 2].map { level in
-                    RackPopupItem("\(Int(level * 100)) %") { zoom = level }
-                }
-            )
+            RackPopupMenu("Zoom \(String(format: "%g", Double(zoom)))×", width: 105, items: [CGFloat(1), 1.5, 2].map { level in
+                RackPopupItem("\(Int(level * 100)) %") { zoom = level }
+            })
+            .accessibilityLabel("Piano Roll Zoom")
+            .accessibilityValue("\(Int(zoom * 100)) Prozent")
             Button("Kopieren") { PatternClipboard.shared.copy(state.currentPattern) }
             Button("Einfügen") {
                 if let p = PatternClipboard.shared.copiedTB303 {
+                    editor.resetForPatternChange()
                     state.currentPattern = p
                 }
             }
             .disabled(PatternClipboard.shared.copiedTB303 == nil)
             Button("Leeren") {
+                editor.resetForPatternChange()
                 state.clearCurrentPattern()
-                selectedNoteID = nil
             }
             if let onClose {
                 Button(action: onClose) { Image(systemName: "chevron.up") }
                     .accessibilityLabel("Piano Roll schließen")
             }
         }
-        .buttonStyle(RackButtonStyle(compact: true))
-        .font(.system(size: 11))
-        .padding(.horizontal, 10)
-        .frame(height: 28)
-        .background(RackDesign.graphite)
+    }
+
+    private var toolbarNoteTools: some View {
+        HStack(spacing: 6) {
+            ForEach(FreeSynthRollTool.allCases) { tool in
+                Button(tool.rawValue) { editor.tool = tool }
+                    .buttonStyle(RackButtonStyle(selected: editor.tool == tool, compact: true))
+                    .accessibilityLabel("Werkzeug \(tool.rawValue)")
+                    .accessibilityAddTraits(editor.tool == tool ? .isSelected : [])
+            }
+            RackPopupMenu("Länge: \(editor.noteLength.rawValue)", width: 112, items: FreeSynthNoteLength.allCases.map { length in
+                RackPopupItem(length.rawValue) { editor.noteLength = length }
+            })
+            .accessibilityLabel("Notenlänge neuer Noten")
+            .accessibilityValue(editor.noteLength.rawValue)
+            RackPopupMenu("Snap: \(state.snap.title)", width: 105, items: SynthSnap.allCases.map { snap in
+                RackPopupItem(snap.title) { state.snap = snap }
+            })
+            .accessibilityLabel("Snap Synth \(state.unitId)")
+            .accessibilityValue(state.snap.title)
+            Text(selectedNote == nil ? "Velocity neu" : "Velocity Auswahl")
+                .font(.system(size: 10)).fixedSize()
+            TextField("Velocity", value: velocityBinding, format: .number.grouping(.never))
+                .textFieldStyle(.roundedBorder).frame(width: 38)
+                .accessibilityLabel(selectedNote == nil ? "Velocity neuer Noten, 1 bis 127" : "Velocity der Auswahl, 1 bis 127")
+            Slider(value: Binding(get: { Double(velocityBinding.wrappedValue) }, set: { velocityBinding.wrappedValue = Int($0.rounded()) }), in: 1...127, step: 1)
+                .frame(minWidth: 60, idealWidth: 110, maxWidth: 140)
+                .accessibilityLabel(selectedNote == nil ? "Velocity neuer Noten" : "Velocity der Auswahl")
+            Spacer(minLength: 0)
+            Button("Accent") {
+                if let id = selectedNote?.id { _ = state.toggleFreeNoteAccent(id: id) }
+            }
+            .buttonStyle(RackButtonStyle(selected: selectedNote?.isAccent == true, compact: true))
+            .disabled(selectedNote == nil)
+            Button("Slide") {
+                if let id = selectedNote?.id { _ = state.toggleFreeNoteSlide(id: id) }
+            }
+            .buttonStyle(RackButtonStyle(selected: selectedNote?.isSlide == true, compact: true))
+            .disabled(selectedNote == nil)
+            Button("Auswahl löschen") {
+                if let id = selectedNote?.id { apply(.delete(id: id)) }
+            }
+            .disabled(selectedNote == nil)
+        }
+    }
+
+    private var velocityBinding: Binding<Int> {
+        Binding(get: {
+            if let selectedNote { return max(1, min(127, Int((selectedNote.velocity * 127).rounded()))) }
+            return editor.insertionVelocityMIDI
+        }, set: { value in
+            let note = selectedNote
+            apply(editor.setVelocityMIDI(value, selectedNote: note))
+        })
+    }
+
+    private func apply(_ edit: FreeSynthRollEditorState.Edit?) {
+        guard let edit else { return }
+        switch edit {
+        case .insert(let midi, let beat, let duration, let velocity):
+            if let note = state.insertFreeNote(midiNote: midi, startBeat: beat, durationBeats: duration, velocity: velocity) {
+                editor.selectedNoteID = note.id
+                audition(Int(note.midiNote))
+            }
+        case .move(let id, let start, let midi, let duration):
+            let previousPitch = selectedNote?.midiNote
+            if let note = state.moveFreeNote(id: id, startBeat: start, midiNote: midi, baseDurationBeats: duration), note.midiNote != previousPitch {
+                audition(Int(note.midiNote))
+            }
+        case .resize(let id, let duration): _ = state.resizeFreeNote(id: id, durationBeats: duration)
+        case .delete(let id):
+            if state.deleteFreeNote(id: id), editor.selectedNoteID == id { editor.selectedNoteID = nil }
+        case .velocity(let id, let value): _ = state.setFreeNoteVelocity(id: id, velocity: value)
+        }
     }
 
     private var keyboardColumn: some View {
@@ -503,9 +550,11 @@ private func freeBlackKey(_ midi: Int) -> Bool {
         let notes = displayedNotes
         let modeText = state.currentPattern.freeNotes == nil ? "Step-Vorschau (erster Edit aktiviert freie Noten)" : "Freie Noten: \(notes.count)/\(FreeSynthPatternEditing.capacity)"
         return HStack(spacing: 12) {
-            Text(modeText)
+            Text(statusMessage ?? modeText)
                 .font(.system(size: 9, weight: .medium))
-                .foregroundColor(Color(white: 0.72))
+                .foregroundStyle(statusMessage == nil ? Color(white: 0.72) : Color.orange)
+                .lineLimit(1)
+                .help(statusMessage ?? modeText)
             if let sel = selectedNote {
                 Text("Auswahl: \(freeNoteLabel(Int(sel.midiNote))) · Start \(String(format: "%.3f", sel.startBeat)) B · Dauer \(String(format: "%.3f", sel.durationBeats)) B\(sel.isAccent ? " · Accent" : "")\(sel.isSlide ? " · Slide" : "")")
                     .font(.system(size: 9))
@@ -579,7 +628,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                 let baseColor = palette[Int(note.midiNote) % palette.count]
                 let fillColor = note.isAccent ? Color.orange : baseColor
                 context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(fillColor))
-                let isSelected = (note.id == selectedNoteID)
+                let isSelected = (note.id == editor.selectedNoteID)
                 context.stroke(
                     Path(roundedRect: rect, cornerRadius: 1.5),
                     with: .color(isSelected ? .white : .black.opacity(0.65)),
@@ -606,79 +655,17 @@ private func freeBlackKey(_ midi: Int) -> Bool {
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { g in
-                    let activeLimitX = CGFloat(state.displayedStepCount) * col
-                    if dragMode == nil {
-                        didDrag = false
-                        let currentNotes = notes
-                        let hit = FreeSynthRollInteraction.hitTest(
-                            point: CGPoint(x: g.startLocation.x + originX, y: g.startLocation.y),
-                            notes: currentNotes,
-                            columnWidth: col,
-                            noteHeight: noteHeight,
-                            stepBeats: stepBeats
-                        )
-                        switch hit {
-                        case .resize(let note):
-                            selectedNoteID = note.id
-                            dragMode = .resize(id: note.id, initialDuration: note.durationBeats)
-                        case .body(let note):
-                            selectedNoteID = note.id
-                            let pointerBeat = FreeSynthRollInteraction.beat(atX: g.startLocation.x + originX, columnWidth: col, stepBeats: stepBeats)
-                            dragMode = .move(
-                                id: note.id,
-                                offsetBeat: pointerBeat - note.startBeat,
-                                initialStart: note.startBeat,
-                                initialMidi: note.midiNote,
-                                initialDuration: note.durationBeats
-                            )
-                        case .none:
-                            guard g.startLocation.x >= 0, g.startLocation.x + originX < activeLimitX else { return }
-                            let rawBeat = FreeSynthRollInteraction.beat(atX: g.startLocation.x + originX, columnWidth: col, stepBeats: stepBeats)
-                            let midi = FreeSynthRollInteraction.midiNote(atY: g.startLocation.y, noteHeight: noteHeight)
-                            if let created = state.insertFreeNote(midiNote: midi, startBeat: rawBeat) {
-                                selectedNoteID = created.id
-                                audition(Int(created.midiNote))
-                                dragMode = .create(id: created.id, startBeat: created.startBeat)
-                                didDrag = true
-                            }
-                        }
-                        return
+                    let start = CGPoint(x: g.startLocation.x + originX, y: g.startLocation.y)
+                    if !editor.isTracking {
+                        let hit = FreeSynthRollInteraction.hitTest(point: start, notes: notes, columnWidth: col, noteHeight: noteHeight, stepBeats: stepBeats)
+                        editor.beginGesture(at: start, hit: hit, patternIndex: state.activePatternIndex)
                     }
-
-                    guard let mode = dragMode else { return }
-                    switch mode {
-                    case .move(let id, let offsetBeat, _, let initialMidi, let initialDuration):
-                        guard abs(g.translation.width) > 2 || abs(g.translation.height) > 2 else { return }
-                        didDrag = true
-                        let pointerBeat = FreeSynthRollInteraction.beat(atX: g.location.x + originX, columnWidth: col, stepBeats: stepBeats)
-                        let newStart = max(0, pointerBeat - offsetBeat)
-                        let newMidi = FreeSynthRollInteraction.midiNote(atY: g.location.y, noteHeight: noteHeight)
-                        if let updated = state.moveFreeNote(id: id, startBeat: newStart, midiNote: newMidi, baseDurationBeats: initialDuration),
-                           updated.midiNote != initialMidi {
-                            audition(Int(updated.midiNote))
-                        }
-                    case .resize(let id, _):
-                        guard abs(g.translation.width) > 1,
-                              let current = state.currentPattern.freeNotes?.first(where: { $0.id == id }) ?? displayedNotes.first(where: { $0.id == id }) else { return }
-                        didDrag = true
-                        let endBeat = FreeSynthRollInteraction.beat(atX: max(0, g.location.x + originX), columnWidth: col, stepBeats: stepBeats)
-                        let duration = max(FreeSynthRollInteraction.minimumDurationBeats, endBeat - current.startBeat)
-                        _ = state.resizeFreeNote(id: id, durationBeats: duration)
-                    case .create(let id, let startBeat):
-                        guard g.location.x - g.startLocation.x > max(6, col * 0.25) else { return }
-                        let endBeat = FreeSynthRollInteraction.beat(atX: max(0, g.location.x + originX), columnWidth: col, stepBeats: stepBeats)
-                        let duration = max(FreeSynthRollInteraction.minimumDurationBeats, endBeat - startBeat)
-                        _ = state.resizeFreeNote(id: id, durationBeats: duration)
-                    }
+                    apply(editor.updateGesture(at: CGPoint(x: g.location.x + originX, y: g.location.y), patternIndex: state.activePatternIndex, columnWidth: col, noteHeight: noteHeight, stepBeats: stepBeats))
                 }
-                .onEnded { _ in
-                    if case .move(let id, _, _, _, _) = dragMode, !didDrag {
-                        if state.deleteFreeNote(id: id), selectedNoteID == id {
-                            selectedNoteID = nil
-                        }
-                    }
-                    dragMode = nil
-                    didDrag = false
+                .onEnded { g in
+                    let startX = g.startLocation.x + originX
+                    let canInsert = startX >= 0 && startX < CGFloat(state.displayedStepCount) * col && g.startLocation.y >= 0 && g.startLocation.y < canvasHeight
+                    apply(editor.endGesture(at: CGPoint(x: g.location.x + originX, y: g.location.y), patternIndex: state.activePatternIndex, columnWidth: col, noteHeight: noteHeight, stepBeats: stepBeats, canInsert: canInsert))
                 }
         )
         .accessibilityLabel("Freier Poly-Piano-Roll: 5 Stimmen, Snap \(state.snap.title)")

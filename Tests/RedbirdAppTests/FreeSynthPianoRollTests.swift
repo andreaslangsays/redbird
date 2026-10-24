@@ -6,6 +6,26 @@ import RedbirdCore
 @testable import Redbird
 
 @MainActor final class FreeSynthPianoRollTests: XCTestCase {
+    func testMountingFreeRollAtRackWidthDoesNotAuthorNotes() throws {
+        let state = TB303State(unitId: 1)
+        state.engineKind = .junoDCO
+        state.setPatternMode(.free)
+        let original = state.currentPattern
+        let roll = FreeSynthPianoRoll(state: state, playback: PlaybackIndicator(), audition: { _ in })
+        let view = NSHostingView(rootView: roll)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1072, height: RackDesignLayout.pianoHeight), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = view
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        view.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        try png.write(to: URL(fileURLWithPath: "/tmp/redbird-piano-roll.png"))
+        XCTAssertEqual(state.currentPattern, original)
+    }
+
     func testLiveMIDIRecordingWritesFreeNotesAndDrumSteps() throws {
         let rig = MIDIRecordingRig(); defer { rig.cleanup() }
         rig.start(); rig.render(4410); rig.on(); rig.render(11025); rig.off()
@@ -210,6 +230,14 @@ import RedbirdCore
         let fm2ReferencePixels = try snapshot()
         XCTAssertNotEqual(fm2ReferencePixels, fm2DirectPixels, "Mounted editor must display unsupported backend notice")
         XCTAssertNil(state.currentPattern.freeNotes, "Opening or switching backend/engine must never materialize freeNotes")
+
+        // Exercise the wider free-length toolbar at the rack's standard editor width.
+        state.setPatternMode(.free)
+        _ = try snapshot()
+        let toolbarBitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: toolbarBitmap)
+        let toolbarPNG = try XCTUnwrap(toolbarBitmap.representation(using: .png, properties: [:]))
+        try toolbarPNG.write(to: URL(fileURLWithPath: "/tmp/redbird-piano-roll-toolbar.png"))
     }
 
     func testFreePlayheadDoesNotInvalidateRack() {

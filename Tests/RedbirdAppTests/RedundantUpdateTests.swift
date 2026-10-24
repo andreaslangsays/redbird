@@ -26,7 +26,7 @@ import RedbirdCore
         host.synth1State.pcfOn = true
         XCTAssertEqual(bass2Updates, 0); XCTAssertEqual(d8Updates, 0); XCTAssertEqual(d9Updates, 0)
         host.synth2State.pcfOn = true
-        XCTAssertFalse(host.synth1State.pcfOn)
+        XCTAssertTrue(host.synth1State.pcfOn)
         XCTAssertEqual(d8Updates, 0); XCTAssertEqual(d9Updates, 0)
         host.synth1State.compOn = true
         host.fxState.masterCompOn = true

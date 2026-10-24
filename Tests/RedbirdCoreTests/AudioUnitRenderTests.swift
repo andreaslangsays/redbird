@@ -102,7 +102,7 @@ final class AudioUnitRenderTests: XCTestCase {
         XCTAssertNil(b.stateError)
         XCTAssertEqual(b.parameterValue(.s1Engine), 3)
         XCTAssertEqual(b.parameterValue(.s1Attack), 0.17, accuracy: 0.001)
-        XCTAssertEqual(b.parameterValue(.s1PcfOn), 0); XCTAssertEqual(b.parameterValue(.d9PcfOn), 1)
+        XCTAssertEqual(b.parameterValue(.s1PcfOn), 1); XCTAssertEqual(b.parameterValue(.d9PcfOn), 1)
         XCTAssertEqual(b.midiTarget, 3); XCTAssertEqual(b.midiChannel, 7)
         b.fullState = ["rackSong": Data("invalid".utf8)]
         XCTAssertNotNil(b.stateError)
@@ -170,7 +170,7 @@ final class AudioUnitRenderTests: XCTestCase {
         XCTAssertThrowsError(try au.outputBusses[0].setFormat(AVAudioFormat(standardFormatWithSampleRate: 11025, channels: 2)!))
         XCTAssertThrowsError(try au.outputBusses[0].setFormat(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!))
         let pcfParam = try XCTUnwrap(au.parameterTree?.parameter(withAddress: ParameterID.s1PcfOn.audioUnitAddress))
-        XCTAssertTrue(pcfParam.flags.contains(.flag_IsGlobalMeta))
+        XCTAssertFalse(pcfParam.flags.contains(.flag_IsGlobalMeta))
         let mixParam = try XCTUnwrap(au.parameterTree?.parameter(withAddress: ParameterID.s1IsMixOn.audioUnitAddress))
         XCTAssertFalse(mixParam.flags.contains(.flag_IsGlobalMeta))
         mixParam.value = 0.486328125

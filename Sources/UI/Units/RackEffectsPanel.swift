@@ -5,16 +5,19 @@ import RedbirdCore
 @MainActor struct RackEffectsPanel: View {
     let state: MasterFXState
     let meter: VUMeterState
+    let backend: SoundEngineBackend
+    let bpm: Double
+    let sampleRate: Double
     @StateObject private var presentation: RackPresentationObserver
-    init(state: MasterFXState, meter: VUMeterState) {
-        self.state = state; self.meter = meter
+    init(state: MasterFXState, meter: VUMeterState, backend: SoundEngineBackend = .cxxDirect, bpm: Double = 120, sampleRate: Double = 48000) {
+        self.state = state; self.meter = meter; self.backend = backend; self.bpm = bpm; self.sampleRate = sampleRate
         _presentation = StateObject(wrappedValue: RackPresentationObserver.effects(state))
     }
     var body: some View {
         let _ = presentation
         VStack(spacing: 4) {
             master.frame(height: 230)
-            pcf.frame(height: 238)
+            pcf.frame(height: 310)
             delay.frame(height: 184)
             effectKnobs("DISTORTION", power: state.controlBinding(\.distOn), first: "AMOUNT", firstPath: \.distAmount, firstPublisher: \.$distAmount, firstID: .fxDistAmount, second: "SHAPE", secondPath: \.distShape, secondPublisher: \.$distShape, secondID: .fxDistShape, firstDefault: 0.3)
             effectKnobs("COMPRESSOR", power: state.controlBinding(\.compOn), first: "RATIO", firstPath: \.compRatio, firstPublisher: \.$compRatio, firstID: .fxCompRatio, second: "THRESH", secondPath: \.compThres, secondPublisher: \.$compThres, secondID: .fxCompThres)
@@ -52,6 +55,7 @@ import RedbirdCore
                 Text(String(format: "%02d", state.pcfPattern + 1)).font(.system(size: 24, weight: .medium, design: .monospaced)).foregroundStyle(RackDesign.cyan).frame(width: 48).background(Color.black)
                 Button { state.pcfPattern = min(54, state.pcfPattern + 1) } label: { Image(systemName: "chevron.right") }.buttonStyle(RackButtonStyle()).accessibilityLabel("Nächstes PCF-Pattern")
             }
+            PCFPreviewView(state: state, backend: backend, bpm: bpm, sampleRate: sampleRate)
             HStack(spacing: 5) {
                 Button("LP") { state.pcfIsBP = false }.buttonStyle(RackButtonStyle(selected: !state.pcfIsBP))
                 Button("BP") { state.pcfIsBP = true }.buttonStyle(RackButtonStyle(selected: state.pcfIsBP))

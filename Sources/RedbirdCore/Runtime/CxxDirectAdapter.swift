@@ -117,10 +117,10 @@ final class CxxDirectAdapter {
         guard let param = id.nativeParameter else { return }
         redbird_engine_set_parameter(engine, UInt32(param.rawValue), value)
         switch id {
-        case .s1PcfOn: if value > 0.5 { pcfMask = (pcfMask & ~0xF) | 1 } else { pcfMask &= ~1 }
-        case .s2PcfOn: if value > 0.5 { pcfMask = (pcfMask & ~0xF) | 2 } else { pcfMask &= ~2 }
-        case .d8PcfOn: if value > 0.5 { pcfMask = (pcfMask & ~0xF) | 4 } else { pcfMask &= ~4 }
-        case .d9PcfOn: if value > 0.5 { pcfMask = (pcfMask & ~0xF) | 8 } else { pcfMask &= ~8 }
+        case .s1PcfOn: if value > 0.5 { pcfMask |= 1 } else { pcfMask &= ~1 }
+        case .s2PcfOn: if value > 0.5 { pcfMask |= 2 } else { pcfMask &= ~2 }
+        case .d8PcfOn: if value > 0.5 { pcfMask |= 4 } else { pcfMask &= ~4 }
+        case .d9PcfOn: if value > 0.5 { pcfMask |= 8 } else { pcfMask &= ~8 }
         
         case .s1CompOn: if value > 0.5 { compMask = (compMask & ~0x1F) | 1 } else { compMask &= ~1 }
         case .s2CompOn: if value > 0.5 { compMask = (compMask & ~0x1F) | 2 } else { compMask &= ~2 }

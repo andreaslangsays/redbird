@@ -45,6 +45,9 @@ public final class RenderKernel {
     private var previewRemaining1 = 0, previewRemaining2 = 0
     private var maximumFrames = 0, prepared = false
     private var errorCount: UInt64 = 0
+    // Raw MIX choices are independent of the temporary monitor mask.
+    private var storedMixMask: UInt32 = 15
+    private var soloMask: UInt32 = 0
     public init(backend: SoundEngineBackend = .legacy) {
         self.backend = backend
         guard let createdRack = rt_rack_create() else { preconditionFailure("Could not allocate render rack") }
@@ -166,6 +169,8 @@ public final class RenderKernel {
                 guard let id = ParameterID(rawValue: command.parameter), let v = id.validated(command.value) else { errorCount &+= 1; continue }
                 apply(id, v)
                 acceptedRevision = max(acceptedRevision, command.revision)
+            case 11:
+                setSoloMask(UInt32(truncatingIfNeeded: command.integer))
             case 2, 3, 4, 6, 7, 8, 9, 10:
                 consumeTransport(command, currentGeneration: rt_generation(handle))
             default: break
@@ -189,6 +194,8 @@ public final class RenderKernel {
         if generation != currentGeneration { stopVoices(); generation = currentGeneration }
         if !isPlaying { cxxAdapter?.syncStoppedSynthEngines(rack: UnsafePointer(rack)) }
         switch command.kind {
+        case 11:
+            setSoloMask(UInt32(truncatingIfNeeded: command.integer))
         case 10:
             guard command.generation == currentGeneration else { return }
             cxxAdapter?.setRecordingArmed(command.value > 0)
@@ -217,15 +224,42 @@ public final class RenderKernel {
         default: break
         }
     }
-    private func clearPCFRouting() {
-        synth1State.pcfOn = false; synth2State.pcfOn = false; tr808State.pcfOn = false; tr909State.pcfOn = false
-        synth1.pcfEnabled = false; synth2.pcfEnabled = false
-    }
     private func clearCompressorRouting() {
         synth1State.compOn = false; synth2State.compOn = false; tr808State.compOn = false; tr909State.compOn = false
         synth1.compEnabled = false; synth2.compEnabled = false; fxState.masterCompOn = false
     }
-    private func apply(_ id: ParameterID, _ v: Float) {
+    private func mixParameter(unit: Int) -> ParameterID {
+        switch unit {
+        case 0: return .s1IsMixOn
+        case 1: return .s2IsMixOn
+        case 2: return .d8IsMixOn
+        default: return .d9IsMixOn
+        }
+    }
+
+    private func setSoloMask(_ mask: UInt32) {
+        soloMask = mask & 15
+        let effective = soloMask == 0 ? storedMixMask : soloMask
+        for unit in 0..<4 {
+            applyParameter(mixParameter(unit: unit), effective & (1 << unit) != 0 ? 1 : 0)
+        }
+    }
+
+    private func apply(_ id: ParameterID, _ value: Float) {
+        let bit: UInt32
+        switch id {
+        case .s1IsMixOn: bit = 1
+        case .s2IsMixOn: bit = 2
+        case .d8IsMixOn: bit = 4
+        case .d9IsMixOn: bit = 8
+        default: applyParameter(id, value); return
+        }
+        if value != 0 { storedMixMask |= bit } else { storedMixMask &= ~bit }
+        let effectiveValue = soloMask == 0 ? value : (soloMask & bit != 0 ? Float(1) : 0)
+        applyParameter(id, effectiveValue)
+    }
+
+    private func applyParameter(_ id: ParameterID, _ v: Float) {
         if let alternative {
             if id == .tempo { bpm=max(minimumBPM,min(maximumBPM,Double(v)));samplesPerStepBase=sampleRate*60/(bpm*4) }
             if id == .shuffle { shuffle=v }
@@ -251,7 +285,7 @@ public final class RenderKernel {
         case .s1DelaySend: synth1.delaySend = v
         case .s1IsMixOn: synth1State.isMixOn = v != 0
         case .s1DistOn: if synth1State.distOn != (v != 0) { distortion1.reset() }; synth1State.distOn = v != 0; synth1.distEnabled = v != 0
-        case .s1PcfOn: if v != 0 { clearPCFRouting() }; synth1State.pcfOn = v != 0; synth1.pcfEnabled = v != 0
+        case .s1PcfOn: synth1State.pcfOn = v != 0; synth1.pcfEnabled = v != 0
         case .s1CompOn: if v != 0 { clearCompressorRouting() }; synth1State.compOn = v != 0; synth1.compEnabled = v != 0
         case .s2Tune: synth2.tune = v
         case .s2Cutoff: synth2.cutoff = v
@@ -265,7 +299,7 @@ public final class RenderKernel {
         case .s2DelaySend: synth2.delaySend = v
         case .s2IsMixOn: synth2State.isMixOn = v != 0
         case .s2DistOn: if synth2State.distOn != (v != 0) { distortion2.reset() }; synth2State.distOn = v != 0; synth2.distEnabled = v != 0
-        case .s2PcfOn: if v != 0 { clearPCFRouting() }; synth2State.pcfOn = v != 0; synth2.pcfEnabled = v != 0
+        case .s2PcfOn: synth2State.pcfOn = v != 0; synth2.pcfEnabled = v != 0
         case .s2CompOn: if v != 0 { clearCompressorRouting() }; synth2State.compOn = v != 0; synth2.compEnabled = v != 0
         case .d8LtIsConga: tr808.ltIsConga = v != 0
         case .d8MtIsConga: tr808.mtIsConga = v != 0
@@ -299,7 +333,7 @@ public final class RenderKernel {
         case .d8DelaySend: tr808.delaySend = v
         case .d8IsMixOn: tr808.isMuted = !(v != 0)
         case .d8DistOn: if tr808State.distOn != (v != 0) { distortion808.reset() }; tr808State.distOn = v != 0
-        case .d8PcfOn: if v != 0 { clearPCFRouting() }; tr808State.pcfOn = v != 0
+        case .d8PcfOn: tr808State.pcfOn = v != 0
         case .d8CompOn: if v != 0 { clearCompressorRouting() }; tr808State.compOn = v != 0
         case .d9AccentLevel: tr909.accentLevel = v
         case .d9FlamTime: tr909.flamTime = v
@@ -334,7 +368,7 @@ public final class RenderKernel {
         case .d9DelaySend: tr909.delaySend = v
         case .d9IsMixOn: tr909.isMuted = !(v != 0)
         case .d9DistOn: if tr909State.distOn != (v != 0) { distortion909.reset() }; tr909State.distOn = v != 0
-        case .d9PcfOn: if v != 0 { clearPCFRouting() }; tr909State.pcfOn = v != 0
+        case .d9PcfOn: tr909State.pcfOn = v != 0
         case .d9CompOn: if v != 0 { clearCompressorRouting() }; tr909State.compOn = v != 0
         case .fxMasterVolume: fxState.masterVolume = v
         case .fxMasterCompOn: if v != 0 { clearCompressorRouting() }; fxState.masterCompOn = v != 0
@@ -536,54 +570,61 @@ public final class RenderKernel {
                 return (inL, inR)
             }
             
-            // Render Synthesizer 1 & 2
+            // Device generators already apply their fader/pan. Distortion is per-device;
+            // all audible PCF sources share one stereo insert and one envelope advance.
             var (s1L, s1R) = synth1.processSample()
             (s1L, s1R) = distortion1.process(left: s1L, right: s1R, enabled: synth1.distEnabled && fxState.distOn,
                 amount: fxState.distAmount, shape: fxState.distShape, table: distortionTable)
-            if fxState.pcfOn && synth1State.pcfOn {
-                (s1L, s1R) = pcfFilter.process(left: s1L, right: s1R, isBP: fxState.pcfIsBP, baseFreq: fxState.pcfFreq, q: fxState.pcfQ, amount: fxState.pcfAmt)
-            }
-            if synth1State.compOn {
-                (s1L, s1R) = applyComp(s1L, s1R)
-            }
-            
+            if !synth1State.isMixOn { s1L = 0; s1R = 0 }
             var (s2L, s2R) = synth2.processSample()
             (s2L, s2R) = distortion2.process(left: s2L, right: s2R, enabled: synth2.distEnabled && fxState.distOn,
                 amount: fxState.distAmount, shape: fxState.distShape, table: distortionTable)
-            if fxState.pcfOn && synth2State.pcfOn {
-                (s2L, s2R) = pcfFilter.process(left: s2L, right: s2R, isBP: fxState.pcfIsBP, baseFreq: fxState.pcfFreq, q: fxState.pcfQ, amount: fxState.pcfAmt)
-            }
-            if synth2State.compOn {
-                (s2L, s2R) = applyComp(s2L, s2R)
-            }
-            
-            // Render TR-808 & TR-909
+            if !synth2State.isMixOn { s2L = 0; s2R = 0 }
             var (d8L, d8R) = tr808.processSample()
             (d8L, d8R) = distortion808.process(left: d8L, right: d8R, enabled: tr808State.distOn && fxState.distOn,
                 amount: fxState.distAmount, shape: fxState.distShape, table: distortionTable)
-            if fxState.pcfOn && tr808State.pcfOn {
-                (d8L, d8R) = pcfFilter.process(left: d8L, right: d8R, isBP: fxState.pcfIsBP, baseFreq: fxState.pcfFreq, q: fxState.pcfQ, amount: fxState.pcfAmt)
-            }
-            if tr808State.compOn {
-                (d8L, d8R) = applyComp(d8L, d8R)
-            }
-            
             var (d9L, d9R) = tr909.processSample()
             (d9L, d9R) = distortion909.process(left: d9L, right: d9R, enabled: tr909State.distOn && fxState.distOn,
                 amount: fxState.distAmount, shape: fxState.distShape, table: distortionTable)
-            if fxState.pcfOn && tr909State.pcfOn {
-                (d9L, d9R) = pcfFilter.process(left: d9L, right: d9R, isBP: fxState.pcfIsBP, baseFreq: fxState.pcfFreq, q: fxState.pcfQ, amount: fxState.pcfAmt)
+            let route1 = fxState.pcfOn && synth1State.pcfOn && synth1State.isMixOn && synth1.volume > 0
+            let route2 = fxState.pcfOn && synth2State.pcfOn && synth2State.isMixOn && synth2.volume > 0
+            let route8 = fxState.pcfOn && tr808State.pcfOn && !tr808.isMuted && tr808.volume > 0
+            let route9 = fxState.pcfOn && tr909State.pcfOn && !tr909.isMuted && tr909.volume > 0
+            let routeCount = (route1 ? 1 : 0) + (route2 ? 1 : 0) + (route8 ? 1 : 0) + (route9 ? 1 : 0)
+            // Preserve PCF -> compressor -> send for one source. With multiple
+            // sources the source compressor/send precedes the common PCF insert.
+            if routeCount == 0 {
+                // Silent routing still advances the shared envelope once per
+                // sample; discard its output so a muted bus stays silent.
+                _ = pcfFilter.process(left: 0, right: 0, isBP: fxState.pcfIsBP, baseFreq: fxState.pcfFreq, q: fxState.pcfQ, amount: fxState.pcfAmt)
             }
-            if tr909State.compOn {
-                (d9L, d9R) = applyComp(d9L, d9R)
+            if routeCount == 1 {
+                if route1 { (s1L, s1R) = pcfFilter.process(left: s1L, right: s1R, isBP: fxState.pcfIsBP, baseFreq: fxState.pcfFreq, q: fxState.pcfQ, amount: fxState.pcfAmt) }
+                if route2 { (s2L, s2R) = pcfFilter.process(left: s2L, right: s2R, isBP: fxState.pcfIsBP, baseFreq: fxState.pcfFreq, q: fxState.pcfQ, amount: fxState.pcfAmt) }
+                if route8 { (d8L, d8R) = pcfFilter.process(left: d8L, right: d8R, isBP: fxState.pcfIsBP, baseFreq: fxState.pcfFreq, q: fxState.pcfQ, amount: fxState.pcfAmt) }
+                if route9 { (d9L, d9R) = pcfFilter.process(left: d9L, right: d9R, isBP: fxState.pcfIsBP, baseFreq: fxState.pcfFreq, q: fxState.pcfQ, amount: fxState.pcfAmt) }
             }
-            
+            if synth1State.compOn { (s1L, s1R) = applyComp(s1L, s1R) }
+            if synth2State.compOn { (s2L, s2R) = applyComp(s2L, s2R) }
+            if tr808State.compOn { (d8L, d8R) = applyComp(d8L, d8R) }
+            if tr909State.compOn { (d9L, d9R) = applyComp(d9L, d9R) }
+            let sendL = s1L * synth1.delaySend + s2L * synth2.delaySend + d8L * tr808.delaySend + d9L * tr909.delaySend
+            let sendR = s1R * synth1.delaySend + s2R * synth2.delaySend + d8R * tr808.delaySend + d9R * tr909.delaySend
+            var busL: Float = 0, busR: Float = 0
+            if routeCount > 1 {
+                if route1 { busL += s1L; busR += s1R; s1L = 0; s1R = 0 }
+                if route2 { busL += s2L; busR += s2R; s2L = 0; s2R = 0 }
+                if route8 { busL += d8L; busR += d8R; d8L = 0; d8R = 0 }
+                if route9 { busL += d9L; busR += d9R; d9L = 0; d9R = 0 }
+                (busL, busR) = pcfFilter.process(left: busL, right: busR, isBP: fxState.pcfIsBP, baseFreq: fxState.pcfFreq, q: fxState.pcfQ, amount: fxState.pcfAmt)
+            }
+
             // Stereo Delay send & return
             var delayOutL: Float = 0.0
             var delayOutR: Float = 0.0
             if fxState.delayOn {
-                let dlyInL = s1L * synth1.delaySend + s2L * synth2.delaySend + d8L * tr808.delaySend + d9L * tr909.delaySend
-                let dlyInR = s1R * synth1.delaySend + s2R * synth2.delaySend + d8R * tr808.delaySend + d9R * tr909.delaySend
+                let dlyInL = sendL
+                let dlyInR = sendR
                 
                 let stepMultiplier = fxState.delayIsTriplet ? (2.0 / 3.0) : 1.0
                 let delaySamplesDouble = max(100.0, min(Double(delayBufferSize - 100), baseSamples * stepMultiplier * Double(fxState.delaySteps)))
@@ -605,8 +646,8 @@ public final class RenderKernel {
             }
             
             // Master sum
-            var finalL = (s1L + s2L + d8L + d9L + delayOutL) * masterGain
-            var finalR = (s1R + s2R + d8R + d9R + delayOutR) * masterGain
+            var finalL = (s1L + s2L + d8L + d9L + busL + delayOutL) * masterGain
+            var finalR = (s1R + s2R + d8R + d9R + busR + delayOutR) * masterGain
             
             // Master Compressor (if routed to Master, Manual p. 66)
             if fxState.masterCompOn {

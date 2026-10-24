@@ -109,7 +109,7 @@ extension AudioEngine {
     @StateObject private var learn = RackMIDILearnSession()
     @State private var drumEditorTarget: Int? = 2
     @State private var target = 0
-    @State private var canvasHeight: CGFloat = 1066
+    @State private var canvasHeight: CGFloat = 1140
     @AppStorage("rackReferenceZoomMode") private var zoomMode: String = "fit"
     
     var body: some View {
@@ -136,7 +136,7 @@ extension AudioEngine {
         VStack(spacing: 0) {
             // AU Control bar
             HStack(spacing: 12) {
-                Text("AUv3 · v0.8.0").font(.system(size: 10, weight: .bold, design: .monospaced))
+                Text("AUv3 · v0.9.5").font(.system(size: 10, weight: .bold, design: .monospaced))
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(RackDesign.cyan.opacity(0.2))
                     .foregroundColor(RackDesign.cyan)
@@ -183,10 +183,10 @@ extension AudioEngine {
                         }
                     }.frame(width: RackDesignLayout.instrumentsWidth)
                 }
-                .frame(width: RackDesignLayout.instrumentsWidth, height: 954)
+                .frame(width: RackDesignLayout.instrumentsWidth, height: 1028)
                 .scrollIndicators(.automatic)
 
-                RackEffectsPanel(state: engine.fxState, meter: engine.vuMeter)
+                RackEffectsHost(engine: engine)
             }
             .padding(.horizontal, 24).padding(.top, 4).padding(.bottom, 8)
             .background {
@@ -197,13 +197,13 @@ extension AudioEngine {
                 }.allowsHitTesting(false)
             }
         }
-        .frame(height: 1066, alignment: .top)
+        .frame(height: 1140, alignment: .top)
         .background(GeometryReader { content in Color.clear.preference(key: AURackHeightPreference.self, value: content.size.height) })
         .onPreferenceChange(AURackHeightPreference.self) { if abs(canvasHeight - $0) > 0.5 { canvasHeight = $0 } }
     }
 }
 
 private struct AURackHeightPreference: PreferenceKey {
-    static let defaultValue: CGFloat = 1066
+    static let defaultValue: CGFloat = 1140
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }

@@ -110,6 +110,9 @@ float rt_au_load(const RTAUControls *, uint32_t index);
 bool rt_au_take(RTAUControls *, uint32_t index, float *value);
 void rt_au_route_store(RTAUControls *, uint32_t route);
 uint32_t rt_au_route_load(const RTAUControls *);
+/* Monitor-only state, intentionally outside persisted AU parameters. */
+void rt_au_solo_store(RTAUControls *, uint32_t mask);
+uint32_t rt_au_solo_load(const RTAUControls *);
 void rt_callback_open(RTMailbox *);
 RTRackSnapshot *rt_rack_create(void);
 void rt_rack_destroy(RTRackSnapshot *);

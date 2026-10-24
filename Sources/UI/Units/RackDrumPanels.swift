@@ -137,7 +137,7 @@ import RedbirdCore
                     CompactStepPagePicker(page: $stepPage)
                     stepKeys
                 }.padding(.horizontal, 6)
-                RackMixerStrip(state: state, unit: unit, compact: true).frame(height: 226)
+                RackMixerStrip(state: state, solo: engine.soloState, unit: unit, compact: true).frame(height: 226)
             }
         }
         .background {

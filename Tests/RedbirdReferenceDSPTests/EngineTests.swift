@@ -56,15 +56,14 @@ final class EngineTests: XCTestCase {
     func testStateRejectsConflictingExclusiveRoutesTransactionally() throws {
         let e = try makeEngine()
         e.setParameter(.s1Cutoff, value: 0.85)
-        for routes in [[DSPParameter.s1PcfOn: Float(1), .d8PcfOn: 1],
-                       [.s1CompOn: 1, .fxMasterCompOn: 1]] {
+        for routes in [[DSPParameter.s1CompOn: Float(1), .fxMasterCompOn: 1]] {
             let values = Dictionary(uniqueKeysWithValues: routes.map { ($0.key.rawValue, $0.value) })
             XCTAssertThrowsError(try e.restore(EngineState(parameters: values)))
             XCTAssertEqual(e.currentValue(.s1Cutoff), 0.85)
         }
     }
-    func testPCFMuteBypassAndRouteTransferDiscardStoredAudio() throws {
-        for transition in 0..<3 {
+    func testPCFMuteAndBypassDiscardStoredAudio() throws {
+        for transition in 0..<2 {
             let e = try makeEngine()
             e.setParameter(.fxPcfOn, value: 1); e.setParameter(.s1PcfOn, value: 1)
             e.setParameter(.fxPcfFreq, value: 0); e.setParameter(.fxPcfQ, value: 1); e.setParameter(.fxPcfAmt, value: 0)
@@ -76,10 +75,25 @@ final class EngineTests: XCTestCase {
                 _ = render(e, count: 1024)
                 e.setParameter(.fxPcfOn, value: 1)
             }
-            if transition == 2 { e.setParameter(.s2PcfOn, value: 1) }
             XCTAssertTrue(render(e, count: 512).0.allSatisfy { $0 == 0 }, "transition \(transition)")
         }
     }
+    func testPCFFilterDrainsDuringLongMuteBeforeUnmute() throws {
+        let engine = try makeEngine()
+        for (id, value): (DSPParameter, Float) in [(.fxPcfOn, 1), (.s1PcfOn, 1), (.fxPcfFreq, 0), (.fxPcfQ, 1), (.fxPcfAmt, 0)] {
+            engine.setParameter(id, value: value)
+        }
+        _ = render(engine, count: 512, events: [DSPEvent(kind: .noteOn, value: 1, note: 36)])
+        engine.silenceSources()
+        engine.setParameter(.s1IsMixOn, value: 0)
+        for _ in 0..<500 {
+            XCTAssertTrue(render(engine, count: 512).0.allSatisfy { $0 == 0 })
+        }
+        engine.setParameter(.s1IsMixOn, value: 1)
+        XCTAssertLessThan(render(engine, count: 512).0.map(abs).max() ?? 0, 0.0000001,
+                          "A PCF with no audible source must drain, rather than freeze and replay stored ringing")
+    }
+
     func testInactiveFractionalRouteDoesNotClearActiveRouteAndRestoresDeterministically() throws {
         let e = try makeEngine()
         e.setParameter(.s1PcfOn, value: 1); e.setParameter(.d8PcfOn, value: 0.25)

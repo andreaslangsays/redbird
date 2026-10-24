@@ -72,7 +72,7 @@ import RedbirdCore
     }
     func testFixedPanelHeightIncludesIndependentEditor() {
         XCTAssertEqual(RackDesignLayout.synthHeight, 188)
-        XCTAssertEqual(RackDesignLayout.synthPanelHeight(expanded: true), 410)
+        XCTAssertEqual(RackDesignLayout.synthPanelHeight(expanded: true), RackDesignLayout.synthHeight + RackDesignLayout.pianoHeight)
         XCTAssertEqual(RackDesignLayout.synthPanelHeight(expanded: false), 216)
     }
     func testActualBound303LimitsPreserveTrackAndTelemetrySendsNoCommands() {

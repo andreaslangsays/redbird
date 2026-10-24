@@ -10,6 +10,7 @@ import RedbirdCore
     public var parameterLimits: [ParameterID: NormalizedControlRange] = [:]
     private var pendingParameters: [ParameterID: Float] = [:]
     private var pendingTransport: [RenderCommand] = []
+    private var pendingSoloMask: UInt32?
     private var hasPendingRack = false
     private var patternLaunchBatchDepth = 0
     private var rack = RackPatternSnapshot()
@@ -60,6 +61,14 @@ import RedbirdCore
     public func requestPatternLaunch(unit: UnitID, id: PatternID) {
         rack.select(unit: unit, id: id); publishCurrentRack()
     }
+    /// Monitor-only command; deliberately bypasses the AU parameter tree and song storage.
+    public func setSoloMask(_ mask: UInt32) {
+        let mask = mask & 15
+        if mailbox.trySubmit(RenderCommand(kind: 11, integer: UInt64(mask))) {
+            pendingSoloMask = nil
+        } else { pendingSoloMask = mask }
+    }
+
     public func setRecordingArmed(_ armed: Bool) {
         submitTransport(RenderCommand(kind: 10, value: armed ? 1 : 0, generation: mailbox.transportGeneration))
     }
@@ -101,6 +110,7 @@ import RedbirdCore
         submitTransport(command)
     }
     public func flushPending() {
+        if let mask = pendingSoloMask { setSoloMask(mask) }
         // Fixed maximum number of distinct IDs; allocations here belong to UI only.
         for id in pendingParameters.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
             guard let value = pendingParameters[id] else { continue }

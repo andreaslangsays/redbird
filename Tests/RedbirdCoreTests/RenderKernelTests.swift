@@ -72,14 +72,14 @@ final class RenderKernelTests: XCTestCase {
         k.render(frameCount: 64, left: &l, right: &r)
         XCTAssertEqual(k.telemetry?.samplesPerStep, 7200)
     }
-    func testCoreKeepsRoutingExclusiveWithoutUIObservers() throws {
+    func testCoreKeepsCompressorExclusiveAndPCFRoutesIndependentWithoutUIObservers() throws {
         let k = RenderKernel(); try k.prepare(configuration: .init(sampleRate: 44100, maxFrames: 64), samples: Self.samples())
         for id in [ParameterID.s1PcfOn, .d8PcfOn, .d9CompOn, .fxMasterCompOn] {
             _ = k.mailbox.trySubmit(RenderCommand(kind: 1, parameter: id.rawValue, value: 1))
         }
         var l = [Float](repeating: 0, count: 64); var r = l
         k.render(frameCount: 64, left: &l, right: &r)
-        XCTAssertEqual(k.telemetry?.pcfRoutingMask, 4)
+        XCTAssertEqual(k.telemetry?.pcfRoutingMask, 5)
         XCTAssertEqual(k.telemetry?.compressorRoutingMask, 16)
     }
     func testAllFourUnitsProduceAudioThroughProductionKernel() throws {

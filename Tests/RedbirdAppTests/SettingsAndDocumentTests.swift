@@ -277,7 +277,7 @@ import RedbirdCore
         bad = before; bad.parameters[1] = bad.parameters[0]
         XCTAssertThrowsError(try engine.restoreSong(bad))
         bad = before
-        for address: UInt32 in [0x100c, 0x200c] {
+        for address: UInt32 in [0x100d, 0x200d] {
             let i = try XCTUnwrap(bad.parameters.firstIndex { $0.address == address })
             bad.parameters[i].value = 1
         }

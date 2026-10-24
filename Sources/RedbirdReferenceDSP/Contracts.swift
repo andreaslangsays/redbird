@@ -47,10 +47,8 @@ public struct EngineState: Codable {
     public init(schemaVersion: Int = 1, parameters: [UInt64: Float]) { self.schemaVersion = schemaVersion; self.parameters = parameters }
     public func validate() throws {
         guard schemaVersion == 1 else { throw DSPError.invalidState }
-        let pcfRoutes: [DSPParameter] = [.s1PcfOn, .s2PcfOn, .d8PcfOn, .d9PcfOn]
         let compRoutes: [DSPParameter] = [.s1CompOn, .s2CompOn, .d8CompOn, .d9CompOn, .fxMasterCompOn]
-        guard pcfRoutes.filter({ (parameters[$0.rawValue] ?? 0) > 0.5 }).count <= 1,
-              compRoutes.filter({ (parameters[$0.rawValue] ?? 0) > 0.5 }).count <= 1 else { throw DSPError.invalidState }
+        guard compRoutes.filter({ (parameters[$0.rawValue] ?? 0) > 0.5 }).count <= 1 else { throw DSPError.invalidState }
         for (address,value) in parameters {
             guard let id = DSPParameter(rawValue: address), let v = id.validated(value), v == value else { throw DSPError.invalidState }
         }

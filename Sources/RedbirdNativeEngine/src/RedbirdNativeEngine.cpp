@@ -1413,6 +1413,17 @@ static inline void process_sample_multibus(
     float delay_send_l = 0.0f;
     float delay_send_r = 0.0f;
 
+    // Route selection is independent. Muted/zero-fader sources cannot excite
+    // the shared filter or alter the single-source insertion path.
+    bool pcf_route[4]{};
+    int pcf_route_count = 0;
+    for (int u = 0; u < 4; ++u) {
+        pcf_route[u] = engine->pcf_enabled && engine->units[u].pcf_on &&
+            engine->units[u].mix_on && engine->units[u].volume > 0.0f && engine->units[u].trim_target > 0.0f;
+        if (pcf_route[u]) ++pcf_route_count;
+    }
+    const bool shared_pcf = pcf_route_count > 1;
+    float pcf_bus_l = 0, pcf_bus_r = 0;
     float unit_ch_l[4]{}, unit_ch_r[4]{};
     float dry_gain_l[4]{}, dry_gain_r[4]{};
 
@@ -1429,7 +1440,7 @@ static inline void process_sample_multibus(
         float left_ch = val * gain * std::min(1.0f, 2.0f * (1.0f - pan));
         float right_ch = val_r * gain * std::min(1.0f, 2.0f * pan);
 
-        if (engine->pcf_enabled && engine->units[u].pcf_on) {
+        if (pcf_route[u] && !shared_pcf) {
             left_ch = engine->pcf_l.process(left_ch, current_pcf_cutoff, engine->pcf_q, engine->pcf_is_bp);
             right_ch = engine->pcf_r.process(right_ch, current_pcf_cutoff, engine->pcf_q, engine->pcf_is_bp);
         }
@@ -1461,16 +1472,16 @@ static inline void process_sample_multibus(
     out_bus_l[1] = unit_ch_l[0];
     out_bus_r[1] = unit_ch_r[0];
     if ((active_sub_bus_mask & (1 << 1)) == 0) {
-        mix_l += unit_ch_l[0];
-        mix_r += unit_ch_r[0];
+        if (shared_pcf && pcf_route[0]) { pcf_bus_l += unit_ch_l[0]; pcf_bus_r += unit_ch_r[0]; }
+        else { mix_l += unit_ch_l[0]; mix_r += unit_ch_r[0]; }
     }
 
     // Bus 2: Synth 2
     out_bus_l[2] = unit_ch_l[1];
     out_bus_r[2] = unit_ch_r[1];
     if ((active_sub_bus_mask & (1 << 2)) == 0) {
-        mix_l += unit_ch_l[1];
-        mix_r += unit_ch_r[1];
+        if (shared_pcf && pcf_route[1]) { pcf_bus_l += unit_ch_l[1]; pcf_bus_r += unit_ch_r[1]; }
+        else { mix_l += unit_ch_l[1]; mix_r += unit_ch_r[1]; }
     }
 
     // Bus 3: TR-808 Full Mix
@@ -1499,8 +1510,8 @@ static inline void process_sample_multibus(
                 rem_808_r -= stem_808_r[g];
             }
         }
-        mix_l += rem_808_l;
-        mix_r += rem_808_r;
+        if (shared_pcf && pcf_route[2]) { pcf_bus_l += rem_808_l; pcf_bus_r += rem_808_r; }
+        else { mix_l += rem_808_l; mix_r += rem_808_r; }
     }
 
     // Bus 8: TR-909 Full Mix
@@ -1528,8 +1539,24 @@ static inline void process_sample_multibus(
                 rem_909_r -= stem_909_r[g];
             }
         }
-        mix_l += rem_909_l;
-        mix_r += rem_909_r;
+        if (shared_pcf && pcf_route[3]) { pcf_bus_l += rem_909_l; pcf_bus_r += rem_909_r; }
+        else { mix_l += rem_909_l; mix_r += rem_909_r; }
+    }
+
+    // Multi-source insertion follows source compression/faders. Delay sends
+    // retain individual source levels pre-PCF. AU Full Mix/stem outputs remain
+    // dry in this mode; only their non-diverted residual enters the master PCF
+    // return, preventing duplicated routed source audio in the master.
+    if (shared_pcf) {
+        mix_l += engine->pcf_l.process(pcf_bus_l, current_pcf_cutoff, engine->pcf_q, engine->pcf_is_bp);
+        mix_r += engine->pcf_r.process(pcf_bus_r, current_pcf_cutoff, engine->pcf_q, engine->pcf_is_bp);
+    }
+
+    if (engine->pcf_enabled && pcf_route_count == 0) {
+        // Drain silently while muted instead of freezing stored ringing until
+        // the next audible source is routed back through the shared filter.
+        engine->pcf_l.process(0.0f, current_pcf_cutoff, engine->pcf_q, engine->pcf_is_bp);
+        engine->pcf_r.process(0.0f, current_pcf_cutoff, engine->pcf_q, engine->pcf_is_bp);
     }
 
     // Master Delay

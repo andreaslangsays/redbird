@@ -10,8 +10,7 @@ extension ParameterID {
     }
     var isExclusiveRoute: Bool {
         switch self {
-        case .s1PcfOn, .s2PcfOn, .d8PcfOn, .d9PcfOn,
-             .s1CompOn, .s2CompOn, .d8CompOn, .d9CompOn, .fxMasterCompOn:
+        case .s1CompOn, .s2CompOn, .d8CompOn, .d9CompOn, .fxMasterCompOn:
             return true
         default:
             return false
@@ -19,7 +18,7 @@ extension ParameterID {
     }
     func auValidated(_ value: Float) -> Float? {
         guard let v = validated(value) else { return nil }
-        if isExclusiveRoute { return v.rounded() }
+        if isExclusiveRoute || self == .s1PcfOn || self == .s2PcfOn || self == .d8PcfOn || self == .d9PcfOn { return v.rounded() }
         return v
     }
     func auSongValue(_ value: Float) -> Float {

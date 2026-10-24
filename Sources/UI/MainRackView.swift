@@ -6,7 +6,7 @@ import AppKit
     @StateObject private var audioEngine = AudioEngine(backend: .cxxDirect, settings: .shared)
     @State private var drumEditorTarget: Int? = 2
     @State private var showAudioError = false
-    @State private var canvasHeight: CGFloat = 1066
+    @State private var canvasHeight: CGFloat = 1140
     @State private var isFullScreen = false
     @State private var hasRestoredProject = false
     @AppStorage("rackReferenceZoomMode") private var zoomMode: String = "fit"
@@ -75,10 +75,10 @@ import AppKit
                         }
                     }.frame(width: RackDesignLayout.instrumentsWidth)
                 }
-                .frame(width: RackDesignLayout.instrumentsWidth, height: 954)
+                .frame(width: RackDesignLayout.instrumentsWidth, height: 1028)
                 .scrollIndicators(.automatic)
 
-                RackEffectsPanel(state: audioEngine.fxState, meter: audioEngine.vuMeter)
+                RackEffectsHost(engine: audioEngine)
             }.padding(.horizontal, 24).padding(.top, 4).padding(.bottom, 8)
                 .background {
                     HStack(spacing: 0) {
@@ -87,12 +87,12 @@ import AppKit
                         WoodCheekView(width: 20, isLeft: false)
                     }.allowsHitTesting(false)
                 }
-        }.frame(height: 1066, alignment: .top)
+        }.frame(height: 1140, alignment: .top)
             .background(GeometryReader { content in Color.clear.preference(key: RackHeightPreference.self, value: content.size.height) })
             .onPreferenceChange(RackHeightPreference.self) { if abs(canvasHeight - $0) > 0.5 { canvasHeight = $0 } }
     }
 }
 private struct RackHeightPreference: PreferenceKey {
-    static let defaultValue: CGFloat = 1066
+    static let defaultValue: CGFloat = 1140
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }

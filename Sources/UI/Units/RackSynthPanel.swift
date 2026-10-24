@@ -22,7 +22,7 @@ import RedbirdCore
     @State private var scopeEnabled = false
     private var editorHeightBinding: Binding<CGFloat> {
         Binding(
-            get: { CGFloat(state.unitId == 1 ? synth1EditorHeight : synth2EditorHeight) },
+            get: { max(RackDesignLayout.minPianoHeight, CGFloat(state.unitId == 1 ? synth1EditorHeight : synth2EditorHeight)) },
             set: { val in
                 let clamped = max(RackDesignLayout.minPianoHeight, min(RackDesignLayout.maxPianoHeight, val))
                 if state.unitId == 1 { synth1EditorHeight = Double(clamped) }
@@ -185,7 +185,7 @@ import RedbirdCore
                     controlRow(Array(controls.dropFirst(6)), kind: kind, palette: palette)
                 }
             }.frame(width: 480)
-            RackMixerStrip(state: state, unit: unit)
+            RackMixerStrip(state: state, solo: engine.soloState, unit: unit)
         }
         .foregroundStyle(palette.foreground)
         .padding(.horizontal, 8).frame(height: RackDesignLayout.synthHeight)
@@ -211,7 +211,7 @@ import RedbirdCore
     var body: some View {
         EditorResizeHandleRepresentable(height: $height)
             .frame(height: 10)
-            .help("Ziehen zum Vergrößern/Verkleinern · Doppelklick für Standardhöhe (222 pt) · Rechtsklick für Voreinstellungen")
+            .help("Ziehen zum Vergrößern/Verkleinern · Doppelklick für Standardhöhe (\(Int(RackDesignLayout.pianoHeight)) pt) · Rechtsklick für Voreinstellungen")
     }
 }
 
@@ -334,7 +334,7 @@ import RedbirdCore
     
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu(title: "Editorhöhe")
-        menu.addItem(NSMenuItem(title: "Standardhöhe (222 pt)", action: #selector(menuSetStandard), keyEquivalent: ""))
+        menu.addItem(NSMenuItem(title: "Standardhöhe (\(Int(RackDesignLayout.pianoHeight)) pt)", action: #selector(menuSetStandard), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Mittel (360 pt · ca. 3 Oktaven)", action: #selector(menuSetMedium), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Groß (520 pt · ca. 4 Oktaven)", action: #selector(menuSetLarge), keyEquivalent: ""))
         menu.addItem(NSMenuItem(title: "Maximum (720 pt · alle 5–6 Oktaven)", action: #selector(menuSetMax), keyEquivalent: ""))

@@ -105,12 +105,12 @@ import XCTest
     
     }
     func testManualRule7() {
-    // 7. PCF & Compressor Mutual Exclusion (Manual p. 60, 66)
+    // 7. Multiple PCF sources; compressor routing remains exclusive.
     let engine = AudioEngine(startDevice: false, startPolling: false)
     engine.synth1State.pcfOn = true
     XCTAssert(engine.synth1State.pcfOn && !engine.synth2State.pcfOn && !engine.tr808State.pcfOn && !engine.tr909State.pcfOn)
     engine.tr808State.pcfOn = true
-    XCTAssert(!engine.synth1State.pcfOn && !engine.synth2State.pcfOn && engine.tr808State.pcfOn && !engine.tr909State.pcfOn, "PCF must be mutually exclusive across channels!")
+    XCTAssert(engine.synth1State.pcfOn && !engine.synth2State.pcfOn && engine.tr808State.pcfOn && !engine.tr909State.pcfOn, "PCF sources are independently selectable")
     
     engine.synth1State.compOn = true
     XCTAssert(engine.synth1State.compOn && !engine.synth2State.compOn && !engine.tr808State.compOn && !engine.tr909State.compOn && !engine.fxState.masterCompOn)
@@ -118,7 +118,7 @@ import XCTest
     XCTAssert(!engine.synth1State.compOn && !engine.synth2State.compOn && !engine.tr808State.compOn && !engine.tr909State.compOn && engine.fxState.masterCompOn, "Compressor must be mutually exclusive across channels and master!")
     engine.tr909State.compOn = true
     XCTAssert(!engine.synth1State.compOn && !engine.synth2State.compOn && !engine.tr808State.compOn && engine.tr909State.compOn && !engine.fxState.masterCompOn)
-    print("✓ PCF and Compressor Mutual Exclusion verified (Manual p. 60, 66)")
+    print("✓ Independent PCF sources and exclusive compressor routing verified")
     
     }
     func testVersionedRBSFixture() throws {

@@ -4,7 +4,7 @@ set -eu
 RB_APP=$1
 RB_OUTPUT_PKG=$2
 RB_IDENTIFIER=${3:-local.redbird.app}
-RB_VERSION=${4:-0.9.4}
+RB_VERSION=${4:-0.9.5}
 RB_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 RB_APP_NAME=$(basename "$RB_APP")
 RB_EXE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$RB_APP/Contents/Info.plist")

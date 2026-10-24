@@ -99,12 +99,16 @@ public struct PCFEnvelope {
     private var step: UInt64 = 0
     private var envelope: Float = 0, coefficient: Float = 1
     private var lastPattern = -1, lastDecay: Float = -1
+    public static func decaySeconds(_ decay: Float) -> Double { 0.03 + Double(decay) * 1.2 }
+    public static func cutoff(envelope: Float, frequency: Float, amount: Float, scale: Float = 0.5) -> Float {
+        max(0, min(1, frequency + envelope * amount * scale))
+    }
     public init() { _ = OriginalPCFPatterns.cells.count; _ = OriginalPCFPatterns.periods.count; _ = OriginalPCFPatterns.grids.count }
     public mutating func reset() { remaining=0; step=0; envelope=0; lastPattern = -1 }
     @inline(__always) public mutating func advance(pattern: Int, tempo: Double, decay: Float, sampleRate: Double) -> Float {
         let p=max(0,min(54,pattern))
         if p != lastPattern { remaining=0; step=0; lastPattern=p }
-        if decay != lastDecay { coefficient=Float(exp(-1/(sampleRate*(0.03+Double(decay)*1.2)))); lastDecay=decay }
+        if decay != lastDecay { coefficient=Float(exp(-1/(sampleRate*Self.decaySeconds(decay)))); lastDecay=decay }
         if remaining <= 0 {
             let encoded=OriginalPCFPatterns.cell(pattern: p,step: Int(step % UInt64(OriginalPCFPatterns.periods[p])))
             // Modern envelope interpretation of original encoded intensities; low bit is retained in source data.

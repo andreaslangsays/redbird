@@ -73,6 +73,15 @@ public final class PCFFilter {
         return pats
     }()
     
+    /// Shared with the static UI preview; no second copy of factory patterns.
+    public static func triggerValue(pattern: Int, step: Int) -> Float {
+        factoryPatterns[max(0, min(54, pattern))][((step % 16) + 16) % 16]
+    }
+    public static func decaySeconds(_ decay: Float) -> Double { 0.020 + Double(decay) * 0.780 }
+    public static func cutoffHz(baseFreq: Float, amount: Float, envelope: Float, sampleRate: Float) -> Float {
+        min(sampleRate * 0.42, 60 * pow(2, baseFreq * 6.64) * pow(2, amount * 4.8 * envelope))
+    }
+
     public init(sampleRate: Float = 44100.0) {
         self.sampleRate = max(22050.0, sampleRate)
         _ = Self.factoryPatterns.count
@@ -94,16 +103,14 @@ public final class PCFFilter {
     
     /// Triggered on every 16th step tick by the sequencer clock
     public func triggerStep(stepIndex: Int, pattern: Int, amount: Float, decay: Float) {
-        let patIdx = max(0, min(Self.factoryPatterns.count - 1, pattern))
-        let step = stepIndex % 16
-        let triggerVal = Self.factoryPatterns[patIdx][step]
-        
+        let triggerVal = Self.triggerValue(pattern: pattern, step: stepIndex)
+
         if triggerVal > 0.01 {
             env = triggerVal
         }
         
         // Decay time: 20ms (decay=0.0) to 800ms (decay=1.0)
-        let decayTimeSec = 0.020 + Double(decay) * 0.780
+        let decayTimeSec = Self.decaySeconds(decay)
         let c = Float(exp(-1.0 / (Double(sampleRate) * decayTimeSec)))
         decayCoeff = (c.isNaN || c.isInfinite) ? 0.999 : c
     }
@@ -126,12 +133,8 @@ public final class PCFFilter {
         env *= decayCoeff
         if env.isNaN || env < 0.0001 { env = 0.0 }
         
-        // Base frequency: 60 Hz to 6000 Hz
-        let baseHz = 60.0 * pow(2.0, baseFreq * 6.64)
-        // Amount modulation: up to +5 octaves
-        let modOctaves = amount * 4.8 * env
-        let modulatedHz = min(sampleRate * 0.42, baseHz * pow(2.0, modOctaves))
-        
+        let modulatedHz = Self.cutoffHz(baseFreq: baseFreq, amount: amount, envelope: env, sampleRate: sampleRate)
+
         // State Variable Filter coefficients
         // Warped frequency parameter f = 2 * sin(pi * fc / fs)
         let wc = Float.pi * modulatedHz / sampleRate

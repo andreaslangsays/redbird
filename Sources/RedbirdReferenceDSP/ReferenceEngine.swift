@@ -53,12 +53,8 @@ public final class ReferenceEngine {
         if id == .fxDistOn && active != (currentValue(id) > 0.5) { for unit in 0..<4 { units[unit].distortion.reset() } }
         for unit in 0..<4 where id == units[unit].dist && active != (currentValue(id) > 0.5) { units[unit].distortion.reset() }
         if id == .fxPcfOn && active != (currentValue(id) > 0.5) { pcfL.reset(); pcfR.reset() }
-        for unit in 0..<4 {
-            if id == units[unit].pcf && active != (currentValue(id) > 0.5) { pcfL.reset(); pcfR.reset() }
-        }
         if active {
             for unit in 0..<4 {
-                if id == units[unit].pcf { for other in 0..<4 where other != unit { assign(units[other].pcf,0,0) } }
                 if id == units[unit].comp { for other in 0..<4 where other != unit { assign(units[other].comp,0,0) };assign(.fxMasterCompOn,0,0) }
             }
             if id == .fxMasterCompOn { for unit in 0..<4 { assign(units[unit].comp,0,0) } }
@@ -209,9 +205,15 @@ public final class ReferenceEngine {
         let d8=drums808.render(),d9=drums909.render()
         let pcfEnabled=currentValue(.fxPcfOn)>0.5,distEnabled=currentValue(.fxDistOn)>0.5,compEnabled=currentValue(.fxCompOn)>0.5
         let env=pcfEnvelope.advance(pattern:Int(currentValue(.fxPcfPattern)),tempo:Double(currentValue(.tempo)),decay:currentValue(.fxPcfDec),sampleRate:sampleRate)
-        if controlCounter==0 { pcfCutoff=min(1,currentValue(.fxPcfFreq)+env*currentValue(.fxPcfAmt)*0.5) }
+        if controlCounter==0 { pcfCutoff=PCFEnvelope.cutoff(envelope:env,frequency:currentValue(.fxPcfFreq),amount:currentValue(.fxPcfAmt)) }
         controlCounter=(controlCounter+1)&15
         var sumL:Float=0,sumR:Float=0,sendL:Float=0,sendR:Float=0
+        var routeCount = 0
+        for unit in 0..<4 {
+            let p = units[unit]
+            if pcfEnabled && currentValue(p.pcf)>0.5 && currentValue(p.mix)>0.5 && currentValue(p.volume)>0 { routeCount += 1 }
+        }
+        var busL: Float = 0, busR: Float = 0
         for unit in 0..<4 {
             let raw = unit==0 ? s1 : unit==1 ? s2 : unit==2 ? d8 : d9
             let p=units[unit]
@@ -220,14 +222,29 @@ public final class ReferenceEngine {
                 shape: currentValue(.fxDistShape), table: distortion).0
             let pan=currentValue(p.pan),gain:Float=0.35
             var l=mono*gain*min(1,2*(1-pan)),r=mono*gain*min(1,2*pan)
-            if pcfEnabled && currentValue(p.pcf)>0.5 {
+            let routed = pcfEnabled && currentValue(p.pcf)>0.5 && currentValue(p.mix)>0.5 && currentValue(p.volume)>0
+            if routed && routeCount == 1 {
                 l=pcfL.process(l,cutoff:pcfCutoff,q:currentValue(.fxPcfQ),bandpass:currentValue(.fxPcfIsBP)>0.5)
                 r=pcfR.process(r,cutoff:pcfCutoff,q:currentValue(.fxPcfQ),bandpass:currentValue(.fxPcfIsBP)>0.5)
             }
             if compEnabled && currentValue(p.comp)>0.5 { (l,r)=compressor.process(left:l,right:r,threshold:currentValue(.fxCompThres),ratio:currentValue(.fxCompRatio)) }
             let fader=currentValue(p.volume)*currentValue(p.mix)
             l*=fader;r*=fader
-            sumL+=l;sumR+=r;sendL+=l*currentValue(p.send);sendR+=r*currentValue(p.send)
+            sendL+=l*currentValue(p.send);sendR+=r*currentValue(p.send)
+            if routed && routeCount > 1 { busL+=l;busR+=r }
+            else { sumL+=l;sumR+=r }
+        }
+        // Multiple sources: distortion -> source compressor/fader/send -> common
+        // PCF. A single audible source retains the historical insert position.
+        if routeCount > 1 {
+            sumL += pcfL.process(busL,cutoff:pcfCutoff,q:currentValue(.fxPcfQ),bandpass:currentValue(.fxPcfIsBP)>0.5)
+            sumR += pcfR.process(busR,cutoff:pcfCutoff,q:currentValue(.fxPcfQ),bandpass:currentValue(.fxPcfIsBP)>0.5)
+        }
+        if pcfEnabled && routeCount == 0 {
+            // A muted bus is inaudible but its integrators must keep decaying;
+            // freezing them would replay stale ringing when a source returns.
+            _ = pcfL.process(0,cutoff:pcfCutoff,q:currentValue(.fxPcfQ),bandpass:currentValue(.fxPcfIsBP)>0.5)
+            _ = pcfR.process(0,cutoff:pcfCutoff,q:currentValue(.fxPcfQ),bandpass:currentValue(.fxPcfIsBP)>0.5)
         }
         // Bypass transition invalidates the delay history; continue its timeline with silent input.
         let delayOn=currentValue(.fxDelayOn)>0.5

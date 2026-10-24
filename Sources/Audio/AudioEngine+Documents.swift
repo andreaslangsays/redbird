@@ -144,6 +144,7 @@ extension AudioEngine {
         try document.validate()
         if preservingHostTransport { loadedModIDs = document.drumKitIDs ?? [nil, nil] }
         else { try restoreBuiltinKits(document.drumKitIDs ?? [nil, nil]) }
+        soloState.reset()
         let bindings = parameterBindings()
         let values = Dictionary(uniqueKeysWithValues: document.parameters.map { ($0.address, $0.value) })
         if !preservingHostTransport { stopPlayback() }
@@ -153,7 +154,7 @@ extension AudioEngine {
         synth2State.selectedBank = document.selections[1] / 8; synth2State.selectedPatternInBank = document.selections[1] % 8
         tr808State.selectedBank = document.selections[2] / 8; tr808State.selectedPatternInBank = document.selections[2] % 8
         tr909State.selectedBank = document.selections[3] / 8; tr909State.selectedPatternInBank = document.selections[3] % 8
-        // Clear destinations first; their mutual exclusion callbacks remain enabled.
+        // Reset destinations before restore; compressor mutual exclusion remains enabled.
         synth1State.pcfOn = false; synth2State.pcfOn = false; tr808State.pcfOn = false; tr909State.pcfOn = false
         synth1State.compOn = false; synth2State.compOn = false; tr808State.compOn = false; tr909State.compOn = false; fxState.masterCompOn = false
         withSynthControlRestore(units: [0, 1]) {

@@ -30,7 +30,7 @@ final class PresetPackageTests: XCTestCase {
         XCTAssertThrowsError(try kit.validate())
         let instruments = [InstrumentSoundPreset.defaults(.tb303, name: "One"), .defaults(.tb303, name: "Two"), .defaults(.tr808, name: "Eight"), .defaults(.tr909, name: "Nine")]
         var mixer = PresetParameterSchema.mixerEffectsIDs.map { StoredParameter(address: UInt32($0.nativeParameter!.rawValue), value: $0.nativeParameter!.defaultValue) }
-        for address: UInt32 in [0x100c, 0x200c] { mixer[mixer.firstIndex { $0.address == address }!].value = 1 }
+        for address: UInt32 in [0x100d, 0x200d] { mixer[mixer.firstIndex { $0.address == address }!].value = 1 }
         let rack = RackSoundPreset(metadata: .init(name: "Bad routing"), instruments: instruments, mixerEffects: mixer)
         XCTAssertThrowsError(try rack.validate())
     }

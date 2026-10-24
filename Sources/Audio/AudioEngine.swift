@@ -50,6 +50,7 @@ public final class VUMeterState: ObservableObject {
     var synthScopeSource: RenderKernel { kernel }
     @Published public private(set) var soundEngineBackend: SoundEngineBackend
     public private(set) var controller: EngineController
+    @Published public private(set) var outputSampleRate: Double = 44100
     public let clock = SequencerClock()
     public let vuMeter = VUMeterState()
     public let playbackIndicators = (0..<4).map { _ in PlaybackIndicator() }
@@ -58,6 +59,7 @@ public final class VUMeterState: ObservableObject {
     public let synth1State = TB303State(unitId: 1), synth2State = TB303State(unitId: 2)
     public let tr808State = TR808State(), tr909State = TR909State()
     public let fxState = MasterFXState()
+    public let soloState = RackSoloState()
     @Published public private(set) var preparationError: String?
     private var isUpdatingFXRouting = false
     private var meterTimer: Timer?
@@ -94,6 +96,7 @@ public final class VUMeterState: ObservableObject {
             sampleLibrary = samples
             adapter = AudioBufferAdapter(kernel: kernel, maximumFrames: 1024)
         } catch { preparationError = error.localizedDescription } }
+        outputSampleRate = initialKernel.preparedSampleRate
         synth2State.waveform = .square; synth2State.cutoff = 0.42; synth2State.resonance = 0.65
         bindStates(); setupFXRoutingMutualExclusion(); if audioUnit == nil { publishPatterns() }
         if let settings {
@@ -161,6 +164,11 @@ public final class VUMeterState: ObservableObject {
         }
     }
     private func bindStates() {
+        soloState.$mask.removeDuplicates().sink { [weak self] mask in
+            guard let self else { return }
+            if let audioUnitHost = self.audioUnitHost { audioUnitHost.setSoloMask(mask) }
+            else { self.controller.setSoloMask(mask) }
+        }.store(in: &cancellables)
         // Initial publisher values hydrate the fresh owner before temporary
         // active-engine edit limits are installed. Stored sounds stay intact.
         synth1State.$tune.removeDuplicates().sink { [weak self] v in self?.controller.setParameter(.s1Tune, value: v) }.store(in: &cancellables)
@@ -329,43 +337,6 @@ public final class VUMeterState: ObservableObject {
         bindSynthEngines()
     }
     private func setupFXRoutingMutualExclusion() {
-        // PCF mutual exclusion: Only one section at a time can have PCF activated (Manual p. 60)
-        synth1State.$pcfOn.dropFirst().sink { [weak self] on in
-            guard let self = self, on, !self.isUpdatingFXRouting else { return }
-            self.isUpdatingFXRouting = true
-            if self.synth2State.pcfOn { self.synth2State.pcfOn = false }
-            if self.tr808State.pcfOn { self.tr808State.pcfOn = false }
-            if self.tr909State.pcfOn { self.tr909State.pcfOn = false }
-            self.isUpdatingFXRouting = false
-        }.store(in: &cancellables)
-        
-        synth2State.$pcfOn.dropFirst().sink { [weak self] on in
-            guard let self = self, on, !self.isUpdatingFXRouting else { return }
-            self.isUpdatingFXRouting = true
-            if self.synth1State.pcfOn { self.synth1State.pcfOn = false }
-            if self.tr808State.pcfOn { self.tr808State.pcfOn = false }
-            if self.tr909State.pcfOn { self.tr909State.pcfOn = false }
-            self.isUpdatingFXRouting = false
-        }.store(in: &cancellables)
-        
-        tr808State.$pcfOn.dropFirst().sink { [weak self] on in
-            guard let self = self, on, !self.isUpdatingFXRouting else { return }
-            self.isUpdatingFXRouting = true
-            if self.synth1State.pcfOn { self.synth1State.pcfOn = false }
-            if self.synth2State.pcfOn { self.synth2State.pcfOn = false }
-            if self.tr909State.pcfOn { self.tr909State.pcfOn = false }
-            self.isUpdatingFXRouting = false
-        }.store(in: &cancellables)
-        
-        tr909State.$pcfOn.dropFirst().sink { [weak self] on in
-            guard let self = self, on, !self.isUpdatingFXRouting else { return }
-            self.isUpdatingFXRouting = true
-            if self.synth1State.pcfOn { self.synth1State.pcfOn = false }
-            if self.synth2State.pcfOn { self.synth2State.pcfOn = false }
-            if self.tr808State.pcfOn { self.tr808State.pcfOn = false }
-            self.isUpdatingFXRouting = false
-        }.store(in: &cancellables)
-        
         // Compressor mutual exclusion: Only one section or Master can have Compressor activated (Manual p. 66)
         synth1State.$compOn.dropFirst().sink { [weak self] on in
             guard let self = self, on, !self.isUpdatingFXRouting else { return }
@@ -531,6 +502,11 @@ public final class VUMeterState: ObservableObject {
         controller.flushPending()
         guard let t = kernel.telemetry else { return }
         lastTelemetry = t
+        if outputSampleRate != t.sampleRate { outputSampleRate = t.sampleRate }
+        if audioUnitHost != nil, t.samplesPerStep > 0 {
+            let hostTempo = t.sampleRate * 60 / (t.samplesPerStep * 4)
+            if hostTempo.isFinite, abs(clock.bpm - hostTempo) > 0.001 { clock.bpm = hostTempo }
+        }
         if audioUnitHost != nil, clock.isPlaying != t.isPlaying { clock.isPlaying = t.isPlaying }
         synth1State.updateSynthPlayback(engine: t.synthEngineOne, pattern: t.isPlaying ? t.unitPositions[0].pattern : nil)
         synth2State.updateSynthPlayback(engine: t.synthEngineTwo, pattern: t.isPlaying ? t.unitPositions[1].pattern : nil)
@@ -612,6 +588,7 @@ public final class VUMeterState: ObservableObject {
         let hadDevice = sourceNode != nil
         shutdown()
         kernel = replacement; sampleLibrary = samples; sampleRate = rate
+        outputSampleRate = rate
         controller = EngineController(mailbox: replacement.mailbox)
         controller.onLiveOverflow = { [weak self] in self?.stopPlayback() }
         adapter = AudioBufferAdapter(kernel: replacement, maximumFrames: 1024)
@@ -630,6 +607,7 @@ public final class VUMeterState: ObservableObject {
         adapter = nil
     }
     public func loadRBSSong(_ song: RBSSong) {
+        soloState.reset()
         synth1State.synthPatch = SynthPatch(); synth2State.synthPatch = SynthPatch()
         documentURL = nil; documentTitle = song.title
         clock.bpm = song.bpm

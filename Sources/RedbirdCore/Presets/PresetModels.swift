@@ -84,7 +84,7 @@ public struct RackSoundPreset: Codable, Equatable {
         for instrument in instruments { try instrument.validate() }
         try PresetParameterSchema.validate(mixerEffects, expected: PresetParameterSchema.mixerEffectsIDs)
         let values = Dictionary(uniqueKeysWithValues: mixerEffects.map { ($0.address, $0.value) })
-        for group: [UInt32] in [[0x100c, 0x200c, 0x3020, 0x4021], [0x100d, 0x200d, 0x3021, 0x4022, 0x5001]] {
+        for group: [UInt32] in [[0x100d, 0x200d, 0x3021, 0x4022, 0x5001]] {
             guard group.filter({ values[$0] == 1 }).count <= 1 else { throw RackDocumentError.invalid("Mehrere exklusive Effektziele im Rack-Preset.") }
         }
     }

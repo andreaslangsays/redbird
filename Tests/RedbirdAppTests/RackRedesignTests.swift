@@ -106,11 +106,11 @@ import RedbirdCore
         s1.isMixOn = true
         XCTAssertTrue(s1.isMixOn)
 
-        let stripHorizontal = NSHostingView(rootView: RackMixerStrip(state: s1, unit: 0, compact: false).environmentObject(RackMIDILearnSession()))
+        let stripHorizontal = NSHostingView(rootView: RackMixerStrip(state: s1, solo: engine.soloState, unit: 0, compact: false).environmentObject(RackMIDILearnSession()))
         XCTAssertEqual(stripHorizontal.fittingSize.width, 260, accuracy: 0.5)
         XCTAssertEqual(stripHorizontal.fittingSize.height, RackDesignLayout.synthHeight, accuracy: 0.5)
 
-        let stripCompact = NSHostingView(rootView: RackMixerStrip(state: engine.tr808State, unit: 2, compact: true).environmentObject(RackMIDILearnSession()))
+        let stripCompact = NSHostingView(rootView: RackMixerStrip(state: engine.tr808State, solo: engine.soloState, unit: 2, compact: true).environmentObject(RackMIDILearnSession()))
         XCTAssertEqual(stripCompact.fittingSize.width, 106, accuracy: 0.5)
         XCTAssertEqual(stripCompact.fittingSize.height, 226, accuracy: 0.5)
     }

@@ -75,6 +75,7 @@ extension TR909State: RackMixState {
 
 @MainActor struct RackMixerStrip<State: RackMixState>: View {
     @ObservedObject var state: State
+    @ObservedObject var solo: RackSoloState
     let unit: Int
     var compact = false
     private var ids: [ParameterID] { [[.s1Volume, .s1Pan, .s1DelaySend], [.s2Volume, .s2Pan, .s2DelaySend], [.d8Volume, .d8Pan, .d8DelaySend], [.d9Volume, .d9Pan, .d9DelaySend]][unit] }
@@ -94,6 +95,7 @@ extension TR909State: RackMixState {
         HStack(alignment: .center, spacing: 15) {
             VStack(spacing: 6) {
                 RackMixToggle(isOn: state.isMixOn, onToggle: { state.isMixOn.toggle() }, dark: false, compact: false)
+                soloButton
                 RackMIDISwitch(unit: unit)
             }
             panKnob(34, dark: false)
@@ -108,6 +110,7 @@ extension TR909State: RackMixState {
                 RackMixToggle(isOn: state.isMixOn, onToggle: { state.isMixOn.toggle() }, dark: true, compact: true)
                 RackMIDISwitch(unit: unit, dark: true)
             }
+            soloButton
             HStack(spacing: 10) {
                 VStack(spacing: 8) { panKnob(23, dark: true); delayKnob(23, dark: true) }
                 RackFader("VOL", value: state.controlBinding(\.volume), publisher: state.rackVolumePublisher, height: 65).midiLearnParameter(ids[0])
@@ -117,7 +120,14 @@ extension TR909State: RackMixState {
                 Button("PCF") { state.pcfOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.pcfOn, compact: true, height: 19))
             }
             Button("COMP") { state.compOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.compOn, compact: true, height: 19))
-        }.padding(5).frame(height: 180)
+        }.padding(5).frame(height: 226, alignment: .top)
+    }
+    private var soloButton: some View {
+        Button("SOLO") { solo.toggle(unit: unit) }
+            .buttonStyle(RackButtonStyle(selected: solo.isSolo(unit: unit), tint: RackDesign.amber, compact: true, height: 19))
+            .accessibilityLabel("\(["Synth 1", "Synth 2", "Drum 1", "Drum 2"][unit]) solo")
+            .accessibilityValue(solo.isSolo(unit: unit) ? "an" : "aus")
+            .help("Nur Solo-Devices hören; mehrere Solos sind gleichzeitig möglich")
     }
     private func panKnob(_ size: CGFloat, dark: Bool) -> some View {
         RackKnob("PAN", value: state.controlBinding(\.pan), publisher: state.rackPanPublisher, diameter: size, dark: dark).midiLearnParameter(ids[1])

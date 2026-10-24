@@ -221,12 +221,12 @@ import Foundation
     assert(s909.currentPattern.getStep(instrument: s909.selectedInstrument, step: 2) == 0)
     print("✓ TR-909 Quick Programming via Modifier Keys verified (Manual p. 30, 31)")
     
-    // 7. PCF & Compressor Mutual Exclusion (Manual p. 60, 66)
+    // 7. Independent PCF routes and exclusive compressor routing.
     let engine = AudioEngine(startDevice: false, startPolling: false)
     engine.synth1State.pcfOn = true
     assert(engine.synth1State.pcfOn && !engine.synth2State.pcfOn && !engine.tr808State.pcfOn && !engine.tr909State.pcfOn)
     engine.tr808State.pcfOn = true
-    assert(!engine.synth1State.pcfOn && !engine.synth2State.pcfOn && engine.tr808State.pcfOn && !engine.tr909State.pcfOn, "PCF must be mutually exclusive across channels!")
+    assert(engine.synth1State.pcfOn && !engine.synth2State.pcfOn && engine.tr808State.pcfOn && !engine.tr909State.pcfOn, "PCF sources must stay independently enabled")
     
     engine.synth1State.compOn = true
     assert(engine.synth1State.compOn && !engine.synth2State.compOn && !engine.tr808State.compOn && !engine.tr909State.compOn && !engine.fxState.masterCompOn)
@@ -234,7 +234,7 @@ import Foundation
     assert(!engine.synth1State.compOn && !engine.synth2State.compOn && !engine.tr808State.compOn && !engine.tr909State.compOn && engine.fxState.masterCompOn, "Compressor must be mutually exclusive across channels and master!")
     engine.tr909State.compOn = true
     assert(!engine.synth1State.compOn && !engine.synth2State.compOn && !engine.tr808State.compOn && engine.tr909State.compOn && !engine.fxState.masterCompOn)
-    print("✓ PCF and Compressor Mutual Exclusion verified (Manual p. 60, 66)")
+    print("✓ Independent PCF sources and exclusive compressor routing verified")
     
     print("Testing playback...")
     engine.startPlayback()

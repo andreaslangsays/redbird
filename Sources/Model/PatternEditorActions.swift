@@ -68,6 +68,14 @@ extension TB303State {
     }
 
     @discardableResult
+    func setFreeNoteVelocity(id: UInt32, velocity: Float) -> Bool {
+        var p = currentPattern
+        guard FreeSynthRollInteraction.setVelocity(id: id, velocity: velocity, in: &p) else { return false }
+        currentPattern = p
+        return true
+    }
+
+    @discardableResult
     func deleteFreeNote(id: UInt32) -> Bool {
         var p = currentPattern
         guard FreeSynthRollInteraction.deleteNote(id: id, in: &p) else { return false }

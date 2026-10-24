@@ -20,7 +20,6 @@ import XCTest
         XCTAssertEqual(engine.offlineSamplesPerStep, 5512.5, accuracy: 0.001)
     }
     func testTB303MixOffIsSilent() {
-        XCTExpectFailure("Legacy-only audit regression; production uses native DSP")
         let engine = AudioEngine(startDevice: false, startPolling: false, backend: .legacy)
         engine.synth1State.isMixOn = false
         engine.synth2State.volume = 0

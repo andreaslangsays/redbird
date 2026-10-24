@@ -83,6 +83,8 @@ import RealtimeSupport
         guard let v = id.auValidated(value) else { return }
         parameterTree?.parameter(withAddress: id.audioUnitAddress)?.value = v
     }
+    /// Temporary monitor state survives editor closure, but is never serialized.
+    public func setSoloMask(_ mask: UInt32) { rt_au_solo_store(renderer.controls, mask) }
     public var currentSampleURLs: [Int: URL] {
         hostLock.lock(); defer { hostLock.unlock() }
         return preparedSamples?.sourceURLs ?? (try? resolvedSampleURLs(for: song)) ?? [:]
@@ -195,6 +197,7 @@ import RealtimeSupport
         hostLock.lock(); defer { hostLock.unlock() }
         let kitMatch = document.drumKitIDs == song.drumKitIDs
         if renderResourcesAllocated && preparedSamples != nil && kitMatch {
+            setSoloMask(0)
             song = document
             try? publish(document)
             for id in ParameterID.allCases {
@@ -212,6 +215,7 @@ import RealtimeSupport
         let mainFormat = outputBussesArray[0].format
         try kernel.prepare(configuration: .init(sampleRate: mainFormat.sampleRate, maxFrames: Int(maximumFramesToRender)), samples: samples)
         preparedSamples = samples; song = document
+        setSoloMask(0)
         renderer.hostPlaying = false; renderer.expectedSampleTime = nil
         renderer.resetNotes(); _ = kernel.mailbox.requestStop()
         try publish(document)

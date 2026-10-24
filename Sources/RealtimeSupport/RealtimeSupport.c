@@ -235,11 +235,11 @@ uint64_t rt_callback_count(const RTMailbox *m) {return atomic_load_explicit(&m->
 void rt_set_gate(RTPattern *p,uint32_t step,uint8_t gate) { if(step<64) p->steps[step].reserved=gate; }
 
 void rt_callback_open(RTMailbox *m) { atomic_store_explicit(&m->callbackGate,0,memory_order_release); }
-struct RTAUControls { _Atomic uint64_t values[256]; _Atomic uint32_t route; };
+struct RTAUControls { _Atomic uint64_t values[256]; _Atomic uint32_t route; _Atomic uint32_t soloMask; };
 RTAUControls *rt_au_controls_create(void) {
     RTAUControls *p=calloc(1,sizeof(*p)); if(!p) return NULL;
     for(int i=0;i<256;i++) atomic_init(&p->values[i],0);
-    atomic_init(&p->route,0); return p;
+    atomic_init(&p->route,0); atomic_init(&p->soloMask,0); return p;
 }
 void rt_au_controls_destroy(RTAUControls *p) { free(p); }
 void rt_au_store(RTAUControls *p,uint32_t i,float v,bool dirty) {
@@ -257,6 +257,8 @@ bool rt_au_take(RTAUControls *p,uint32_t i,float *v) {
 }
 void rt_au_route_store(RTAUControls *p,uint32_t route) { atomic_store_explicit(&p->route,route,memory_order_seq_cst); }
 uint32_t rt_au_route_load(const RTAUControls *p) { return atomic_load_explicit(&p->route,memory_order_seq_cst); }
+void rt_au_solo_store(RTAUControls *p,uint32_t mask) { atomic_store_explicit(&p->soloMask,mask & 15,memory_order_seq_cst); }
+uint32_t rt_au_solo_load(const RTAUControls *p) { return atomic_load_explicit(&p->soloMask,memory_order_seq_cst); }
 
 RTRackSnapshot *rt_rack_create(void) {
     RTRackSnapshot *r=calloc(1,sizeof(*r)); if(!r) return NULL;

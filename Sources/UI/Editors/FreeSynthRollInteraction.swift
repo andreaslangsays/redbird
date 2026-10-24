@@ -4,6 +4,8 @@ import RedbirdCore
 
 public enum SynthSnap: String, CaseIterable, Equatable, Identifiable {
     case off
+    case whole
+    case half
     case quarter
     case eighth
     case sixteenth
@@ -14,6 +16,8 @@ public enum SynthSnap: String, CaseIterable, Equatable, Identifiable {
     public var title: String {
         switch self {
         case .off: return "Aus"
+        case .whole: return "1/1"
+        case .half: return "1/2"
         case .quarter: return "1/4"
         case .eighth: return "1/8"
         case .sixteenth: return "1/16"
@@ -25,11 +29,126 @@ public enum SynthSnap: String, CaseIterable, Equatable, Identifiable {
         let factor = triplet ? (2.0 / 3.0) : 1.0
         switch self {
         case .off: return nil
+        case .whole: return 4.0 * factor
+        case .half: return 2.0 * factor
         case .quarter: return 1.0 * factor
         case .eighth: return 0.5 * factor
         case .sixteenth: return 0.25 * factor
         case .thirtySecond: return 0.125 * factor
         }
+    }
+}
+
+/// Musical note lengths stay straight even when the positioning grid uses triplets.
+enum FreeSynthNoteLength: String, CaseIterable, Identifiable {
+    case thirtySecond = "1/32", sixteenth = "1/16", eighth = "1/8"
+    case quarter = "1/4", half = "1/2", whole = "1/1"
+
+    var id: String { rawValue }
+    var durationBeats: Double {
+        switch self {
+        case .thirtySecond: return 0.125
+        case .sixteenth: return 0.25
+        case .eighth: return 0.5
+        case .quarter: return 1
+        case .half: return 2
+        case .whole: return 4
+        }
+    }
+}
+
+enum FreeSynthRollTool: String, CaseIterable, Identifiable {
+    case draw = "Zeichnen", selectMove = "Auswählen/Verschieben", delete = "Löschen"
+    var id: String { rawValue }
+}
+
+/// Pointer intent is resolved before changing the pattern. Insertion and deletion
+/// commit on release only; scrolling or a cancelled drag cannot turn into a click.
+struct FreeSynthRollEditorState {
+    enum Edit: Equatable {
+        case insert(midiNote: UInt8, startBeat: Double, durationBeats: Double, velocity: Float)
+        case move(id: UInt32, startBeat: Double, midiNote: UInt8, baseDurationBeats: Double)
+        case resize(id: UInt32, durationBeats: Double)
+        case delete(id: UInt32)
+        case velocity(id: UInt32, value: Float)
+    }
+
+    private struct Gesture {
+        let start: CGPoint
+        let hit: FreeSynthRollInteraction.HitTarget
+        let patternIndex: Int
+        var crossedThreshold = false
+        var crossedHorizontalThreshold = false
+    }
+
+    var tool: FreeSynthRollTool = .draw { didSet { if oldValue != tool { cancelGesture() } } }
+    var noteLength: FreeSynthNoteLength = .sixteenth
+    var selectedNoteID: UInt32?
+    private(set) var insertionVelocityMIDI = 127
+    private var gesture: Gesture?
+    private var suppressedUntilRelease = false
+    var isTracking: Bool { gesture != nil || suppressedUntilRelease }
+
+    mutating func beginGesture(at point: CGPoint, hit: FreeSynthRollInteraction.HitTarget, patternIndex: Int) {
+        guard !isTracking else { return }
+        switch hit {
+        case .body(let note), .resize(let note): selectedNoteID = note.id
+        case .none: selectedNoteID = nil
+        }
+        gesture = Gesture(start: point, hit: hit, patternIndex: patternIndex)
+    }
+
+    mutating func updateGesture(at point: CGPoint, patternIndex: Int, columnWidth: CGFloat, noteHeight: CGFloat = 10, stepBeats: Double = 0.25) -> Edit? {
+        guard var active = gesture, !suppressedUntilRelease else { return nil }
+        guard active.patternIndex == patternIndex else { resetForPatternChange(); return nil }
+        let dx = point.x - active.start.x
+        let dy = point.y - active.start.y
+        if hypot(dx, dy) >= 4 { active.crossedThreshold = true }
+        if abs(dx) >= 4 { active.crossedHorizontalThreshold = true }
+        gesture = active
+        guard active.crossedThreshold, tool == .selectMove else { return nil }
+        let deltaBeats = FreeSynthRollInteraction.beat(atX: dx, columnWidth: columnWidth, stepBeats: stepBeats)
+        switch active.hit {
+        case .body(let note):
+            let midi = UInt8(clamping: Int(note.midiNote) - Int((dy / max(1, noteHeight)).rounded()))
+            return .move(id: note.id, startBeat: max(0, note.startBeat + deltaBeats), midiNote: min(127, midi), baseDurationBeats: note.durationBeats)
+        case .resize(let note):
+            // Vertical pointer jitter alone must never quantize a note's duration.
+            guard active.crossedHorizontalThreshold else { return nil }
+            return .resize(id: note.id, durationBeats: max(FreeSynthRollInteraction.minimumDurationBeats, note.durationBeats + deltaBeats))
+        case .none: return nil
+        }
+    }
+
+    mutating func endGesture(at point: CGPoint, patternIndex: Int, columnWidth: CGFloat, noteHeight: CGFloat = 10, stepBeats: Double = 0.25, canInsert: Bool = true) -> Edit? {
+        let finalDrag = updateGesture(at: point, patternIndex: patternIndex, columnWidth: columnWidth, noteHeight: noteHeight, stepBeats: stepBeats)
+        defer { gesture = nil; suppressedUntilRelease = false }
+        guard let active = gesture, !suppressedUntilRelease, active.patternIndex == patternIndex else { return nil }
+        if active.crossedThreshold { return finalDrag }
+        switch (tool, active.hit) {
+        case (.draw, .none) where canInsert:
+            return .insert(midiNote: FreeSynthRollInteraction.midiNote(atY: active.start.y, noteHeight: noteHeight), startBeat: FreeSynthRollInteraction.beat(atX: active.start.x, columnWidth: columnWidth, stepBeats: stepBeats), durationBeats: noteLength.durationBeats, velocity: Float(insertionVelocityMIDI) / 127)
+        case (.delete, .body(let note)), (.delete, .resize(let note)):
+            return .delete(id: note.id)
+        default: return nil
+        }
+    }
+
+    mutating func cancelGesture() {
+        if gesture != nil { suppressedUntilRelease = true }
+        gesture = nil
+    }
+
+    mutating func resetForPatternChange() {
+        cancelGesture()
+        selectedNoteID = nil
+    }
+
+    mutating func setVelocityMIDI(_ velocity: Int, selectedNote: SynthNoteEvent?) -> Edit? {
+        let value = max(1, min(127, velocity))
+        if let selectedNote { return .velocity(id: selectedNote.id, value: Float(value) / 127) }
+        insertionVelocityMIDI = value
+        return nil
     }
 }
 
@@ -106,7 +225,7 @@ public enum FreeSynthRollInteraction {
         var quantized = quantizedBeat(rawStart, snap: snap, triplet: pattern.isTriplet)
         if quantized < 0 { quantized = 0 }
         if quantized >= end {
-            if let step = snap.stepBeats(triplet: pattern.isTriplet), end > step {
+            if let step = snap.stepBeats(triplet: pattern.isTriplet) {
                 quantized = max(0, floor((end - 1e-9) / step) * step)
             } else {
                 quantized = max(0, end - minimumDurationBeats)
@@ -236,6 +355,18 @@ public enum FreeSynthRollInteraction {
               let finalNote = working.freeNotes?.first(where: { $0.id == id }) else { return nil }
         pattern = working
         return finalNote
+    }
+
+    @discardableResult
+    public static func setVelocity(id: UInt32, velocity: Float, in pattern: inout TB303Pattern) -> Bool {
+        guard id != 0, velocity.isFinite else { return false }
+        var working = FreeSynthPatternEditing.materialize(pattern)
+        guard var notes = working.freeNotes, let index = notes.firstIndex(where: { $0.id == id }) else { return false }
+        notes[index].velocity = max(1.0 / 127, min(1, velocity))
+        working.freeNotes = notes
+        guard (try? FreeSynthPatternEditing.validate(working)) != nil else { return false }
+        pattern = working
+        return true
     }
 
     @discardableResult

@@ -51,7 +51,7 @@ public struct RackSongDocument: Codable, Equatable {
                   !discrete.contains(id) || p.value == 0 || p.value == 1 else { throw RackDocumentError.invalid("Parameter außerhalb des gültigen Bereichs.") }
         }
         let values = Dictionary(uniqueKeysWithValues: parameters.map { ($0.address, $0.value) })
-        for group: [ParameterID] in [[.s1PcfOn, .s2PcfOn, .d8PcfOn, .d9PcfOn], [.s1CompOn, .s2CompOn, .d8CompOn, .d9CompOn, .fxMasterCompOn]] {
+        for group: [ParameterID] in [[.s1CompOn, .s2CompOn, .d8CompOn, .d9CompOn, .fxMasterCompOn]] {
             guard group.filter({ values[UInt32($0.nativeParameter!.rawValue)] == 1 }).count <= 1 else { throw RackDocumentError.invalid("Mehrere Ziele für einen exklusiven Effekt.") }
         }
     }

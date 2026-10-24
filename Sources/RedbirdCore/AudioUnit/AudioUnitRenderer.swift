@@ -23,6 +23,7 @@ final class AudioUnitRenderer {
     var monoNoteOne = -1, monoNoteTwo = -1
     var pedal: UInt16 = 0
     var route: UInt32 = 0
+    private var soloMask: UInt32 = 0
     var maximumFrames = 512
     var sampleRate = 44100.0
     var expectedSampleTime: Double?
@@ -73,11 +74,6 @@ final class AudioUnitRenderer {
     func storeParameter(_ id: ParameterID, value: Float, dirty: Bool) {
         if value >= 0.5 {
             switch id {
-            case .s1PcfOn, .s2PcfOn, .d8PcfOn, .d9PcfOn:
-                for candidate in 0..<4 {
-                    let other: ParameterID = candidate == 0 ? .s1PcfOn : candidate == 1 ? .s2PcfOn : candidate == 2 ? .d8PcfOn : .d9PcfOn
-                    if other != id { rt_au_store(controls, other.rawValue, 0, dirty) }
-                }
             case .s1CompOn, .s2CompOn, .d8CompOn, .d9CompOn, .fxMasterCompOn:
                 for candidate in 0..<5 {
                     let other: ParameterID = candidate == 0 ? .s1CompOn : candidate == 1 ? .s2CompOn : candidate == 2 ? .d8CompOn : candidate == 3 ? .d9CompOn : .fxMasterCompOn
@@ -196,6 +192,11 @@ final class AudioUnitRenderer {
         let isNewSampleTime = (time.pointee.mSampleTime != lastRenderedSampleTime) || lastRenderedSampleTime.isNaN
         if isNewSampleTime {
             lastRenderedSampleTime = time.pointee.mSampleTime
+            let monitorMask = rt_au_solo_load(controls)
+            if monitorMask != soloMask {
+                kernel.applyHostEvent(.init(kind: 11, integer: UInt64(monitorMask)))
+                soloMask = monitorMask
+            }
             let newRoute = rt_au_route_load(controls)
             if newRoute != route { resetNotes(); route = newRoute }
             for i in 0..<parameterCount {
