@@ -144,7 +144,8 @@ public:
     double s1 = 0, s2 = 0, s3 = 0, s4 = 0;
     double g = 0.1, first_g = 0.1, g2 = 0.01, g3 = 0.001, loop_gain = 0.0001, last_cutoff = -1.0;
     std::array<double,4> memory_gain{};
-    double feedback=0,feedback_inverse=1,last_resonance=-1;
+    double feedback=0,feedback_inverse=1,last_resonance=-1,resonance_gain=1;
+    const SynthResonanceTable* resonance_table=&synth_resonance_table();
 
     void reset() {
         s1 = s2 = s3 = s4 = 0.0;
@@ -169,7 +170,12 @@ public:
             last_cutoff = cutoff;
             changed=true;
         }
-        if(changed||resonance!=last_resonance){feedback=resonance*3.9;feedback_inverse=1/(1+feedback*loop_gain);last_resonance=resonance;}
+        if(changed||resonance!=last_resonance){
+            const auto response=resonance_table->at(cutoff,float(resonance));
+            feedback=std::min(double(response.feedback),3.9*.98);
+            feedback_inverse=1/(1+feedback*loop_gain);last_resonance=resonance;
+            resonance_gain=(1+feedback)*response.relative_level;
+        }
         double memory = memory_gain[0]*s1+memory_gain[1]*s2+memory_gain[2]*s3+memory_gain[3]*s4;
         double drive = (input - feedback * memory) * feedback_inverse;
         double u = drive / (1.0 + std::abs(drive) * 0.15);
@@ -183,7 +189,7 @@ public:
             reset();
             return 0.0;
         }
-        return slope_mix >= 1 ? y4 : y2 + (y4 - y2) * slope_mix;
+        return (slope_mix >= 1 ? y4 : y2 + (y4 - y2) * slope_mix)*resonance_gain;
     }
 };
 
@@ -387,7 +393,7 @@ public:
             const double fraction = position - lower;
             cached_cutoff = cutoff_curve[lower] + fraction * (cutoff_curve[lower + 1] - cutoff_curve[lower]);
         }
-        double res = std::min(0.98, static_cast<double>(param_resonance) * resonance_scale * 0.95);
+        double res = std::min(1.0, static_cast<double>(param_resonance) * resonance_scale);
 
         double filtered = filter.process(osc, cached_cutoff, res, sample_rate, filter_slope_mix);
         float amp = envelope * velocity;

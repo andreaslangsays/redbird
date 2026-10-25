@@ -21,8 +21,8 @@ cat > "$RB_EXTENSION/Contents/Info.plist" <<PLIST
 <key>CFBundleName</key><string>Redbird AU</string>
 <key>CFBundleDisplayName</key><string>Redbird AU</string>
 <key>CFBundlePackageType</key><string>XPC!</string>
-<key>CFBundleShortVersionString</key><string>0.9.9</string>
-<key>CFBundleVersion</key><string>19</string>
+<key>CFBundleShortVersionString</key><string>0.9.10</string>
+<key>CFBundleVersion</key><string>20</string>
 <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSExtension</key><dict>
@@ -35,7 +35,7 @@ cat > "$RB_EXTENSION/Contents/Info.plist" <<PLIST
 <key>type</key><string>aumu</string>
 <key>subtype</key><string>rb38</string>
 <!-- Keep the existing component revision monotonic for AU host caches. -->
-<key>version</key><integer>589829</integer>
+<key>version</key><integer>589830</integer>
 <key>sandboxSafe</key><true/>
 <key>tags</key><array><string>Synthesizer</string></array>
 </dict></array></dict></dict>

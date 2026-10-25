@@ -53,8 +53,8 @@ cat > "$RB_APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Redbird</string>
 <key>CFBundleDisplayName</key><string>Redbird</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.9.9</string>
-<key>CFBundleVersion</key><string>19</string>
+<key>CFBundleShortVersionString</key><string>0.9.10</string>
+<key>CFBundleVersion</key><string>20</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -74,7 +74,7 @@ sh "$RB_ROOT/Tools/package-audio-unit.sh" "$RB_APP" "$RB_PRODUCTS" "$RB_IDENTIFI
 RB_DESTINATION="$RB_ROOT/.build/$RB_NAME.app"
 if [ -e "$RB_DESTINATION" ]; then mv "$RB_DESTINATION" "$RB_STAGE/previous.app"; fi
 mv "$RB_APP" "$RB_DESTINATION"
-RB_VERSION="0.9.9"
+RB_VERSION="0.9.10"
 sh "$RB_ROOT/Tools/package-installer.sh" "$RB_DESTINATION" "$RB_ROOT/.build/$RB_NAME-Installer.pkg" "$RB_IDENTIFIER" "$RB_VERSION"
 cp "$RB_ROOT/.build/$RB_NAME-Installer.pkg" "$RB_ROOT/.build/$RB_NAME-v$RB_VERSION-Installer.pkg"
 # Post-build cleanup of temporary files and stale artifacts

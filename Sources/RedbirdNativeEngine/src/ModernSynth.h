@@ -3,7 +3,9 @@
 namespace redbird {
 // Track facade: one control clock, five note states and one summed Juno chorus.
 class ModernSynth {
-    static constexpr std::array<float,6> nominal_output_gain{1.f,0.915f,1.05f,0.67f,0.65f,0.69f};
+    // Match the default 303 level after the source-derived resonance correction.
+    // Calibrated across C2–C4 at 44.1/48/96 kHz; user engine trims stay independent.
+    static constexpr std::array<float,6> nominal_output_gain{1.f,1.93f,2.166f,1.436f,1.002f,1.486f};
     SynthVoiceControls controls;
     std::array<float,4096> chorus{};
     float chorus_lp_l=0,chorus_lp_r=0,chorus_pole=0;
