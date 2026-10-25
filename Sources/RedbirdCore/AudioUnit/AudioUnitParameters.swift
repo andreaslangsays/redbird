@@ -31,6 +31,7 @@ extension ParameterID {
         if Self.filterSlopeIDs.contains(self) { return 24 }
         if Self.resonanceScaleIDs.contains(self) { return 1 }
         if self == .peakProtection { return 0.5 }
+        if Self.customPCFIDs.contains(self) { return PCFConfiguration().parameterValue(self) }
         switch self {
         case .s1Attack, .s2Attack: return 0.01
         case .s1Release, .s2Release: return 0.2

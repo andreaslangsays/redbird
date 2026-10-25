@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Swift-5.9-orange?style=flat&logo=swift" alt="Swift 5.9">
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20%7C%20Intel-blue?style=flat" alt="Universal Binary">
   <img src="https://img.shields.io/badge/Plugin-AUv3-green?style=flat" alt="AUv3">
-  <img src="https://img.shields.io/badge/Version-0.9.6-crimson?style=flat" alt="v0.9.6">
+  <img src="https://img.shields.io/badge/Version-0.9.7-crimson?style=flat" alt="v0.9.7">
   <img src="https://img.shields.io/badge/License-Proprietary-lightgrey?style=flat" alt="License">
 </p>
 
@@ -52,8 +52,11 @@ Redbird mounts five essential studio units into a classic 19″ brushed-metal ra
 ## Klang & Filter preferences
 
 The native engine's **Klang & Filter** settings include a stereo-linked peak
-protector before master saturation (default 50%, adjustable 0–100%). Its fixed
-3 ms lookahead is reported to AU hosts and shared by all 13 output buses.
+protector before master saturation (default 50%, adjustable 0–100%). It applies
+immediate peak limiting without lookahead or added MIDI/audio latency.
+PCF offers the original Classic patterns and a Custom step editor with 16/32/64
+steps, adjustable transitions, a live curve preview, and independent limits for
+filter opening and resonance. Custom patterns are saved in songs and AU state.
 Each synth engine also has a 12/24 dB-per-octave slope selector and 0–150%
 resonance intensity. Defaults preserve the existing synth filter response.
 Standalone preferences are global; hosted controls belong to each AU instance.

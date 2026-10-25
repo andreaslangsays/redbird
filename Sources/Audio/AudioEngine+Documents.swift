@@ -131,17 +131,28 @@ extension AudioEngine {
             .init(id: .shuffle, read: { [clock] in clock.shuffle }, write: { [clock] value in clock.shuffle = value }),
         ]
     }
-    func songDocument(title: String) -> RackSongDocument {
+    func customPCFParameterBindings() -> [RackParameterBinding] {
+        ParameterID.customPCFIDs.map { id in
+            .init(id: id, read: { [fxState] in fxState.pcfConfiguration.parameterValue(id) },
+                  write: { [fxState] value in fxState.pcfConfiguration.setParameter(id, value: value) })
+        }
+    }
+    func songDocument(title: String, pcfConfiguration: PCFConfiguration? = nil) -> RackSongDocument {
         var document = RackSongDocument(title: title, patterns303One: synth1State.patterns, patterns303Two: synth2State.patterns,
               patterns808: tr808State.patterns, patterns909: tr909State.patterns,
               selections: [synth1State.activePatternIndex, synth2State.activePatternIndex, tr808State.activePatternIndex, tr909State.activePatternIndex],
               parameters: parameterBindings().map { .init(address: UInt32($0.id.nativeParameter!.rawValue), value: $0.read()) })
         if loadedModIDs.contains(where: { $0 != nil }) { document.drumKitIDs = loadedModIDs }
         if synth1State.synthPatch != SynthPatch() || synth2State.synthPatch != SynthPatch() { document.synthPatches = [synth1State.synthPatch, synth2State.synthPatch] }
+        let configuration = pcfConfiguration ?? fxState.pcfConfiguration
+        if configuration != PCFConfiguration() {
+            document.pcfConfiguration = configuration; document.version = 4
+        }
         return document
     }
     func restoreSong(_ document: RackSongDocument, preservingHostTransport: Bool = false) throws {
         try document.validate()
+        if document.pcfConfiguration?.mode == .custom && soundEngineBackend != .cxxDirect { throw RackDocumentError.invalid("Custom-PCF benötigt die native Engine.") }
         if preservingHostTransport { loadedModIDs = document.drumKitIDs ?? [nil, nil] }
         else { try restoreBuiltinKits(document.drumKitIDs ?? [nil, nil]) }
         soloState.reset()
@@ -161,6 +172,7 @@ extension AudioEngine {
             synth1State.synthPatch = document.synthPatches?[0] ?? SynthPatch(); synth2State.synthPatch = document.synthPatches?[1] ?? SynthPatch()
             for binding in bindings { binding.write(values[UInt32(binding.id.nativeParameter!.rawValue)]!) }
         }
+        fxState.pcfConfiguration = document.pcfConfiguration ?? PCFConfiguration()
         documentTitle = document.title
         if !preservingHostTransport { publishPatterns() }
     }

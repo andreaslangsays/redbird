@@ -76,7 +76,7 @@ import RealtimeSupport
     }
     public override var outputBusses: AUAudioUnitBusArray { buses }
     public override var inputBusses: AUAudioUnitBusArray { inputs }
-    public override var latency: TimeInterval { Double(Int(ceil(bus.format.sampleRate * 0.003))) / bus.format.sampleRate }
+    public override var latency: TimeInterval { 0 }
     public override var canProcessInPlace: Bool { false }
     public override var virtualMIDICableCount: Int { 1 }
     public func parameterValue(_ id: ParameterID) -> Float { rt_au_load(renderer.controls, id.rawValue) }
@@ -143,6 +143,9 @@ import RealtimeSupport
                 patches[i].sustain = rt_au_load(renderer.controls, base+3); patches[i].shape = rt_au_load(renderer.controls, base+4)
                 patches[i].spread = rt_au_load(renderer.controls, base+5); patches[i].motion = rt_au_load(renderer.controls, base+6)
             }
+            var pcf = current.pcfConfiguration ?? PCFConfiguration()
+            for id in ParameterID.customPCFIDs { pcf.setParameter(id, value: parameterValue(id)) }
+            if pcf != PCFConfiguration() || current.pcfConfiguration != nil { current.pcfConfiguration = pcf; current.version = 4 }
             current.synthPatches = patches
             song = current
             var result = super.fullState ?? [:]
@@ -203,7 +206,7 @@ import RealtimeSupport
             try? publish(document)
             for id in ParameterID.allCases {
                 let stored = document.parameters.first { UInt64($0.address) == id.audioUnitAddress }?.value
-                let v = values?[String(id.audioUnitAddress)] ?? stored ?? id.auDefault
+                let v = values?[String(id.audioUnitAddress)] ?? (ParameterID.customPCFIDs.contains(id) ? (document.pcfConfiguration ?? PCFConfiguration()).parameterValue(id) : stored) ?? id.auDefault
                 guard let value = id.auValidated(v) else { continue }
                 parameterTree?.parameter(withAddress: id.audioUnitAddress)?.value = value
                 renderer.storeParameter(id, value: value, dirty: true)
@@ -222,7 +225,7 @@ import RealtimeSupport
         try publish(document)
         for id in ParameterID.allCases {
             let stored = document.parameters.first { UInt64($0.address) == id.audioUnitAddress }?.value
-            let v = values?[String(id.audioUnitAddress)] ?? stored ?? id.auDefault
+            let v = values?[String(id.audioUnitAddress)] ?? (ParameterID.customPCFIDs.contains(id) ? (document.pcfConfiguration ?? PCFConfiguration()).parameterValue(id) : stored) ?? id.auDefault
             guard let value = id.auValidated(v) else { continue }
             parameterTree?.parameter(withAddress: id.audioUnitAddress)?.value = value
             rt_au_store(renderer.controls, id.rawValue, value, true)
@@ -252,6 +255,7 @@ import RealtimeSupport
         publicationRevision &+= 1
         // Heap storage keeps whole-rack Swift temporaries off small AU host stacks.
         let rack = rt_rack_create()!; defer { rt_rack_destroy(rack) }
+        (document.pcfConfiguration ?? PCFConfiguration()).writeSteps(to: rack)
         var noteOwners: [FixedSynthPattern] = []
         defer { withExtendedLifetime(noteOwners) {} }
         for slot in 0..<32 {

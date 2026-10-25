@@ -126,9 +126,12 @@ public enum ParameterID: UInt32, CaseIterable {
     case peakProtection
     case slopeEngine303, slopeEngineMini3, slopeEngineJunoDCO, slopeEngineSupersaw, slopeEngineFM2, slopeEngineWavetable
     case resonanceEngine303, resonanceEngineMini3, resonanceEngineJunoDCO, resonanceEngineSupersaw, resonanceEngineFM2, resonanceEngineWavetable
+    case pcfMode, customPcfFrequency, customPcfResonance, customPcfAmount, customPcfSmoothing, customPcfMaxOpening, customPcfMaxResonance, customPcfBandpass
+    public static let customPCFIDs: [ParameterID] = [.pcfMode,.customPcfFrequency,.customPcfResonance,.customPcfAmount,.customPcfSmoothing,.customPcfMaxOpening,.customPcfMaxResonance,.customPcfBandpass]
     public static let filterSlopeIDs: [ParameterID] = [.slopeEngine303, .slopeEngineMini3, .slopeEngineJunoDCO, .slopeEngineSupersaw, .slopeEngineFM2, .slopeEngineWavetable]
     public static let resonanceScaleIDs: [ParameterID] = [.resonanceEngine303, .resonanceEngineMini3, .resonanceEngineJunoDCO, .resonanceEngineSupersaw, .resonanceEngineFM2, .resonanceEngineWavetable]
     public var globalSoundAddress: UInt32? {
+        if let i = Self.customPCFIDs.firstIndex(of: self) { return 0x7300 + UInt32(i) }
         if self == .peakProtection { return 0x7020 }
         if let index = Self.filterSlopeIDs.firstIndex(of: self) { return 0x7030 + UInt32(index) }
         if let index = Self.resonanceScaleIDs.firstIndex(of: self) { return 0x7040 + UInt32(index) }
@@ -143,6 +146,7 @@ public enum ParameterID: UInt32, CaseIterable {
         if Self.filterSlopeIDs.contains(self) { return value < 18 ? 12 : 24 }
         if Self.resonanceScaleIDs.contains(self) { return max(0, min(1.5, value)) }
         switch self {
+        case .pcfMode, .customPcfBandpass: return value >= 0.5 ? 1 : 0
         case .trim303One, .trim303Two, .trim808, .trim909,
              .trimEngine303, .trimEngineMini3, .trimEngineJunoDCO,
              .trimEngineSupersaw, .trimEngineFM2, .trimEngineWavetable:

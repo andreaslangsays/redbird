@@ -58,6 +58,10 @@ import RedbirdCore
         unit.updateSongDocument(engine.songDocument(title: engine.documentTitle))
     }
     
+    engine.onPCFConfigurationChanged = { [weak engine, weak unit] configuration in
+        guard let engine, let unit else { return }
+        unit.updateSongDocument(engine.songDocument(title: engine.documentTitle, pcfConfiguration: configuration))
+    }
     let prev1Sel = engine.synth1State.onSelectionChanged
     engine.synth1State.onSelectionChanged = { prev1Sel?(); syncSongToUnit() }
     let prev1Slots = engine.synth1State.onPatternSlotsChanged
@@ -92,6 +96,9 @@ extension AudioEngine {
             let value = au.parameterValue(binding.id)
             if abs(binding.read() - value) > 0.00001 { binding.write(value) }
         }
+        var pcf = fxState.pcfConfiguration
+        for id in ParameterID.customPCFIDs { pcf.setParameter(id, value: au.parameterValue(id)) }
+        if pcf != fxState.pcfConfiguration { fxState.pcfConfiguration = pcf }
         let ids: [[ParameterID]] = [[.s1Engine,.s1Attack,.s1Release,.s1Sustain,.s1Shape,.s1Spread,.s1Motion], [.s2Engine,.s2Attack,.s2Release,.s2Sustain,.s2Shape,.s2Spread,.s2Motion]]
         for (i,state) in [synth1State,synth2State].enumerated() {
             var patch = state.synthPatch
@@ -136,7 +143,7 @@ extension AudioEngine {
         VStack(spacing: 0) {
             // AU Control bar
             HStack(spacing: 12) {
-                Text("AUv3 · v0.9.6").font(.system(size: 10, weight: .bold, design: .monospaced))
+                Text("AUv3 · v0.9.7").font(.system(size: 10, weight: .bold, design: .monospaced))
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(RackDesign.cyan.opacity(0.2))
                     .foregroundColor(RackDesign.cyan)

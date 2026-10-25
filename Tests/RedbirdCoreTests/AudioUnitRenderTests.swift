@@ -30,9 +30,9 @@ final class AudioUnitRenderTests: XCTestCase {
         var e = AURenderEvent(); e.MIDI.eventType = .MIDI; e.MIDI.eventSampleTime = at; e.MIDI.length = 3
         e.MIDI.data = (status, note, velocity); return e
     }
-    func testNativeLookaheadLatencyIsReportedToHost() throws {
+    func testNativeProtectionReportsZeroAddedLatencyToHost() throws {
         let au = try unit(); defer { au.deallocateRenderResources() }
-        XCTAssertEqual(au.latency, Double(ceil(44100 * 0.003)) / 44100, accuracy: 1e-9)
+        XCTAssertEqual(au.latency, 0)
     }
     func testMIDIStartsAtHostSampleOffsetAndInstancesStayIndependent() throws {
         let a = try unit(), b = try unit(); defer { a.deallocateRenderResources(); b.deallocateRenderResources() }

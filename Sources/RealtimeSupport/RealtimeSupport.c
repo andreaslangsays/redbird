@@ -11,7 +11,7 @@ static void release_notes(const RTRackSnapshot *r) { for (int i=0;i<64;i++) rt_n
 typedef struct { _Atomic uint32_t state; _Atomic uint64_t ticket; RTRackSnapshot rack; } RTSlot;
 struct RTMailbox {
     _Atomic uint64_t head, tail, generation, pending, telemetryVersion, callbackGate;
-    _Atomic uint64_t telemetry[45];
+    _Atomic uint64_t telemetry[46];
     RTCommand commands[RT_QUEUE_CAPACITY];
     RTSlot slots[RT_SNAPSHOT_SLOTS];
     uint64_t nextTicket; /* producer only */
@@ -21,7 +21,7 @@ RTMailbox *rt_mailbox_create(void) {
     if (!m) return NULL;
     atomic_init(&m->head, 0); atomic_init(&m->tail, 0); atomic_init(&m->generation, 1);
     atomic_init(&m->pending, 0); atomic_init(&m->telemetryVersion, 0); atomic_init(&m->callbackGate, 0);
-    for (size_t i=0;i<45;i++) atomic_init(&m->telemetry[i], 0);
+    for (size_t i=0;i<46;i++) atomic_init(&m->telemetry[i], 0);
     for (size_t i=0;i<RT_SNAPSHOT_SLOTS;i++) { atomic_init(&m->slots[i].state, 0); atomic_init(&m->slots[i].ticket, 0); }
     return m;
 }
@@ -101,6 +101,8 @@ static bool rt_valid_synth_pattern(const RTSynthPattern *p,const RTPattern *step
 }
 uint64_t rt_publish_snapshot(RTMailbox *m,const RTRackSnapshot *rack) {
     /* Validate on producer, before any slot is made visible to the callback. */
+    if (!rack || (rack->pcf.length != 16 && rack->pcf.length != 32 && rack->pcf.length != 64)) return 0;
+    for (uint32_t i=0;i<rack->pcf.length;i++) if (!isfinite(rack->pcf.values[i]) || rack->pcf.values[i]<0 || rack->pcf.values[i]>1) return 0;
     for (size_t u=0;u<4;u++) if (rack->selected[u]>=32) return 0;
     for (size_t p=0;p<128;p++) {
         if (rack->patterns[p].length<1 || rack->patterns[p].length>64 || rack->patterns[p].triplet>1 || rack->patterns[p].freeMode>1 || !isfinite(rack->patterns[p].durationBeats) || rack->patterns[p].durationBeats<0 || rack->patterns[p].durationBeats>3600) return 0;
@@ -143,7 +145,8 @@ void rt_release_snapshot(RTMailbox *m,uint64_t token) {
 }
 void rt_init_empty_rack(RTRackSnapshot *out) {
     if(!out) return;
-    memset(out, 0, sizeof(*out));
+    memset(out, 0, sizeof(*out)); out->pcf.length=32;
+    for(uint32_t i=0;i<32;i++) out->pcf.values[i]=(float)(i%8)/7;
     for(uint32_t p=0;p<128;p++) {
         out->patterns[p].length=16;
         for(uint32_t s=0;s<64;s++) { out->patterns[p].steps[s].note=36;out->patterns[p].steps[s].flags=4; }
@@ -191,7 +194,7 @@ void rt_set_unit_telemetry(RTTelemetry *t,uint32_t u,uint64_t s,uint64_t p,uint6
 uint64_t rt_unit_step(const RTTelemetry *t,uint32_t u,bool previous) { return u<4 ? (previous?t->previousSteps[u]:t->unitSteps[u]) : 0; }
 uint64_t rt_unit_pattern(const RTTelemetry *t,uint32_t u,bool previous) { return u<4 ? (previous?t->previousPatterns[u]:t->activePatterns[u]) : 0; }
 void rt_write_telemetry(RTMailbox *m,const RTTelemetry *t) {
-    uint64_t fields[45]={t->revision,t->generation,t->sampleClock,t->step,t->playing,t->queueDepth,t->errors,0,0,t->rackRevision,0,t->pcfMask,t->compMask};
+    uint64_t fields[46]={t->revision,t->generation,t->sampleClock,t->step,t->playing,t->queueDepth,t->errors,0,0,t->rackRevision,0,t->pcfMask,t->compMask};
     memcpy(&fields[10],&t->samplesPerStep,8);
     uint32_t l,r; memcpy(&l,&t->peakL,4); memcpy(&r,&t->peakR,4); fields[7]=l; fields[8]=r;
     for(size_t u=0;u<4;u++) { fields[13+u]=t->unitSteps[u];fields[17+u]=t->activePatterns[u];fields[21+u]=t->previousSteps[u];fields[25+u]=t->previousPatterns[u]; }
@@ -201,22 +204,22 @@ void rt_write_telemetry(RTMailbox *m,const RTTelemetry *t) {
     memcpy(&fields[37],&t->synthBeatOne,8);memcpy(&fields[38],&t->synthBeatTwo,8);
     memcpy(&fields[39],&t->synthLoopStartOne,8);memcpy(&fields[40],&t->synthLoopStartTwo,8);
     memcpy(&fields[41],&t->synthLoopDurationOne,8);memcpy(&fields[42],&t->synthLoopDurationTwo,8);
-    memcpy(&fields[43],&t->recordingSeconds,8);fields[44]=t->recordingLimitReached;
+    memcpy(&fields[43],&t->recordingSeconds,8);fields[44]=t->recordingLimitReached;memcpy(&fields[45],&t->pcfPhase,8);
     /* SC keeps fields and version totally ordered, including weakly ordered ARM. */
     atomic_fetch_add_explicit(&m->telemetryVersion,1,memory_order_seq_cst);
-    for(size_t i=0;i<45;i++) atomic_store_explicit(&m->telemetry[i],fields[i],memory_order_seq_cst);
+    for(size_t i=0;i<46;i++) atomic_store_explicit(&m->telemetry[i],fields[i],memory_order_seq_cst);
     atomic_fetch_add_explicit(&m->telemetryVersion,1,memory_order_seq_cst);
 }
 bool rt_read_telemetry(const RTMailbox *m,RTTelemetry *t) {
-    uint64_t before=atomic_load_explicit(&m->telemetryVersion,memory_order_seq_cst), fields[45];
+    uint64_t before=atomic_load_explicit(&m->telemetryVersion,memory_order_seq_cst), fields[46];
     if(before&1) return false;
-    for(size_t i=0;i<45;i++) fields[i]=atomic_load_explicit(&m->telemetry[i],memory_order_seq_cst);
+    for(size_t i=0;i<46;i++) fields[i]=atomic_load_explicit(&m->telemetry[i],memory_order_seq_cst);
     if(before!=atomic_load_explicit(&m->telemetryVersion,memory_order_seq_cst)) return false;
     *t=(RTTelemetry){.revision=fields[0],.generation=fields[1],.sampleClock=fields[2],.step=fields[3],.playing=fields[4],.queueDepth=fields[5],.errors=fields[6]};
     uint32_t l=(uint32_t)fields[7],r=(uint32_t)fields[8]; memcpy(&t->peakL,&l,4);memcpy(&t->peakR,&r,4); t->rackRevision=fields[9]; memcpy(&t->samplesPerStep,&fields[10],8); t->pcfMask=fields[11]; t->compMask=fields[12];
     for(size_t u=0;u<4;u++) { t->unitSteps[u]=fields[13+u];t->activePatterns[u]=fields[17+u];t->previousSteps[u]=fields[21+u];t->previousPatterns[u]=fields[25+u]; }
     t->lastTickClock=fields[29];t->blockStartClock=fields[30];t->blockHostTime=fields[31];
-    memcpy(&t->recordingSeconds,&fields[43],8);t->recordingLimitReached=fields[44];
+    memcpy(&t->recordingSeconds,&fields[43],8);t->recordingLimitReached=fields[44];memcpy(&t->pcfPhase,&fields[45],8);
     memcpy(&t->sampleRate,&fields[32],8);t->previousWasPlaying=fields[33];t->hasTriggered=fields[34];
     t->synthEngineOne=fields[35];t->synthEngineTwo=fields[36];
     memcpy(&t->synthBeatOne,&fields[37],8);memcpy(&t->synthBeatTwo,&fields[38],8);
@@ -262,6 +265,7 @@ uint32_t rt_au_solo_load(const RTAUControls *p) { return atomic_load_explicit(&p
 
 RTRackSnapshot *rt_rack_create(void) {
     RTRackSnapshot *r=calloc(1,sizeof(*r)); if(!r) return NULL;
+    r->pcf.length=32; for(uint32_t i=0;i<32;i++) r->pcf.values[i]=(float)(i%8)/7;
     for(uint32_t p=0;p<128;p++) {
         r->patterns[p].length=16;
         for(uint32_t s=0;s<64;s++) {r->patterns[p].steps[s].note=36;r->patterns[p].steps[s].flags=4;}
@@ -269,3 +273,11 @@ RTRackSnapshot *rt_rack_create(void) {
     return r;
 }
 void rt_rack_destroy(RTRackSnapshot *r) { if(r && r->ownsNotes)release_notes(r);free(r);rt_notes_collect(); }
+
+void rt_set_pcf_pattern(RTRackSnapshot *r,const float *values,uint32_t length) {
+    if(!r || !values || (length!=16 && length!=32 && length!=64)) return;
+    for(uint32_t i=0;i<length;i++) if(!isfinite(values[i]) || values[i]<0 || values[i]>1) return;
+    r->pcf.length=length; memcpy(r->pcf.values,values,length*sizeof(float));
+}
+const float *rt_pcf_values(const RTRackSnapshot *r) { return r ? r->pcf.values : NULL; }
+uint32_t rt_pcf_length(const RTRackSnapshot *r) { return r ? r->pcf.length : 0; }

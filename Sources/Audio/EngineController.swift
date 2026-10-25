@@ -47,6 +47,10 @@ import RedbirdCore
         if rackSink?(&rack) ?? (mailbox.publishPatternSnapshot(&rack) != nil) { revision = next; hasPendingRack = false }
         else { hasPendingRack = true }
     }
+    public func publishPCF(_ configuration: PCFConfiguration) {
+        guard configuration.isValid else { return }
+        rack.setPCF(configuration); publishCurrentRack()
+    }
     public func publishEditedPatterns(unit: UnitID, id: PatternID, patterns: [(PatternID,FixedPattern)], synthPatterns: [(PatternID,FixedSynthPattern)] = []) {
         for (id,pattern) in patterns { rack.setPattern(pattern,unit:unit,id:id) }
         for (id,pattern) in synthPatterns { rack.setSynthPattern(pattern,unit:unit,id:id) }

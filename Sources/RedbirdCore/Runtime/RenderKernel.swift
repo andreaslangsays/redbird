@@ -71,6 +71,7 @@ public final class RenderKernel {
                 _ = previous.copyScope(unit: 1, into: &last)
                 scopeGenerationBase &+= max(firstGeneration, last.generation)
             }
+            replacement.setPCFSteps(rack: rack)
             replacement.setScopeEnabled(unit: 0, enabled: scopeEnabled.0)
             replacement.setScopeEnabled(unit: 1, enabled: scopeEnabled.1)
             cxxAdapter = replacement
@@ -158,6 +159,7 @@ public final class RenderKernel {
         var token: UInt64 = 0
         if let source = rt_claim_snapshot(handle, &token) {
             rt_copy_rack(rack, source); acceptedRackRevision = rack.pointee.revision
+            cxxAdapter?.setPCFSteps(rack: UnsafePointer(rack))
             rt_release_snapshot(handle, token)
         }
         if !isPlaying { cxxAdapter?.syncStoppedSynthEngines(rack: UnsafePointer(rack)) }
@@ -274,7 +276,7 @@ public final class RenderKernel {
             return
         }
         switch id {
-        case .peakProtection, .slopeEngine303, .slopeEngineMini3, .slopeEngineJunoDCO, .slopeEngineSupersaw, .slopeEngineFM2, .slopeEngineWavetable,
+        case .pcfMode, .customPcfFrequency, .customPcfResonance, .customPcfAmount, .customPcfSmoothing, .customPcfMaxOpening, .customPcfMaxResonance, .customPcfBandpass, .peakProtection, .slopeEngine303, .slopeEngineMini3, .slopeEngineJunoDCO, .slopeEngineSupersaw, .slopeEngineFM2, .slopeEngineWavetable,
              .resonanceEngine303, .resonanceEngineMini3, .resonanceEngineJunoDCO, .resonanceEngineSupersaw, .resonanceEngineFM2, .resonanceEngineWavetable: break // Native production controls.
         case .s1Tune: synth1.tune = v
         case .s1Cutoff: synth1.cutoff = v
@@ -675,6 +677,7 @@ public final class RenderKernel {
     }
     private func publishTelemetry(peakL:Float,peakR:Float) {
         var t = RTTelemetry()
+        t.pcfPhase = cxxAdapter?.pcfPhase ?? 0
         t.synthBeatOne = cxxAdapter?.activeSynthBeat(unit: 0) ?? alternative?.activeSynthBeat(unit: 0) ?? (isPlaying ? Double(patternPlayback.position(unit: 0).step) * 0.25 : 0)
         t.synthBeatTwo = cxxAdapter?.activeSynthBeat(unit: 1) ?? alternative?.activeSynthBeat(unit: 1) ?? (isPlaying ? Double(patternPlayback.position(unit: 1).step) * 0.25 : 0)
         t.synthLoopDurationOne = cxxAdapter?.activeSynthLoopDuration(unit: 0) ?? 0

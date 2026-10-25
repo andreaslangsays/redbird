@@ -95,6 +95,10 @@ final class CxxDirectAdapter {
         redbird_engine_destroy(engine)
     }
     
+    func setPCFSteps(rack: UnsafePointer<RTRackSnapshot>) {
+        redbird_engine_set_pcf_steps(engine, rt_pcf_values(rack), Int32(rt_pcf_length(rack)))
+    }
+    var pcfPhase: Double { redbird_engine_pcf_phase(engine) }
     private(set) var pcfMask: UInt64 = 0
     private(set) var compMask: UInt64 = 0
     

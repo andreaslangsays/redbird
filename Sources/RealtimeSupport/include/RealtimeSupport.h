@@ -36,7 +36,8 @@ typedef struct {
 RTSynthNote rt_synth_note(const RTSynthPattern *, uint32_t index);
 uint32_t rt_synth_end_index(const RTSynthPattern *, uint32_t index);
 bool rt_synth_find_note(const RTSynthPattern *, uint32_t id, RTSynthNote *out);
-typedef struct { uint64_t revision; uint32_t selected[4]; RTPattern patterns[128]; RTSynthPattern synthPatterns[64]; uint32_t ownsNotes; } RTRackSnapshot;
+typedef struct { uint32_t length; float values[64]; } RTPCFPattern;
+typedef struct { RTPCFPattern pcf; uint64_t revision; uint32_t selected[4]; RTPattern patterns[128]; RTSynthPattern synthPatterns[64]; uint32_t ownsNotes; } RTRackSnapshot;
 typedef struct { uint64_t revision, generation, sampleClock, step, playing, queueDepth, errors; float peakL, peakR; uint64_t rackRevision; double samplesPerStep; uint64_t pcfMask, compMask;
     uint64_t unitSteps[4], activePatterns[4], previousSteps[4], previousPatterns[4];
     uint64_t lastTickClock, blockStartClock, blockHostTime, previousWasPlaying, hasTriggered; double sampleRate;
@@ -44,7 +45,7 @@ typedef struct { uint64_t revision, generation, sampleClock, step, playing, queu
     double synthBeatOne, synthBeatTwo;
     double synthLoopStartOne, synthLoopStartTwo;
     double synthLoopDurationOne, synthLoopDurationTwo;
-    double recordingSeconds; uint64_t recordingLimitReached;
+    double recordingSeconds; uint64_t recordingLimitReached; double pcfPhase;
 } RTTelemetry;
 typedef struct RTMailbox RTMailbox;
 
@@ -114,6 +115,9 @@ uint32_t rt_au_route_load(const RTAUControls *);
 void rt_au_solo_store(RTAUControls *, uint32_t mask);
 uint32_t rt_au_solo_load(const RTAUControls *);
 void rt_callback_open(RTMailbox *);
+void rt_set_pcf_pattern(RTRackSnapshot *, const float *, uint32_t length);
+const float *rt_pcf_values(const RTRackSnapshot *);
+uint32_t rt_pcf_length(const RTRackSnapshot *);
 RTRackSnapshot *rt_rack_create(void);
 void rt_rack_destroy(RTRackSnapshot *);
 #endif

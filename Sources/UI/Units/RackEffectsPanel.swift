@@ -8,6 +8,7 @@ import RedbirdCore
     let backend: SoundEngineBackend
     let bpm: Double
     let sampleRate: Double
+    @State private var editingCustom = false
     @StateObject private var presentation: RackPresentationObserver
     init(state: MasterFXState, meter: VUMeterState, backend: SoundEngineBackend = .cxxDirect, bpm: Double = 120, sampleRate: Double = 48000) {
         self.state = state; self.meter = meter; self.backend = backend; self.bpm = bpm; self.sampleRate = sampleRate
@@ -22,6 +23,7 @@ import RedbirdCore
             effectKnobs("DISTORTION", power: state.controlBinding(\.distOn), first: "AMOUNT", firstPath: \.distAmount, firstPublisher: \.$distAmount, firstID: .fxDistAmount, second: "SHAPE", secondPath: \.distShape, secondPublisher: \.$distShape, secondID: .fxDistShape, firstDefault: 0.3)
             effectKnobs("COMPRESSOR", power: state.controlBinding(\.compOn), first: "RATIO", firstPath: \.compRatio, firstPublisher: \.$compRatio, firstID: .fxCompRatio, second: "THRESH", secondPath: \.compThres, secondPublisher: \.$compThres, secondID: .fxCompThres)
         }.foregroundStyle(Color(white: 0.84)).frame(width: 190)
+        .sheet(isPresented:$editingCustom) { CustomPCFEditor(state:state,bpm:bpm,sampleRate:sampleRate) }
     }
     private var master: some View {
         VStack(spacing: 8) {
@@ -49,7 +51,27 @@ import RedbirdCore
     }
     private var pcf: some View {
         VStack(spacing: 10) {
-            power("PCF", binding: state.controlBinding(\.pcfOn))
+            HStack(spacing:4) {
+                power("PCF", binding: state.controlBinding(\.pcfOn))
+                Picker("PCF-Einheit",selection:Binding(get:{state.pcfConfiguration.mode},set:{state.pcfConfiguration.mode=$0})) {
+                    Text("Classic").tag(PCFConfiguration.Mode.classic)
+                    Text("Custom").tag(PCFConfiguration.Mode.custom).disabled(backend != .cxxDirect)
+                }.labelsHidden().frame(width:82).font(.system(size:10))
+            }
+            if state.pcfConfiguration.mode == .custom {
+                Button("Pattern bearbeiten …") { editingCustom = true }.buttonStyle(RackButtonStyle())
+                CustomPCFGraph(state:state,bpm:bpm,sampleRate:sampleRate).frame(height:43)
+                HStack(spacing:5) {
+                    Button("LP") { state.pcfConfiguration.bandpass=false }.buttonStyle(RackButtonStyle(selected:!state.pcfConfiguration.bandpass))
+                    Button("BP") { state.pcfConfiguration.bandpass=true }.buttonStyle(RackButtonStyle(selected:state.pcfConfiguration.bandpass))
+                }
+                HStack(spacing:14) {
+                    customFader("FREQ",path:\.frequency,id:.customPcfFrequency)
+                    customFader("Q",path:\.resonance,id:.customPcfResonance)
+                    customFader("AMT",path:\.amount,id:.customPcfAmount)
+                    customFader("GLIDE",path:\.smoothing,id:.customPcfSmoothing)
+                }
+            } else {
             HStack(spacing: 9) {
                 Button { state.pcfPattern = max(0, state.pcfPattern - 1) } label: { Image(systemName: "chevron.left") }.buttonStyle(RackButtonStyle()).accessibilityLabel("Vorheriges PCF-Pattern")
                 Text(String(format: "%02d", state.pcfPattern + 1)).font(.system(size: 24, weight: .medium, design: .monospaced)).foregroundStyle(RackDesign.cyan).frame(width: 48).background(Color.black)
@@ -66,7 +88,14 @@ import RedbirdCore
                 fader("AMT", \.pcfAmt, \.$pcfAmt, .fxPcfAmt)
                 fader("DEC", \.pcfDec, \.$pcfDec, .fxPcfDec)
             }
+            }
         }.padding(14).frame(maxWidth: .infinity).modifier(RackPanelSurface())
+    }
+    private func customFader(_ title:String,path:WritableKeyPath<PCFConfiguration,Float>,id:ParameterID)->some View {
+        VStack(spacing:5) {
+            RackFader(value:Binding(get:{state.pcfConfiguration[keyPath:path]},set:{state.pcfConfiguration[keyPath:path]=$0}),publisher:state.$pcfConfiguration.map { $0[keyPath:path] }.eraseToAnyPublisher(),height:72).midiLearnParameter(id)
+            Text(title).font(.system(size:8,weight:.bold,design:.monospaced))
+        }
     }
     private var delay: some View {
         VStack(spacing: 8) {

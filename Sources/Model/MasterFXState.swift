@@ -17,6 +17,9 @@ public final class MasterFXState: ObservableObject {
     @Published public var pcfAmt: Float = 0.5
     @Published public var pcfDec: Float = 0.5
     
+    @Published public var pcfConfiguration = PCFConfiguration() { didSet { if !pcfConfiguration.isValid { pcfConfiguration = oldValue } } }
+    @Published public var pcfPlayhead: Float = 0
+
     // MARK: - Delay
     @Published public var delayOn: Bool = true
     @Published public var delaySteps: Int = 3

@@ -32,8 +32,9 @@ import Combine
     static func drums909(_ s: TR909State) -> RackPresentationObserver {
         RackPresentationObserver([changes(s.$patterns),changes(s.$selectedBank),changes(s.$selectedPatternInBank),changes(s.$selectedInstrument),changes(s.$flamButtonActive),changes(s.$isMixOn),changes(s.$distOn),changes(s.$pcfOn),changes(s.$compOn)])
     }
+    static func customPCF(_ s: MasterFXState) -> RackPresentationObserver { RackPresentationObserver([changes(s.$pcfConfiguration)]) }
     static func effects(_ s: MasterFXState) -> RackPresentationObserver {
-        RackPresentationObserver([changes(s.$masterCompOn),changes(s.$pcfOn),changes(s.$pcfPattern),changes(s.$pcfIsBP),changes(s.$delayOn),changes(s.$delaySteps),changes(s.$delayIsTriplet),changes(s.$distOn),changes(s.$compOn)])
+        RackPresentationObserver([changes(s.$masterCompOn),changes(s.$pcfOn),changes(s.$pcfPattern),changes(s.$pcfConfiguration),changes(s.$pcfIsBP),changes(s.$delayOn),changes(s.$delaySteps),changes(s.$delayIsTriplet),changes(s.$distOn),changes(s.$compOn)])
     }
 }
 

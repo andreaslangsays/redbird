@@ -6,6 +6,7 @@ final class PeakProtectionTests: XCTestCase {
         let engine = try XCTUnwrap(redbird_engine_create(rate, 512))
         defer { redbird_engine_destroy(engine) }
         redbird_engine_set_parameter(engine, 0x7020, strength)
+        redbird_engine_reset(engine)
         redbird_engine_set_parameter(engine, 0x301c, pan)
         let sample = (0..<Int(rate * 0.1)).map { Float(sin(2 * Double.pi * 440 * Double($0) / rate)) * amplitude }
         sample.withUnsafeBufferPointer { redbird_engine_load_sample(engine, 1000, $0.baseAddress, Int32($0.count), rate) }
@@ -23,6 +24,28 @@ final class PeakProtectionTests: XCTestCase {
         }
         return (l, r)
     }
+    func testFullProtectionAppliesToTheFirstSampleAfterPreparation() throws {
+        let e=try XCTUnwrap(redbird_engine_create(48000,512));defer{redbird_engine_destroy(e)}
+        redbird_engine_set_parameter(e,0x7020,1)
+        redbird_engine_load_sample(e,1000,[Float(20),0],2,48000)
+        redbird_engine_trigger_drum(e,2,1,1,0.5,1,1,false,0.5)
+        var l=Float(0),r=Float(0);redbird_engine_render(e,1,&l,&r)
+        XCTAssertGreaterThan(l,0);XCTAssertLessThan(l,0.65)
+    }
+    func testPeakProtectionHasNoAddedLatencyEvenAtFullStrength() throws {
+        for rate in [22050.0, 44100, 48000, 96000, 192000] {
+            let e = try XCTUnwrap(redbird_engine_create(rate, 512))
+            defer { redbird_engine_destroy(e) }
+            redbird_engine_set_parameter(e, 0x7020, 1)
+            redbird_engine_load_sample(e, 1000, [Float(0.1), 0], 2, rate)
+            redbird_engine_trigger_drum(e, 2, 1, 1, 0.5, 1, 1, false, 0.5)
+            var l = [Float](repeating: 0, count: 512), r = l
+            redbird_engine_render(e, 512, &l, &r)
+            XCTAssertEqual(redbird_engine_latency_frames(e), 0)
+            XCTAssertGreaterThan(abs(l[0]), 0, "Protection must process the triggering sample without buffering")
+        }
+    }
+
     func testProtectionIsIndependentOfCallbackPartitionAndLinksUnequalChannels() throws {
         let a = try render(strength: 1, pan: 0.25)
         let b = try render(strength: 1, pan: 0.25, blocks: [1, 7, 64, 129, 511])
@@ -42,7 +65,7 @@ final class PeakProtectionTests: XCTestCase {
         }
     }
 
-    func testAllThirteenBusesShareDelayAndResetDiscardsPendingAudio() throws {
+    func testAllThirteenBusesAreImmediateAndResetStopsAudio() throws {
         let e = try XCTUnwrap(redbird_engine_create(48000, 512))
         defer { redbird_engine_destroy(e) }
         let sample = [Float](repeating: 0.1, count: 2048)
@@ -51,23 +74,23 @@ final class PeakProtectionTests: XCTestCase {
         let right = (0..<13).map { _ in UnsafeMutablePointer<Float>.allocate(capacity: 512) }
         defer { for p in left + right { p.deallocate() } }
         var lp = left.map { Optional($0) }, rp = right.map { Optional($0) }
-        let delay = Int(redbird_engine_latency_frames(e))
-        // Excite both synths and both drum families; verify every emitted bus
-        // is delayed, including intentionally silent stems.
+        XCTAssertEqual(redbird_engine_latency_frames(e), 0)
+        // Excite all sources. Known nonzero drum attacks must arrive at the
+        // master and every drum stem in their triggering sample.
         for unit: Int32 in [0, 1] { redbird_engine_trigger_bass(e, unit, 60, 0.5, false, false) }
         for unit: Int32 in [2, 3] { for instrument: Int32 in 1...12 { redbird_engine_trigger_drum(e, unit, instrument, 1, 0.5, 1, 1, false, 0.5) } }
         redbird_engine_render_multibus(e, 512, &lp, &rp, 0)
-        for bus in 0..<13 {
-            XCTAssertTrue((0..<delay).allSatisfy { left[bus][$0] == 0 && right[bus][$0] == 0 }, "bus \(bus)")
+        for bus in [0] + Array(3..<13) {
+            XCTAssertGreaterThan(abs(left[bus][0]) + abs(right[bus][0]), 0, "Immediate attack on bus \(bus)")
         }
         for bus in 0..<13 {
-            XCTAssertGreaterThan((delay..<512).map { abs(left[bus][$0]) }.max() ?? 0, 0, "bus \(bus)")
+            XCTAssertGreaterThan((0..<512).map { abs(left[bus][$0]) }.max() ?? 0, 0, "bus \(bus)")
         }
         redbird_engine_reset(e)
         redbird_engine_render_multibus(e, 512, &lp, &rp, 0)
         for bus in 0..<13 { XCTAssertTrue((0..<512).allSatisfy { left[bus][$0] == 0 && right[bus][$0] == 0 }) }
         redbird_engine_trigger_drum(e, 2, 1, 1, 0.5, 1, 1, false, 0.5)
-        redbird_engine_render_multibus(e, Int32(delay / 2), &lp, &rp, 0)
+        redbird_engine_render_multibus(e, 32, &lp, &rp, 0)
         redbird_engine_all_notes_off(e)
         redbird_engine_render_multibus(e, 512, &lp, &rp, 0)
         for bus in 0..<13 { XCTAssertTrue((0..<512).allSatisfy { left[bus][$0] == 0 && right[bus][$0] == 0 }) }
@@ -102,13 +125,12 @@ final class PeakProtectionTests: XCTestCase {
         }
     }
 
-    func testNativeOutputHasFixedThreeMillisecondLookaheadAtAllStrengths() throws {
+    func testNativeOutputStartsImmediatelyAtAllStrengths() throws {
         for rate in [44100.0, 48000, 96000, 192000] {
             for strength: Float in [0, 0.5, 1] {
                 let (l, _) = try render(rate: rate, strength: strength, amplitude: 0.1)
-                let delay = Int(ceil(rate * 0.003))
-                XCTAssertTrue(l.prefix(delay).allSatisfy { $0 == 0 })
-                XCTAssertGreaterThan(l.dropFirst(delay).prefix(100).map(abs).max() ?? 0, 0)
+                XCTAssertEqual(l[0], 0) // Source sine starts at zero.
+                XCTAssertGreaterThan(abs(l[1]), 0, "The next source sample must arrive immediately")
             }
         }
     }

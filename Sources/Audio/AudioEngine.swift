@@ -72,6 +72,7 @@ public final class VUMeterState: ObservableObject {
     @Published var loadedModIDs: [String?] = [nil, nil]
     @Published var isLoadingBuiltinMod = false
     private var patternRevision: UInt64 = 0
+    var onPCFConfigurationChanged: ((PCFConfiguration) -> Void)?
     private var lastTelemetry: EngineTelemetry?
     private let pollingEnabled: Bool
     public init(startDevice: Bool = true, startPolling: Bool = true, sampleURLs: [Int: URL]? = nil, backend: SoundEngineBackend = .cxxDirect, settings: SettingsStore? = nil, audioUnit: RackAudioUnit? = nil) {
@@ -281,6 +282,17 @@ public final class VUMeterState: ObservableObject {
         tr909State.$compOn.removeDuplicates().sink { [weak self] v in self?.controller.setParameter(.d9CompOn, value: v ? 1 : 0) }.store(in: &cancellables)
         fxState.$masterVolume.removeDuplicates().sink { [weak self] v in self?.controller.setParameter(.fxMasterVolume, value: v) }.store(in: &cancellables)
         fxState.$masterCompOn.removeDuplicates().sink { [weak self] v in self?.controller.setParameter(.fxMasterCompOn, value: v ? 1 : 0) }.store(in: &cancellables)
+        var previousPCF: PCFConfiguration?
+        fxState.$pcfConfiguration.removeDuplicates().sink { [weak self] configuration in
+            guard let self, configuration.isValid else { return }
+            for id in ParameterID.customPCFIDs where previousPCF?.parameterValue(id) != configuration.parameterValue(id) {
+                self.controller.setParameter(id, value: configuration.parameterValue(id))
+            }
+            if let previousPCF, previousPCF.steps != configuration.steps { self.controller.publishPCF(configuration) }
+            let changed = previousPCF != nil
+            previousPCF = configuration
+            if changed && !self.suppressAUParameterFeedback { self.onPCFConfigurationChanged?(configuration) }
+        }.store(in: &cancellables)
         fxState.$pcfOn.removeDuplicates().sink { [weak self] v in self?.controller.setParameter(.fxPcfOn, value: v ? 1 : 0) }.store(in: &cancellables)
         fxState.$pcfPattern.removeDuplicates().sink { [weak self] v in self?.controller.setParameter(.fxPcfPattern, value: Float(v)) }.store(in: &cancellables)
         fxState.$pcfIsBP.removeDuplicates().sink { [weak self] v in self?.controller.setParameter(.fxPcfIsBP, value: v ? 1 : 0) }.store(in: &cancellables)
@@ -472,6 +484,7 @@ public final class VUMeterState: ObservableObject {
         for (unit, bank, slot) in [(UnitID.tb303One, synth1State.selectedBank, synth1State.selectedPatternInBank), (.tb303Two, synth2State.selectedBank, synth2State.selectedPatternInBank), (.tr808, tr808State.selectedBank, tr808State.selectedPatternInBank), (.tr909, tr909State.selectedBank, tr909State.selectedPatternInBank)] {
             if let id = PatternID(bank: bank, slot: slot) { rack.select(unit: unit, id: id) }
         }
+        rack.setPCF(fxState.pcfConfiguration)
         controller.publishRack(rack)
     }
     public func updateTimingParameters() { controller.setParameter(.tempo, value: Float(clock.bpm)) }
@@ -521,6 +534,8 @@ public final class VUMeterState: ObservableObject {
         if audioUnitHost != nil, clock.isPlaying != t.isPlaying { clock.isPlaying = t.isPlaying }
         synth1State.updateSynthPlayback(engine: t.synthEngineOne, pattern: t.isPlaying ? t.unitPositions[0].pattern : nil)
         synth2State.updateSynthPlayback(engine: t.synthEngineTwo, pattern: t.isPlaying ? t.unitPositions[1].pattern : nil)
+        let phase = Float(t.pcfPhase)
+        if fxState.pcfPlayhead != phase { fxState.pcfPlayhead = phase }
         clock.stepIndex = t.step
         let currentBar = (t.step / 16) + 1
         if clock.songBar != currentBar { clock.songBar = currentBar }
@@ -567,6 +582,7 @@ public final class VUMeterState: ObservableObject {
     public func selectBackend(_ backend: SoundEngineBackend) throws {
         guard audioUnitHost == nil else { throw RackDocumentError.invalid("Die Audio Unit verwendet den nativen Host-Renderer.") }
         guard backend != soundEngineBackend else { return }
+        guard backend == .cxxDirect || fxState.pcfConfiguration.mode == .classic else { throw RackDocumentError.invalid("Custom-PCF benötigt die native Engine. Zuerst Classic wählen.") }
         guard let samples = sampleLibrary else { throw RenderPreparationError.samplesNotPrepared }
         let replacement=RenderKernel(backend:backend)
         try replacement.prepare(configuration:.init(sampleRate:sampleRate,maxFrames:1024),samples:samples)

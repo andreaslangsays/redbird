@@ -4,6 +4,34 @@ import AVFoundation
 @testable import Redbird
 
 @MainActor final class AudioUnitEditorTests: XCTestCase {
+    func testCustomPCFEditorAndHostStatePersistStepsAndIndependentControls() throws {
+        let unit = try RackAudioUnit(componentDescription: RackAudioUnit.componentDescription, options: [])
+        unit.sampleURLs=DrumSampleManager.bundledURLs()
+        var editor:AudioEngine?=makeAudioUnitEditorEngine(unit:unit)
+        var configuration=PCFConfiguration();configuration.mode = .custom;configuration.resize(to:64)
+        configuration.steps[45]=0.91;configuration.maximumOpening=0.48;configuration.maximumResonance=0.42
+        editor!.fxState.pcfConfiguration=configuration
+        XCTAssertEqual(unit.currentSong().pcfConfiguration,configuration)
+        XCTAssertEqual(unit.parameterValue(.pcfMode),1)
+        XCTAssertEqual(unit.parameterValue(.customPcfMaxOpening),0.48)
+        let state=try XCTUnwrap(unit.fullStateForDocument)
+        let saved=try RackDocumentCodec.decodeSong(XCTUnwrap(state["rackSong"] as? Data))
+        XCTAssertEqual(saved.pcfConfiguration,configuration)
+        editor=nil
+        let other=try RackAudioUnit(componentDescription:RackAudioUnit.componentDescription,options:[])
+        other.sampleURLs=DrumSampleManager.bundledURLs();other.fullState=state
+        XCTAssertNil(other.stateError)
+        let restored=makeAudioUnitEditorEngine(unit:other);defer{restored.shutdown()}
+        XCTAssertEqual(restored.fxState.pcfConfiguration,configuration)
+        let classicFrequency=restored.fxState.pcfFreq
+        restored.fxState.pcfConfiguration.frequency=0.2
+        XCTAssertEqual(restored.fxState.pcfFreq,classicFrequency)
+        other.setParameter(.customPcfMaxResonance,value:0.31)
+        restored.synchronizeAudioUnitParameters()
+        XCTAssertEqual(restored.fxState.pcfConfiguration.maximumResonance,0.31)
+        XCTAssertEqual(restored.fxState.pcfConfiguration.steps.count,64)
+        XCTAssertEqual(restored.fxState.pcfConfiguration.steps.last,configuration.steps.last)
+    }
     func testFilterPreferencesEditOnlyTheHostedInstanceAndReadHostState() throws {
         let unit = try RackAudioUnit(componentDescription: RackAudioUnit.componentDescription, options: [])
         let name = "FilterPreferencesTests.\(UUID().uuidString)"

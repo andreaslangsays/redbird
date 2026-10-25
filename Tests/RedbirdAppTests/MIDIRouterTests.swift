@@ -10,6 +10,24 @@ import RedbirdCore
         let router = MIDIControllerRouter(engine: engine, store: store)
         return (engine, store, router, suite)
     }
+    func testCustomPCFLearnPersistsAndRoutesIndependentControls() throws {
+        let (engine, store, router, suite) = makeRig()
+        defer { engine.shutdown(); UserDefaults().removePersistentDomain(forName: suite) }
+        let classicFrequency = engine.fxState.pcfFreq
+        for (id, cc) in [(ParameterID.customPcfFrequency, UInt8(74)), (.customPcfSmoothing, UInt8(71))] {
+            let address = try XCTUnwrap(id.controlAddress)
+            router.beginLearn(address: address, mode: .absolute)
+            XCTAssertEqual(router.learningAddress, address)
+            router.receive(.controlChange(channel: 1, controller: cc, value: 64))
+            XCTAssertTrue(store.profile.isValid)
+            router.receive(.controlChange(channel: 1, controller: cc, value: 127))
+            XCTAssertEqual(engine.fxState.pcfConfiguration.parameterValue(id), 1)
+            router.receive(.controlChange(channel: 1, controller: cc, value: 0))
+            XCTAssertEqual(engine.fxState.pcfConfiguration.parameterValue(id), 0)
+        }
+        XCTAssertEqual(engine.fxState.pcfFreq, classicFrequency)
+        XCTAssertEqual(store.profile.midi.mappings.count, 2)
+    }
     func testLearnPersistsAndCCUpdatesVisibleModelUnderRangeLimits() throws {
         let (engine, store, router, suite) = makeRig()
         defer { engine.shutdown(); UserDefaults().removePersistentDomain(forName: suite) }

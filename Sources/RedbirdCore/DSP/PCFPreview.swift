@@ -12,6 +12,32 @@ public struct PCFPreview: Equatable {
     public let triggerBeats: [Double]
     public let points: [Point]
 
+    public static func make(configuration input: PCFConfiguration, bpm: Double, sampleRate: Double = 48000) -> PCFPreview {
+        let c = input.isValid ? input : PCFConfiguration()
+        let tempo = bpm.isFinite ? max(20,min(240,bpm)) : 120
+        let rate = sampleRate.isFinite ? max(22050,sampleRate) : 48000
+        let stepSeconds = 240 / tempo / Double(c.steps.count)
+        let tau = PCFConfiguration.smoothingSeconds(c.smoothing)
+        let decay = exp(-stepSeconds/tau)
+        let targets = c.steps.indices.map { Double(c.opening(at: $0)) }
+        var end = 0.0
+        for target in targets { end = target + (end-target)*decay }
+        var previous = end / (1-pow(decay,Double(targets.count)))
+        let samples = max(4,512/targets.count)
+        let physicalCap = min(Double(c.maximumOpening),log(rate*0.22/60)/log(200))
+        var points: [Point] = []
+        for (i,target) in targets.enumerated() {
+            for sample in 0..<samples {
+                let fraction = Double(sample)/Double(samples)
+                let opening = target+(previous-target)*exp(-fraction*stepSeconds/tau)
+                points.append(Point(beat: (Double(i)+fraction)*4/Double(targets.count), opening: max(0,min(physicalCap,opening))))
+            }
+            previous = target+(previous-target)*decay
+        }
+        points.append(Point(beat:4,opening:max(0,min(physicalCap,previous))))
+        return PCFPreview(durationBeats:4,triggerBeats:targets.indices.map { Double($0)*4/Double(targets.count) },points:points)
+    }
+
     public static func make(backend: SoundEngineBackend, pattern: Int, bpm: Double,
                             frequency: Float, amount: Float, decay: Float,
                             sampleRate: Double = 48000) -> PCFPreview {

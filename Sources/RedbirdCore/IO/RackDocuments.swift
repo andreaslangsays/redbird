@@ -21,6 +21,7 @@ public struct RackSongDocument: Codable, Equatable {
     public var parameters: [StoredParameter]
     /// Absent in older documents: original sample library for both drum units.
     public var drumKitIDs: [String?]?
+    public var pcfConfiguration: PCFConfiguration?
     public var synthPatches: [SynthPatch]?
     public init(title: String, patterns303One: [TB303Pattern], patterns303Two: [TB303Pattern], patterns808: [TR808Pattern], patterns909: [TR909Pattern], selections: [Int], parameters: [StoredParameter]) {
         self.title = title; self.patterns303One = patterns303One; self.patterns303Two = patterns303Two
@@ -28,9 +29,12 @@ public struct RackSongDocument: Codable, Equatable {
         self.version = (patterns303One + patterns303Two).contains { $0.requiresExtendedFormat } || (patterns808.map(\.stepCount) + patterns909.map(\.stepCount)).contains(where: { $0 > 16 }) ? 3 : ((patterns303One + patterns303Two).contains { $0.freeNotes != nil } ? 2 : 1)
     }
     public func validate() throws {
-        guard ["Redbird.song", "Redbird338.song"].contains(format), (1...3).contains(version) else { throw RackDocumentError.invalid("Unbekanntes Songformat oder Version.") }
+        guard ["Redbird.song", "Redbird338.song"].contains(format), (1...4).contains(version) else { throw RackDocumentError.invalid("Unbekanntes Songformat oder Version.") }
         guard patterns303One.count == 32, patterns303Two.count == 32, patterns808.count == 32, patterns909.count == 32,
               selections.count == 4, selections.allSatisfy({ (0..<32).contains($0) }) else { throw RackDocumentError.invalid("Ungültige Patternbank oder Auswahl.") }
+        if let pcfConfiguration {
+            guard version >= 4, pcfConfiguration.isValid else { throw RackDocumentError.invalid("Ungültige Custom-PCF oder Dokumentversion.") }
+        }
         if let patches = synthPatches { guard patches.count == 2 else { throw RackDocumentError.invalid("Ungültige Synth-Auswahl.") }; for patch in patches { try patch.validate() } }
         if let kits = drumKitIDs {
             guard kits.count == 2, kits.allSatisfy({ $0 == nil || BuiltinModCatalog.preset(id: $0!) != nil }) else { throw RackDocumentError.invalid("Unbekanntes internes Klangset.") }

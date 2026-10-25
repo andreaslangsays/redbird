@@ -1,5 +1,6 @@
 #include "ModernSynth.h"
 #include "PeakProtection.h"
+#include "CustomPCF.h"
 #include "SynthScopeCapture.h"
 #include "RedbirdNativeEngine.h"
 #include "OriginalPCFData.h"
@@ -638,6 +639,8 @@ public:
     double smoothed_cutoff = 0.0;
     bool has_cutoff = false;
 
+    double smoothing_time = .003;
+    void set_smoothing(double seconds) { if(seconds!=smoothing_time){smoothing_time=seconds;cutoff_smoothing=1-std::exp(-1/(sample_rate*seconds));} }
     void set_sample_rate(double rate) {
         sample_rate = rate;
         cutoff_smoothing = 1.0 - std::exp(-1.0 / (rate * 0.003));
@@ -651,13 +654,14 @@ public:
         last_q = -1.0f;
     }
 
-    inline float process(float input, float cutoff, float q, bool bandpass) {
+    inline float process(float input, float cutoff, float q, bool bandpass, float maximum_cutoff=1) {
         // Smooth only the logarithmic cutoff (3 ms time constant). Resonance, modulation
         // depth and the steady-state filter response remain unchanged.
         const double target = std::clamp(static_cast<double>(cutoff), 0.0, 1.0);
         if (!has_cutoff) { smoothed_cutoff = target; has_cutoff = true; }
         else { smoothed_cutoff += cutoff_smoothing * (target - smoothed_cutoff); }
         if (std::abs(target - smoothed_cutoff) < 1e-9) smoothed_cutoff = target;
+        smoothed_cutoff=std::min(smoothed_cutoff,static_cast<double>(maximum_cutoff));
         cutoff = static_cast<float>(smoothed_cutoff);
         if (cutoff != last_cutoff || q != last_q) {
             double freq = std::min(sample_rate * 0.22, 60.0 * std::pow(200.0, static_cast<double>(std::max(0.0f, std::min(1.0f, cutoff)))));
@@ -863,6 +867,7 @@ struct RedbirdNativeEngine {
     redbird::SynthScopeCapture scope[2];
     redbird::WarmDistortion dist_filter[4];
     redbird::PeakProtection peak_protection;
+    redbird::CustomPCF custom_pcf;
     float filter_slope_target[6]{1,1,1,1,1,1}, filter_slope_mix[6]{1,1,1,1,1,1};
     float resonance_scale_target[6]{1,1,1,1,1,1}, resonance_scale[6]{1,1,1,1,1,1};
     float engine_trim_db[6]{};
@@ -905,6 +910,9 @@ RedbirdNativeEngine* redbird_engine_create(double sample_rate, int max_frames) {
     return engine;
 }
 
+void redbird_engine_set_pcf_steps(RedbirdNativeEngine* engine,const float* steps,int length){if(engine)engine->custom_pcf.set_steps(steps,length);}
+double redbird_engine_pcf_phase(const RedbirdNativeEngine* engine){return engine?engine->custom_pcf.phase:0;}
+
 int redbird_engine_latency_frames(const RedbirdNativeEngine* engine) { return engine ? engine->peak_protection.latency_frames() : 0; }
 
 void redbird_engine_destroy(RedbirdNativeEngine* engine) {
@@ -925,6 +933,7 @@ void redbird_engine_reset(RedbirdNativeEngine* engine) {
     engine->pcf_r.reset();
     engine->compressor.reset();
     engine->delay.reset();
+    engine->custom_pcf.reset_clock();
     engine->pcf_step = 0;
     engine->pcf_remaining = 0;
     engine->pcf_last_pattern = -1;
@@ -939,6 +948,14 @@ void redbird_engine_reset(RedbirdNativeEngine* engine) {
 void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id, float value) {
     if (!engine || !std::isfinite(value)) return;
 
+    if (param_id >= 0x7300 && param_id <= 0x7307) {
+        auto& p=engine->custom_pcf; float v=std::clamp(value,0.f,1.f);
+        switch(param_id-0x7300) {
+        case 0:p.enabled=v>=.5f;break; case 1:p.frequency=v;break; case 2:p.resonance=v;break;
+        case 3:p.amount=v;break; case 4:p.smoothing=v;break; case 5:p.maximum_opening=v;break;
+        case 6:p.maximum_resonance=v;break; case 7:p.bandpass=v>=.5f;break;
+        } return;
+    }
     if (param_id >= 0x7030 && param_id <= 0x7035) {
         engine->filter_slope_target[param_id - 0x7030] = value < 18 ? 0 : 1; return;
     }
@@ -1128,6 +1145,11 @@ float redbird_engine_get_parameter(RedbirdNativeEngine* engine, uint32_t param_i
     if (engine && param_id >= 0x7000 && param_id <= 0x7003) return engine->units[param_id - 0x7000].trim_db;
     if (engine && param_id >= 0x7010 && param_id <= 0x7015) return engine->engine_trim_db[param_id - 0x7010];
     if (!engine) return 0.0f;
+    if (param_id >= 0x7300 && param_id <= 0x7307) {
+        const auto& p=engine->custom_pcf;
+        const float values[8]={p.enabled?1.f:0.f,p.frequency,p.resonance,p.amount,p.smoothing,p.maximum_opening,p.maximum_resonance,p.bandpass?1.f:0.f};
+        return values[param_id-0x7300];
+    }
     if (param_id == 0x7020) return engine->peak_protection.target_strength;
     if (param_id >= 0x7030 && param_id <= 0x7035) return engine->filter_slope_target[param_id - 0x7030] ? 24 : 12;
     if (param_id >= 0x7040 && param_id <= 0x7045) return engine->resonance_scale_target[param_id - 0x7040];
@@ -1405,9 +1427,17 @@ static inline void process_sample_multibus(
     }
     engine->pcf_remaining -= 1;
     engine->pcf_envelope *= engine->pcf_decay_coefficient;
-    const float current_pcf_cutoff = std::clamp(engine->pcf_freq +
+    const float classic_pcf_cutoff = std::clamp(engine->pcf_freq +
         engine->pcf_envelope * engine->pcf_amt, 0.0f, 1.0f);
 
+    const auto& custom=engine->custom_pcf;
+    const float current_pcf_cutoff=custom.enabled?custom.cutoff():classic_pcf_cutoff;
+    const float current_pcf_q=custom.enabled?std::min(custom.resonance,custom.maximum_resonance):engine->pcf_q;
+    const bool current_pcf_bp=custom.enabled?custom.bandpass:engine->pcf_is_bp;
+    const float current_pcf_maximum=custom.enabled?custom.maximum_opening:1.f;
+    engine->pcf_l.set_smoothing(custom.enabled?custom.slew_seconds():.003);
+    engine->pcf_r.set_smoothing(custom.enabled?custom.slew_seconds():.003);
+    engine->custom_pcf.advance(engine->bpm,engine->sample_rate);
     for (int i = 0; i < 6; ++i) {
         engine->filter_slope_mix[i] += (engine->filter_slope_target[i] - engine->filter_slope_mix[i]) * engine->trim_smoothing;
         engine->resonance_scale[i] += (engine->resonance_scale_target[i] - engine->resonance_scale[i]) * engine->trim_smoothing;
@@ -1483,8 +1513,8 @@ static inline void process_sample_multibus(
         float right_ch = val_r * gain * std::min(1.0f, 2.0f * pan);
 
         if (pcf_route[u] && !shared_pcf) {
-            left_ch = engine->pcf_l.process(left_ch, current_pcf_cutoff, engine->pcf_q, engine->pcf_is_bp);
-            right_ch = engine->pcf_r.process(right_ch, current_pcf_cutoff, engine->pcf_q, engine->pcf_is_bp);
+            left_ch = engine->pcf_l.process(left_ch, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
+            right_ch = engine->pcf_r.process(right_ch, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
         }
 
         if (engine->comp_enabled && engine->units[u].comp_on) {
@@ -1590,15 +1620,15 @@ static inline void process_sample_multibus(
     // dry in this mode; only their non-diverted residual enters the master PCF
     // return, preventing duplicated routed source audio in the master.
     if (shared_pcf) {
-        mix_l += engine->pcf_l.process(pcf_bus_l, current_pcf_cutoff, engine->pcf_q, engine->pcf_is_bp);
-        mix_r += engine->pcf_r.process(pcf_bus_r, current_pcf_cutoff, engine->pcf_q, engine->pcf_is_bp);
+        mix_l += engine->pcf_l.process(pcf_bus_l, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
+        mix_r += engine->pcf_r.process(pcf_bus_r, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
     }
 
     if (engine->pcf_enabled && pcf_route_count == 0) {
         // Drain silently while muted instead of freezing stored ringing until
         // the next audible source is routed back through the shared filter.
-        engine->pcf_l.process(0.0f, current_pcf_cutoff, engine->pcf_q, engine->pcf_is_bp);
-        engine->pcf_r.process(0.0f, current_pcf_cutoff, engine->pcf_q, engine->pcf_is_bp);
+        engine->pcf_l.process(0.0f, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
+        engine->pcf_r.process(0.0f, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
     }
 
     // Master Delay

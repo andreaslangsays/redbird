@@ -3,6 +3,24 @@ import RedbirdCore
 @testable import Redbird
 
 @MainActor final class SettingsAndDocumentTests: XCTestCase {
+    func testCustomPCFSurvivesSongRestorationAndOwnerReplacement() throws {
+        let a = AudioEngine(startDevice: false, startPolling: false)
+        let b = AudioEngine(startDevice: false, startPolling: false)
+        defer { a.shutdown(); b.shutdown() }
+        var configuration = PCFConfiguration(); configuration.mode = .custom
+        configuration.resize(to: 64); configuration.steps[12] = 0.93
+        configuration.maximumResonance = 0.4
+        a.fxState.pcfConfiguration = configuration
+        let song = a.songDocument(title: "Custom PCF")
+        XCTAssertEqual(song.version, 4)
+        XCTAssertEqual(song.pcfConfiguration, configuration)
+        try b.restoreSong(RackDocumentCodec.decodeSong(RackDocumentCodec.encode(song)))
+        XCTAssertEqual(b.fxState.pcfConfiguration, configuration)
+        try b.reconfigure(sampleRate: 48000)
+        XCTAssertEqual(b.songDocument(title: "Custom PCF").pcfConfiguration, configuration)
+        configuration.mode = .classic; a.fxState.pcfConfiguration = configuration
+        XCTAssertEqual(a.songDocument(title: "Classic with retained Custom").pcfConfiguration?.steps, configuration.steps)
+    }
     func testVersionTwoFreeNotesRoundTripAndInvalidNotesNeverMutateHost() throws {
         let host = AudioEngine(startDevice: false, startPolling: false)
         let target = AudioEngine(startDevice: false, startPolling: false)
