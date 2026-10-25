@@ -4,3 +4,6 @@
 *.xcodeproj
 *.xcworkspace
 .vscode/
+
+/docs/
+*.iso

@@ -11,6 +11,9 @@ import AVFoundation
         defer { engine.shutdown() }
         engine.fxState.pcfFreq = 1
         engine.fxState.pcfAmt = 0
+        // The original nominal cutoff fits 44.1 kHz and above. Exercise the
+        // actual lower-rate ceiling instead of the replaced 12 kHz curve.
+        try engine.reconfigure(sampleRate: 22050)
         let view = NSHostingView(rootView: RackEffectsHost(engine: engine).environmentObject(RackMIDILearnSession()))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 190, height: 1028), styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = view; window.orderFront(nil)

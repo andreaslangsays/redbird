@@ -58,7 +58,7 @@ final class CustomPCFTests: XCTestCase {
             let e=try XCTUnwrap(redbird_engine_create(48000,512));defer{redbird_engine_destroy(e)}
             let sample=(0..<8192).map { Float(sin(2*Double.pi*1000*Double($0)/48000))*0.1 }
             redbird_engine_load_sample(e,1000,sample,Int32(sample.count),48000)
-            for (id,value):(UInt32,Float) in [(0x5002,1),(0x3020,1),(0x5005,0.3),(0x5006,0.5),(0x5007,0),(0x7300,custom ? 1:0),(0x7301,1),(0x7302,1),(0x7303,1),(0x7304,0),(0x7305,0.3),(0x7306,0.5)] { redbird_engine_set_parameter(e,id,value) }
+            for (id,value):(UInt32,Float) in [(0x5002,1),(0x3020,1),(0x5005,0.3),(0x5006,0.5),(0x5007,0),(0x7300,custom ? 1:0),(0x7301,1),(0x7302,1),(0x7303,1),(0x7304,0),(0x7305,Float(redbird_pcf_envelope_shape(0,0.3,0,0).baseOpening)),(0x7306,0.5)] { redbird_engine_set_parameter(e,id,value) }
             redbird_engine_set_pcf_steps(e,Array(repeating:Float(1),count:32),32)
             redbird_engine_trigger_drum(e,2,1,1,0.5,1,1,false,0.5)
             var l=sample,r=sample;redbird_engine_render(e,Int32(l.count),&l,&r)

@@ -1,5 +1,6 @@
 import Foundation
 import RedbirdReferenceDSP
+import RedbirdNativeEngine
 
 /// A steady repeating cutoff cycle, calculated on the UI thread, independent of
 /// transport. Opening uses each backend's logarithmic cutoff control scale.
@@ -24,7 +25,7 @@ public struct PCFPreview: Equatable {
         for target in targets { end = target + (end-target)*decay }
         var previous = end / (1-pow(decay,Double(targets.count)))
         let samples = max(4,512/targets.count)
-        let physicalCap = min(Double(c.maximumOpening),log(rate*0.22/60)/log(200))
+        let physicalCap = min(Double(c.maximumOpening),nativePhysicalCap(rate))
         var points: [Point] = []
         for (i,target) in targets.enumerated() {
             for sample in 0..<samples {
@@ -46,6 +47,9 @@ public struct PCFPreview: Equatable {
         func normalized(_ value: Float) -> Float { value.isFinite ? max(0, min(1, value)) : 0 }
         let frequency = normalized(frequency), amount = normalized(amount), decay = normalized(decay)
         let rate = sampleRate.isFinite ? max(22050, sampleRate) : 48000
+        if backend == .cxxDirect {
+            return nativeClassic(pattern: pattern, tempo: tempo, frequency: frequency, amount: amount, decay: decay, rate: rate)
+        }
         let legacy = backend == .legacy
         let count = legacy ? 16 : Int(OriginalPCFPatterns.periods[pattern])
         let stepBeats = legacy ? 0.25 : 4 / Double(OriginalPCFPatterns.grids[pattern])
@@ -89,4 +93,59 @@ public struct PCFPreview: Equatable {
         }
         return PCFPreview(durationBeats: duration, triggerBeats: triggers.map(\.beat), points: points)
     }
+    private static func nativePhysicalCap(_ rate: Double) -> Double {
+        max(0, min(1, 1 + log(rate / 44100) / (511 * log(1.0145453214645386))))
+    }
+
+    /// Closed-form attack/decay segments; no audio-rate loops on the UI thread.
+    private static func nativeClassic(pattern: Int, tempo: Double, frequency: Float, amount: Float, decay: Float, rate: Double) -> PCFPreview {
+        let count = Int(OriginalPCFPatterns.periods[pattern])
+        let stepBeats = 4 / Double(OriginalPCFPatterns.grids[pattern])
+        let seconds = stepBeats * 60 / tempo
+        let shapes = (0..<count).map { redbird_pcf_envelope_shape(OriginalPCFPatterns.cell(pattern: pattern, step: $0), frequency, amount, decay) }
+        let base = shapes[0].baseOpening, tau = shapes[0].decaySeconds
+        let lambdaD = tau.isInfinite ? 0 : 1 / tau
+        var envelope = 0.0, opening = base, attack = 0.0
+        func output(after time: Double, target: Double, start: Double, attack: Double) -> Double {
+            let d = exp(-lambdaD * time)
+            guard attack > 0 else { return base + target * d }
+            let lambdaA = 1 / attack, a = exp(-lambdaA * time)
+            let response = abs(lambdaA - lambdaD) < 1e-8
+                ? target * lambdaA * time * a
+                : target * lambdaA * (d - a) / (lambdaA - lambdaD)
+            return base + (start - base) * a + response
+        }
+        func trigger(_ step: Int) {
+            guard OriginalPCFPatterns.cell(pattern: pattern, step: step) > 0 else { return }
+            envelope = shapes[step].triggerAmount
+            attack = shapes[step].attackSeconds
+            if attack == 0 { opening = base + envelope }
+        }
+        // Recover the repeating cycle's initial state, including hold-decay patterns.
+        for _ in 0..<32 {
+            for step in 0..<count {
+                trigger(step)
+                opening = output(after: seconds, target: envelope, start: opening, attack: attack)
+                envelope *= exp(-lambdaD * seconds)
+            }
+        }
+        var points: [Point] = [], triggers: [Double] = []
+        let resolution = max(8, 512 / count), cap = nativePhysicalCap(rate)
+        for step in 0..<count {
+            let beat = Double(step) * stepBeats
+            if step > 0 { points.append(Point(beat: beat - 0.000001, opening: max(0, min(cap, opening)))) }
+            trigger(step)
+            if OriginalPCFPatterns.cell(pattern: pattern, step: step) > 0 { triggers.append(beat) }
+            for i in 0..<resolution {
+                let fraction = Double(i) / Double(resolution)
+                let value = output(after: fraction * seconds, target: envelope, start: opening, attack: attack)
+                points.append(Point(beat: beat + fraction * stepBeats, opening: max(0, min(cap, value))))
+            }
+            opening = output(after: seconds, target: envelope, start: opening, attack: attack)
+            envelope *= exp(-lambdaD * seconds)
+        }
+        points.append(Point(beat: Double(count) * stepBeats, opening: max(0, min(cap, opening))))
+        return PCFPreview(durationBeats: Double(count) * stepBeats, triggerBeats: triggers, points: points)
+    }
+
 }

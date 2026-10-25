@@ -5,6 +5,7 @@
 #include "RedbirdNativeEngine.h"
 #include "OriginalPCFData.h"
 #include "OriginalControlData.h"
+#include "NativePCF.h"
 
 #include <cmath>
 #include <cstring>
@@ -627,67 +628,6 @@ public:
 };
 
 // ============================================================================
-// 6. Stereo State Variable Pattern Filter (CPCFInsert)
-// ============================================================================
-class PatternFilter {
-public:
-    double s1 = 0, s2 = 0;
-    double g = 0.1, k = 1.0, a1 = 1.0;
-    float last_cutoff = -1.0f, last_q = -1.0f;
-    double sample_rate = 44100.0;
-    double cutoff_smoothing = 1.0 - std::exp(-1.0 / (44100.0 * 0.003));
-    double smoothed_cutoff = 0.0;
-    bool has_cutoff = false;
-
-    double smoothing_time = .003;
-    void set_smoothing(double seconds) { if(seconds!=smoothing_time){smoothing_time=seconds;cutoff_smoothing=1-std::exp(-1/(sample_rate*seconds));} }
-    void set_sample_rate(double rate) {
-        sample_rate = rate;
-        cutoff_smoothing = 1.0 - std::exp(-1.0 / (rate * 0.003));
-        reset();
-    }
-
-    void reset() {
-        s1 = s2 = 0.0;
-        has_cutoff = false;
-        last_cutoff = -1.0f;
-        last_q = -1.0f;
-    }
-
-    inline float process(float input, float cutoff, float q, bool bandpass, float maximum_cutoff=1) {
-        // Smooth only the logarithmic cutoff (3 ms time constant). Resonance, modulation
-        // depth and the steady-state filter response remain unchanged.
-        const double target = std::clamp(static_cast<double>(cutoff), 0.0, 1.0);
-        if (!has_cutoff) { smoothed_cutoff = target; has_cutoff = true; }
-        else { smoothed_cutoff += cutoff_smoothing * (target - smoothed_cutoff); }
-        if (std::abs(target - smoothed_cutoff) < 1e-9) smoothed_cutoff = target;
-        smoothed_cutoff=std::min(smoothed_cutoff,static_cast<double>(maximum_cutoff));
-        cutoff = static_cast<float>(smoothed_cutoff);
-        if (cutoff != last_cutoff || q != last_q) {
-            double freq = std::min(sample_rate * 0.22, 60.0 * std::pow(200.0, static_cast<double>(std::max(0.0f, std::min(1.0f, cutoff)))));
-            g = std::tan(M_PI * freq / sample_rate);
-            k = 1.0 / (0.707 + static_cast<double>(std::max(0.0f, std::min(1.0f, q))) * 12.0);
-            a1 = 1.0 / (1.0 + g * (g + k));
-            last_cutoff = cutoff;
-            last_q = q;
-        }
-
-        double v3 = static_cast<double>(input) - s2;
-        double v1 = a1 * (s1 + g * v3);
-        double v2 = s2 + g * v1;
-        s1 = 2.0 * v1 - s1;
-        s2 = 2.0 * v2 - s2;
-
-        double out = bandpass ? v1 : v2;
-        if (!std::isfinite(out)) {
-            reset();
-            return 0.0f;
-        }
-        return static_cast<float>(out);
-    }
-};
-
-// ============================================================================
 // 7. Stereo Compressor (CCompInsert)
 // ============================================================================
 class StereoCompressor {
@@ -827,12 +767,7 @@ struct RedbirdNativeEngine {
     float pcf_q = 0.5f;
     float pcf_amt = 0.5f;
     float pcf_dec = 0.5f;
-    int pcf_step = 0;
-    double pcf_remaining = 0;
-    int pcf_last_pattern = -1;
-    float pcf_envelope = 0;
-    float pcf_decay_coefficient = 1;
-    float pcf_last_decay = -1;
+    redbird::NativePCFEnvelope pcf_envelope;
 
     // Distortion settings
     bool dist_enabled = false;
@@ -868,6 +803,7 @@ struct RedbirdNativeEngine {
     redbird::WarmDistortion dist_filter[4];
     redbird::PeakProtection peak_protection;
     redbird::CustomPCF custom_pcf;
+    redbird::PCFCoefficients pcf_coefficients;
     float filter_slope_target[6]{1,1,1,1,1,1}, filter_slope_mix[6]{1,1,1,1,1,1};
     float resonance_scale_target[6]{1,1,1,1,1,1}, resonance_scale[6]{1,1,1,1,1,1};
     float engine_trim_db[6]{};
@@ -904,14 +840,26 @@ RedbirdNativeEngine* redbird_engine_create(double sample_rate, int max_frames) {
     engine->peak_protection.prepare(sample_rate);
     engine->compressor.init(sample_rate);
     engine->delay.init(sample_rate);
-    engine->pcf_l.set_sample_rate(sample_rate);
-    engine->pcf_r.set_sample_rate(sample_rate);
+    engine->pcf_coefficients.prepare(sample_rate);
+    engine->pcf_envelope.prepare(sample_rate);
+    engine->pcf_l.prepare(sample_rate,engine->pcf_coefficients);
+    engine->pcf_r.prepare(sample_rate,engine->pcf_coefficients);
 
     return engine;
 }
 
 void redbird_engine_set_pcf_steps(RedbirdNativeEngine* engine,const float* steps,int length){if(engine)engine->custom_pcf.set_steps(steps,length);}
 double redbird_engine_pcf_phase(const RedbirdNativeEngine* engine){return engine?engine->custom_pcf.phase:0;}
+
+RedbirdPCFEnvelopeShape redbird_pcf_envelope_shape(uint8_t encoded,float frequency,float amount,float decay) {
+    if(!std::isfinite(frequency))frequency=0;
+    if(!std::isfinite(amount))amount=0;
+    if(!std::isfinite(decay))decay=0;
+    return {redbird::NativePCFEnvelope::base_opening(frequency),
+        redbird::NativePCFEnvelope::trigger_amount(encoded,frequency,amount),
+        (encoded&1)?redbird::NativePCFEnvelope::attack_seconds():0,
+        redbird::NativePCFEnvelope::decay_seconds(decay)};
+}
 
 int redbird_engine_latency_frames(const RedbirdNativeEngine* engine) { return engine ? engine->peak_protection.latency_frames() : 0; }
 
@@ -934,10 +882,7 @@ void redbird_engine_reset(RedbirdNativeEngine* engine) {
     engine->compressor.reset();
     engine->delay.reset();
     engine->custom_pcf.reset_clock();
-    engine->pcf_step = 0;
-    engine->pcf_remaining = 0;
-    engine->pcf_last_pattern = -1;
-    engine->pcf_envelope = 0;
+    engine->pcf_envelope.reset();
     engine->peak_left = 0.0f;
     engine->peak_right = 0.0f;
     engine->output_gain = 1.0f;
@@ -1114,7 +1059,9 @@ void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id
         // --- Master FX (0x5000) ---
         case 0x5000: engine->master_volume = cl01(); break;
         case 0x5001: engine->master_comp_on = bval(); break;
-        case 0x5002: engine->pcf_enabled = bval(); break;
+        case 0x5002:
+            if(engine->pcf_enabled != bval()) { engine->pcf_l.reset();engine->pcf_r.reset(); }
+            engine->pcf_enabled = bval(); break;
         case 0x5003: engine->pcf_pattern = std::max(0, std::min(54, static_cast<int>(std::round(value)))); break;
         case 0x5004: engine->pcf_is_bp = bval(); break;
         case 0x5005: engine->pcf_freq = cl01(); break;
@@ -1405,30 +1352,8 @@ static inline void process_sample_multibus(
         out_bus_r[b] = 0.0f;
     }
 
-    // Retain original period/grid/encoded bytes.
-    const int pattern = engine->pcf_pattern;
-    if (pattern != engine->pcf_last_pattern) {
-        engine->pcf_remaining = 0;
-        engine->pcf_step = 0;
-        engine->pcf_last_pattern = pattern;
-    }
-    if (engine->pcf_dec != engine->pcf_last_decay) {
-        engine->pcf_decay_coefficient = static_cast<float>(std::exp(-1.0 /
-            (engine->sample_rate * (0.03 + static_cast<double>(engine->pcf_dec) * 1.2))));
-        engine->pcf_last_decay = engine->pcf_dec;
-    }
-    if (engine->pcf_remaining <= 0) {
-        const auto encoded = redbird::PCFTableData::get_cell(pattern,
-            engine->pcf_step % redbird::original_pcf::periods[pattern]);
-        if (encoded > 0) engine->pcf_envelope = static_cast<float>(encoded & 0xfe) / 120.0f;
-        engine->pcf_step = (engine->pcf_step + 1) % redbird::original_pcf::periods[pattern];
-        engine->pcf_remaining += engine->sample_rate * 60.0 / engine->bpm * 4.0 /
-            redbird::original_pcf::grids[pattern];
-    }
-    engine->pcf_remaining -= 1;
-    engine->pcf_envelope *= engine->pcf_decay_coefficient;
-    const float classic_pcf_cutoff = std::clamp(engine->pcf_freq +
-        engine->pcf_envelope * engine->pcf_amt, 0.0f, 1.0f);
+    const float classic_pcf_cutoff=engine->pcf_envelope.advance(engine->pcf_pattern,engine->bpm,
+        engine->pcf_freq,engine->pcf_amt,engine->pcf_dec);
 
     const auto& custom=engine->custom_pcf;
     const float current_pcf_cutoff=custom.enabled?custom.cutoff():classic_pcf_cutoff;

@@ -29,6 +29,11 @@ bool redbird_engine_copy_scope(RedbirdNativeEngine* engine, int unit, RedbirdSco
 RedbirdNativeEngine* redbird_engine_create(double sample_rate, int max_frames);
 void redbird_engine_set_pcf_steps(RedbirdNativeEngine*, const float*, int length);
 double redbird_engine_pcf_phase(const RedbirdNativeEngine*);
+/* Pure PCF control model shared with the off-audio-thread movement preview. */
+typedef struct RedbirdPCFEnvelopeShape {
+    double baseOpening, triggerAmount, attackSeconds, decaySeconds;
+} RedbirdPCFEnvelopeShape;
+RedbirdPCFEnvelopeShape redbird_pcf_envelope_shape(uint8_t encoded, float frequency, float amount, float decay);
 int redbird_engine_latency_frames(const RedbirdNativeEngine* engine);
 void redbird_engine_destroy(RedbirdNativeEngine* engine);
 void redbird_engine_reset(RedbirdNativeEngine* engine);
