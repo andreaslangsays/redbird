@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Swift-5.9-orange?style=flat&logo=swift" alt="Swift 5.9">
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20%7C%20Intel-blue?style=flat" alt="Universal Binary">
   <img src="https://img.shields.io/badge/Plugin-AUv3-green?style=flat" alt="AUv3">
-  <img src="https://img.shields.io/badge/Version-0.9.10-crimson?style=flat" alt="v0.9.10">
+  <img src="https://img.shields.io/badge/Version-0.9.11-crimson?style=flat" alt="v0.9.11">
   <img src="https://img.shields.io/badge/License-Proprietary-lightgrey?style=flat" alt="License">
 </p>
 
@@ -48,6 +48,22 @@ Redbird mounts five essential studio units into a classic 19″ brushed-metal ra
 ```
 
 ---
+
+## Factory songs
+
+Open **Presets → Mitgelieferte Songs** for the two original templates and five
+original demos. Each new demo has a four-bar main groove in A1, a more active A2,
+a sparse breakdown in A3, and an A4 with a drum fill. Switch the four tracks to
+the same slot to hear each variation together. Patterns, sounds and effects are
+editable and save as normal Redbird songs.
+
+| Song | Style | BPM | Synth engines |
+| --- | --- | --- | --- |
+| Neon Acid | Acid | 132 | Acid Bass + Mini-3 |
+| Voltage Steps | Electro | 118 | FM 2 + Acid Bass |
+| Afterhours Keys | House | 124 | Mini-3 + Juno DCO |
+| Echo Harbour | Dub | 92 | Acid Bass + Wavetable |
+| Glass Skyline | Melodic | 108 | Supersaw + FM 2 |
 
 ## Klang & Filter preferences
 

@@ -3,7 +3,13 @@ import RedbirdCore
 extension AudioEngine {
     /// Decode before changing playback; bundled templates always become a new document.
     func loadFactorySong(_ preset: FactorySongPreset) throws {
-        let song = try preset.load()
+        let contents = try preset.load()
+        if case let .native(document) = contents {
+            try restoreSong(document)
+            documentURL = nil
+            return
+        }
+        guard case let .legacy(song) = contents else { return }
         try restoreBuiltinKits([nil, nil])
         stopPlayback()
         // These legacy templates have no swing or per-unit compressor routing fields.
