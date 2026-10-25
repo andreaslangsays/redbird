@@ -47,7 +47,7 @@ final class BassFilterBehaviorTests: XCTestCase {
             }
         }
     }
-    func testHeldNoteCutoffEditAffectsTheVeryNextSample() throws {
+    func testHeldNoteCutoffEditAffectsTheVeryNextSampleAfterDeclaredLatency() throws {
         for unit in [Int32(0), 1] {
             let a = try XCTUnwrap(redbird_engine_create(48000, 512))
             let b = try XCTUnwrap(redbird_engine_create(48000, 512))
@@ -58,9 +58,12 @@ final class BassFilterBehaviorTests: XCTestCase {
             redbird_engine_render(b, 17, &baseline, &other)
             XCTAssertEqual(l, baseline)
             redbird_engine_set_parameter(a, unit == 0 ? 0x1001 : 0x2001, 0)
-            redbird_engine_render(a, 1, &l, &r)
-            redbird_engine_render(b, 1, &baseline, &other)
-            XCTAssertNotEqual(l[0], baseline[0], "Parameter edits must invalidate the envelope control interval")
+            let delay = Int(redbird_engine_latency_frames(a))
+            l = [Float](repeating: 0, count: delay + 1); r = l; baseline = l; other = l
+            redbird_engine_render(a, Int32(l.count), &l, &r)
+            redbird_engine_render(b, Int32(l.count), &baseline, &other)
+            XCTAssertEqual(Array(l.prefix(delay)), Array(baseline.prefix(delay)))
+            XCTAssertNotEqual(l[delay], baseline[delay], "Cutoff edits must invalidate the control interval at the exact declared output delay")
         }
     }
 

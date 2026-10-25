@@ -64,7 +64,7 @@ import RedbirdCore
                         Button { panel = nil } label: { Image(systemName: "xmark") }.accessibilityLabel("Einstellungen schließen")
                     }.padding(12)
                     ScrollView(.vertical) {
-                        SettingsView(store: .shared).frame(maxWidth: .infinity)
+                        SettingsView(store: .shared, audioUnit: engine.audioUnitHost).frame(maxWidth: .infinity)
                     }.frame(height: 330)
                 }.background(Color(white: 0.16))
             }

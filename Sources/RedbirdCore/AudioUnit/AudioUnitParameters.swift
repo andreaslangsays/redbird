@@ -3,6 +3,7 @@ import AudioToolbox
 extension ParameterID {
     /// Public automation addresses remain compatible with native control IDs.
     public var audioUnitAddress: AUParameterAddress {
+        if let address = globalSoundAddress { return UInt64(address) }
         if rawValue >= ParameterID.trimEngine303.rawValue && rawValue <= ParameterID.trimEngineWavetable.rawValue {
             return UInt64(0x7010 + rawValue - ParameterID.trimEngine303.rawValue)
         }
@@ -27,6 +28,9 @@ extension ParameterID {
     }
     var auDefault: Float {
         if let p = nativeParameter { return p.defaultValue }
+        if Self.filterSlopeIDs.contains(self) { return 24 }
+        if Self.resonanceScaleIDs.contains(self) { return 1 }
+        if self == .peakProtection { return 0.5 }
         switch self {
         case .s1Attack, .s2Attack: return 0.01
         case .s1Release, .s2Release: return 0.2
@@ -38,6 +42,8 @@ extension ParameterID {
         }
     }
     var auRange: ClosedRange<Float> {
+        if Self.filterSlopeIDs.contains(self) { return 12...24 }
+        if Self.resonanceScaleIDs.contains(self) { return 0...1.5 }
         switch self {
         case .tempo: return 20...240
         case .trim303One, .trim303Two, .trim808, .trim909,

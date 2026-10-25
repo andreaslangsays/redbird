@@ -130,7 +130,7 @@ final class AlternativeEngineTests: XCTestCase {
             let mute: ParameterID = unit == .tb303One ? .s1IsMixOn : unit == .tb303Two ? .s2IsMixOn : unit == .tr808 ? .d8IsMixOn : .d9IsMixOn
             _ = k.mailbox.trySubmit(RenderCommand(kind: 1, parameter: mute.rawValue, value: 0))
             k.render(frameCount: 256, left: &l, right: &r)
-            XCTAssertTrue(l.allSatisfy { $0 == 0 }, "Unit \(unit) should be muted when isMixOn = 0")
+            XCTAssertTrue(l.dropFirst(Int((k.outputLatency * 48000).rounded())).allSatisfy { $0 == 0 }, "Unit \(unit) must mute after the exact declared output delay")
             
             // Stop
             k.mailbox.requestStop(); k.render(frameCount: 256, left: &l, right: &r)

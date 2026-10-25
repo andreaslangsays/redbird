@@ -24,6 +24,31 @@ final class NativeEffectRoutingTests: XCTestCase {
         XCTAssertTrue(try signal(power: false, masterRoute: true) == dry)
         XCTAssertNotEqual(try signal(power: true, masterRoute: true), dry)
     }
+    func testNativePCFCutoffStepAvoidsResonantImpulseAcrossSampleRates() throws {
+        for rate in [44100.0, 48000, 96000] {
+            let engine = try XCTUnwrap(redbird_engine_create(rate, 512))
+            defer { redbird_engine_destroy(engine) }
+            let frames = Int(rate * 0.6)
+            let sample = (0..<frames).map { Float(sin(2 * Double.pi * 60 * Double($0) / rate)) * 0.1 }
+            redbird_engine_load_sample(engine, 1000, sample, Int32(sample.count), rate)
+            for (address, value): (UInt32, Float) in [(0x5002, 1), (0x3020, 1), (0x5005, 0), (0x5006, 1), (0x5007, 0), (0x301b, 1), (0x3010, 1), (0x5000, 1)] {
+                redbird_engine_set_parameter(engine, address, value)
+            }
+            redbird_engine_trigger_drum(engine, 2, 1, 1, 0.5, 1, 0.5, false, 0.5)
+            var previous: Float = 0, maximumJump: Float = 0, peak: Float = 0
+            for frame in 0..<Int(rate * 0.55) {
+                if frame == Int(rate * 0.4) { redbird_engine_set_parameter(engine, 0x5005, 1) }
+                var left: Float = 0, right: Float = 0
+                redbird_engine_process_sample(engine, &left, &right)
+                peak = max(peak, abs(left))
+                if frame >= Int(rate * 0.39) { maximumJump = max(maximumJump, abs(left - previous)) }
+                previous = left
+            }
+            XCTAssertGreaterThan(peak, 0.01)
+            XCTAssertLessThan(maximumJump, 0.12, "PCF cutoff control must slew before updating resonant coefficients at \(rate)")
+        }
+    }
+
     func testSharedPCFDoesNotDuplicateSeparateSynthOutputIntoMaster() throws {
         func render(separateSynthPlaying: Bool) throws -> ([Float], [Float]) {
             let engine = try XCTUnwrap(redbird_engine_create(48000, 512))
@@ -65,9 +90,10 @@ final class NativeEffectRoutingTests: XCTestCase {
         redbird_engine_render(engine, 512, &left, &right)
         redbird_engine_all_notes_off(engine)
         redbird_engine_set_parameter(engine, 0x100a, 0)
-        for _ in 0..<500 {
+        for block in 0..<500 {
             redbird_engine_render(engine, 512, &left, &right)
-            XCTAssertTrue(left.allSatisfy { $0 == 0 })
+            let delay = block == 0 ? Int(redbird_engine_latency_frames(engine)) : 0
+            XCTAssertTrue(left.dropFirst(delay).allSatisfy { $0 == 0 })
         }
         redbird_engine_set_parameter(engine, 0x100a, 1)
         redbird_engine_render(engine, 512, &left, &right)
@@ -87,12 +113,13 @@ final class NativeEffectRoutingTests: XCTestCase {
             redbird_engine_set_parameter(e, 0x500c, 0)
             redbird_engine_set_parameter(e, 0x301d, 1)
             redbird_engine_trigger_drum(e, 2, 1, 1, 0.5, 1, 1, false, 0.5)
-            let echoFrame = Int(rate * 12)
+            let delay = Int(redbird_engine_latency_frames(e))
+            let echoFrame = Int(rate * 12) + delay
             var firstEcho: Int?
             var l = [Float](repeating: 0, count: 1024), r = l
             for offset in stride(from: 0, through: echoFrame, by: 1024) {
                 redbird_engine_render(e, 1024, &l, &r)
-                for i in l.indices where offset + i > 10 && abs(l[i]) > 0.001 {
+                for i in l.indices where offset + i > delay + 10 && abs(l[i]) > 0.001 {
                     if firstEcho == nil { firstEcho = offset + i }
                 }
             }

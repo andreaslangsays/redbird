@@ -4,6 +4,28 @@ import AVFoundation
 @testable import Redbird
 
 @MainActor final class AudioUnitEditorTests: XCTestCase {
+    func testFilterPreferencesEditOnlyTheHostedInstanceAndReadHostState() throws {
+        let unit = try RackAudioUnit(componentDescription: RackAudioUnit.componentDescription, options: [])
+        let name = "FilterPreferencesTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = SettingsStore(defaults: defaults)
+        let original = store.profile
+        unit.setParameter(.peakProtection, value: 0.27)
+        unit.setParameter(.slopeEngineJunoDCO, value: 12)
+        let view = FilterSettingsView(store: store, audioUnit: unit)
+        XCTAssertEqual(view.peakBinding.wrappedValue, 0.27)
+        XCTAssertEqual(view.slopeBinding(2).wrappedValue, 12)
+        view.peakBinding.wrappedValue = 0.8
+        view.slopeBinding(2).wrappedValue = 24
+        view.resonanceBinding(2).wrappedValue = 1.2
+        XCTAssertEqual(unit.parameterValue(.peakProtection), 0.8)
+        XCTAssertEqual(unit.parameterValue(.slopeEngineJunoDCO), 24)
+        XCTAssertEqual(unit.parameterValue(.resonanceEngineJunoDCO), 1.2)
+        XCTAssertEqual(store.profile, original)
+        unit.setParameter(.peakProtection, value: 0.63)
+        XCTAssertEqual(view.peakBinding.wrappedValue, 0.63)
+    }
     func testEditorUsesHostKernelAndPreservesAutomationAndStateAfterClosingView() throws {
         let unit = try RackAudioUnit(componentDescription: RackAudioUnit.componentDescription, options: [])
         unit.sampleURLs = DrumSampleManager.bundledURLs()

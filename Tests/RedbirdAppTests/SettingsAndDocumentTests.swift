@@ -84,17 +84,49 @@ import RedbirdCore
         }
     }
 
+    func testOldSettingsMigrateToNeutralFiltersAndMiddlePeakProtection() throws {
+        let old = try JSONSerialization.jsonObject(with: JSONEncoder().encode(SettingsProfile())) as! [String: Any]
+        let migrated = try JSONDecoder().decode(SettingsProfile.self, from: JSONSerialization.data(withJSONObject: old.filter { !["peakProtection", "synthFilterSlopes", "synthResonanceScales"].contains($0.key) }))
+        let stored = try JSONSerialization.jsonObject(with: JSONEncoder().encode(migrated)) as! [String: Any]
+        XCTAssertEqual(stored["peakProtection"] as? Double, 0.5)
+        XCTAssertEqual(stored["synthFilterSlopes"] as? [Int], Array(repeating: 24, count: 6))
+        XCTAssertEqual(stored["synthResonanceScales"] as? [Double], Array(repeating: 1, count: 6))
+    }
+
     func testSettingsSurviveReloadAndRejectCorruptProfile() throws {
         let name = "SettingsTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
         let store = SettingsStore(defaults: defaults)
+        store.profile.peakProtection = 0.72
+        store.profile.synthFilterSlopes[2] = 12
+        store.profile.synthResonanceScales[2] = 0.85
         store.profile.unitTrims[2] = 4.5
         store.profile.bassRanges[1] = .init(minimum: 0.2, maximum: 0.7)
         store.profile.midiChannel = 9
         XCTAssertEqual(SettingsStore(defaults: defaults).profile, store.profile)
         defaults.set(Data("broken".utf8), forKey: SettingsStore.storageKey)
         XCTAssertEqual(SettingsStore(defaults: defaults).profile, .init())
+    }
+    func testFilterSettingsValidateAndRepublishAfterOwnerReplacement() throws {
+        var profile = SettingsProfile()
+        profile.peakProtection = 0.7
+        profile.synthFilterSlopes[2] = 12
+        profile.synthResonanceScales[2] = 1.2
+        let engine = AudioEngine(startDevice: false, startPolling: false)
+        defer { engine.shutdown() }
+        engine.applySettings(profile)
+        try engine.reconfigure(sampleRate: 48000)
+        var parameters: [UInt32: Float] = [:]
+        while let c = engine.controller.mailbox.pop() {
+            if c.storage.kind == 1 { parameters[c.storage.parameter] = c.storage.value }
+        }
+        XCTAssertEqual(parameters[ParameterID.peakProtection.rawValue], 0.7)
+        XCTAssertEqual(parameters[ParameterID.slopeEngineJunoDCO.rawValue], 12)
+        XCTAssertEqual(parameters[ParameterID.resonanceEngineJunoDCO.rawValue], 1.2)
+        profile.peakProtection = .nan; XCTAssertFalse(profile.isValid)
+        profile.peakProtection = 0.7; profile.synthFilterSlopes[0] = 18; XCTAssertFalse(profile.isValid)
+        profile.synthFilterSlopes[0] = 24; profile.synthResonanceScales[0] = 1.6; XCTAssertFalse(profile.isValid)
     }
     func testRangeConstrainsModelAndController() {
         let engine = AudioEngine(startDevice: false, startPolling: false)

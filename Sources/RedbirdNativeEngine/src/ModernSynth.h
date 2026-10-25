@@ -43,6 +43,7 @@ public:
     int mode=0,waveform=0;
     void init(double rate){controls.sr=rate;controls.tables=&synth_tables();controls.smoothing=float(1-std::exp(-1/(rate*.005)));controls.glide=float(1-std::exp(-1/(rate*.06)));chorus_pole=float(1-std::exp(-6.28318530718*4500/rate));controls.highpass_pole=float(1-std::exp(-6.28318530718*8/rate));reset();}
     void reset(){pool.reset();legacy_token=0;chorus.fill(0);chorus_lp_l=chorus_lp_r=0;write=0;tick=0;controls.lfo=0;controls.current=common;controls.smooth_extra=extra;coefficient_controls.fill(-1);update_coefficients();}
+    void set_filter_character(float slope_mix,float resonance_scale){controls.filter_slope_mix=slope_mix;controls.resonance_scale=resonance_scale;}
     void set_extra(int i,float v){if(i>=0&&i<6){extra[i]=v;if(!any_active()){controls.smooth_extra[i]=v;update_coefficients();}}}
     float get_extra(int i)const{return i>=0&&i<6?extra[i]:0;}
     void set_common(int i,float v){if(i>=0&&i<6){common[i]=v;if(!any_active()){controls.current[i]=v;update_coefficients();}}}

@@ -84,7 +84,8 @@ final class RedbirdNativeEngineTests: XCTestCase {
         var neutral = [Float](repeating: 0, count: 4096), trimmed = neutral, right = neutral
         redbird_engine_render(a, 4096, &neutral, &right)
         redbird_engine_render(b, 4096, &trimmed, &right)
-        XCTAssertEqual(trimmed[0] / neutral[0], 1, accuracy: 0.01)
+        let onset = Int(redbird_engine_latency_frames(a))
+        XCTAssertEqual(trimmed[onset] / neutral[onset], 1, accuracy: 0.01)
         XCTAssertEqual(trimmed[3000] / neutral[3000], pow(10, 6.0 / 20), accuracy: 0.001)
         redbird_engine_reset(b)
         XCTAssertEqual(redbird_engine_get_parameter(b, 0x7002), 6)

@@ -132,7 +132,7 @@ import RedbirdCore
                                 Text("Änderungen werden dauerhaft gespeichert").foregroundStyle(.secondary)
                                 Button { panel = nil } label: { Image(systemName: "xmark") }.accessibilityLabel("Einstellungen schließen")
                             }.padding(12)
-                            ScrollView { SettingsView(store: .shared) }.frame(height: 340)
+                            ScrollView { SettingsView(store: .shared, audioUnit: engine.audioUnitHost) }.frame(height: 340)
                         }.background(RackDesign.graphite)
                     }
                 }.frame(width: 1428).modifier(RackPanelSurface()).offset(x: 24, y: RackDesignLayout.headerHeight)

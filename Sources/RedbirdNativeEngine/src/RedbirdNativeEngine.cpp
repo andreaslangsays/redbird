@@ -1,4 +1,5 @@
 #include "ModernSynth.h"
+#include "PeakProtection.h"
 #include "SynthScopeCapture.h"
 #include "RedbirdNativeEngine.h"
 #include "OriginalPCFData.h"
@@ -148,7 +149,7 @@ public:
         last_cutoff = -1.0;
     }
 
-    inline double process(double input, double cutoff, double resonance, double sample_rate) {
+    inline double process(double input, double cutoff, double resonance, double sample_rate, double slope_mix = 1) {
         bool changed=false;
         if (std::abs(cutoff - last_cutoff) > 0.5) {
             double clk = std::max(30.0, std::min(sample_rate * 0.42, cutoff));
@@ -180,7 +181,7 @@ public:
             reset();
             return 0.0;
         }
-        return y4;
+        return slope_mix >= 1 ? y4 : y2 + (y4 - y2) * slope_mix;
     }
 };
 
@@ -207,6 +208,7 @@ public:
     float accent_decay_coeff = 0.999f;
 
     DiodeLadder filter;
+    float filter_slope_mix = 1, resonance_scale = 1;
     double sample_rate = 44100.0;
     float trim_smoothing = 0.004525f;
     double glide = 0.999;
@@ -383,9 +385,9 @@ public:
             const double fraction = position - lower;
             cached_cutoff = cutoff_curve[lower] + fraction * (cutoff_curve[lower + 1] - cutoff_curve[lower]);
         }
-        double res = std::min(0.98, static_cast<double>(param_resonance) * 0.95);
+        double res = std::min(0.98, static_cast<double>(param_resonance) * resonance_scale * 0.95);
 
-        double filtered = filter.process(osc, cached_cutoff, res, sample_rate);
+        double filtered = filter.process(osc, cached_cutoff, res, sample_rate, filter_slope_mix);
         float amp = envelope * velocity;
         if (accented) {
             amp *= (1.0f + filter_envelope * param_accent * 0.5f);
@@ -632,15 +634,31 @@ public:
     double g = 0.1, k = 1.0, a1 = 1.0;
     float last_cutoff = -1.0f, last_q = -1.0f;
     double sample_rate = 44100.0;
-    float trim_smoothing = 0.004525f;
+    double cutoff_smoothing = 1.0 - std::exp(-1.0 / (44100.0 * 0.003));
+    double smoothed_cutoff = 0.0;
+    bool has_cutoff = false;
+
+    void set_sample_rate(double rate) {
+        sample_rate = rate;
+        cutoff_smoothing = 1.0 - std::exp(-1.0 / (rate * 0.003));
+        reset();
+    }
 
     void reset() {
         s1 = s2 = 0.0;
+        has_cutoff = false;
         last_cutoff = -1.0f;
         last_q = -1.0f;
     }
 
     inline float process(float input, float cutoff, float q, bool bandpass) {
+        // Smooth only the logarithmic cutoff (3 ms time constant). Resonance, modulation
+        // depth and the steady-state filter response remain unchanged.
+        const double target = std::clamp(static_cast<double>(cutoff), 0.0, 1.0);
+        if (!has_cutoff) { smoothed_cutoff = target; has_cutoff = true; }
+        else { smoothed_cutoff += cutoff_smoothing * (target - smoothed_cutoff); }
+        if (std::abs(target - smoothed_cutoff) < 1e-9) smoothed_cutoff = target;
+        cutoff = static_cast<float>(smoothed_cutoff);
         if (cutoff != last_cutoff || q != last_q) {
             double freq = std::min(sample_rate * 0.22, 60.0 * std::pow(200.0, static_cast<double>(std::max(0.0f, std::min(1.0f, cutoff)))));
             g = std::tan(M_PI * freq / sample_rate);
@@ -844,6 +862,9 @@ struct RedbirdNativeEngine {
     // Keep the existing DSP fields at their original offsets.
     redbird::SynthScopeCapture scope[2];
     redbird::WarmDistortion dist_filter[4];
+    redbird::PeakProtection peak_protection;
+    float filter_slope_target[6]{1,1,1,1,1,1}, filter_slope_mix[6]{1,1,1,1,1,1};
+    float resonance_scale_target[6]{1,1,1,1,1,1}, resonance_scale[6]{1,1,1,1,1,1};
     float engine_trim_db[6]{};
     float engine_trim_gain[6]{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
     float engine_trim_target[6]{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
@@ -875,13 +896,16 @@ RedbirdNativeEngine* redbird_engine_create(double sample_rate, int max_frames) {
     engine->drums[1].unit_id = 3; // TR-909
     engine->drums[1].engine_sample_rate = sample_rate;
 
+    engine->peak_protection.prepare(sample_rate);
     engine->compressor.init(sample_rate);
     engine->delay.init(sample_rate);
-    engine->pcf_l.sample_rate = sample_rate;
-    engine->pcf_r.sample_rate = sample_rate;
+    engine->pcf_l.set_sample_rate(sample_rate);
+    engine->pcf_r.set_sample_rate(sample_rate);
 
     return engine;
 }
+
+int redbird_engine_latency_frames(const RedbirdNativeEngine* engine) { return engine ? engine->peak_protection.latency_frames() : 0; }
 
 void redbird_engine_destroy(RedbirdNativeEngine* engine) {
     delete engine;
@@ -908,13 +932,20 @@ void redbird_engine_reset(RedbirdNativeEngine* engine) {
     engine->peak_left = 0.0f;
     engine->peak_right = 0.0f;
     engine->output_gain = 1.0f;
+    engine->peak_protection.reset();
     engine->sample_clock = 0;
 }
 
 void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id, float value) {
     if (!engine || !std::isfinite(value)) return;
 
-    if(!std::isfinite(value))return;
+    if (param_id >= 0x7030 && param_id <= 0x7035) {
+        engine->filter_slope_target[param_id - 0x7030] = value < 18 ? 0 : 1; return;
+    }
+    if (param_id >= 0x7040 && param_id <= 0x7045) {
+        engine->resonance_scale_target[param_id - 0x7040] = std::clamp(value, 0.f, 1.5f); return;
+    }
+    if (param_id == 0x7020) { engine->peak_protection.set_strength(std::clamp(value, 0.f, 1.f)); return; }
     if((param_id>=0x7100&&param_id<=0x7106)||(param_id>=0x7200&&param_id<=0x7206)){
         int unit=param_id>=0x7200?1:0, index=param_id-(unit?0x7200:0x7100);
         auto& synth=engine->synth[unit];
@@ -1097,6 +1128,9 @@ float redbird_engine_get_parameter(RedbirdNativeEngine* engine, uint32_t param_i
     if (engine && param_id >= 0x7000 && param_id <= 0x7003) return engine->units[param_id - 0x7000].trim_db;
     if (engine && param_id >= 0x7010 && param_id <= 0x7015) return engine->engine_trim_db[param_id - 0x7010];
     if (!engine) return 0.0f;
+    if (param_id == 0x7020) return engine->peak_protection.target_strength;
+    if (param_id >= 0x7030 && param_id <= 0x7035) return engine->filter_slope_target[param_id - 0x7030] ? 24 : 12;
+    if (param_id >= 0x7040 && param_id <= 0x7045) return engine->resonance_scale_target[param_id - 0x7040];
     switch (param_id) {
         // --- Synth 1 (0x1000) ---
         case 0x1000: return engine->bass[0].param_tune;
@@ -1246,6 +1280,7 @@ void redbird_engine_all_notes_off_unit(RedbirdNativeEngine* engine, int unit) {
 }
 void redbird_engine_all_notes_off(RedbirdNativeEngine* engine) {
     if (!engine) return;
+    engine->peak_protection.reset();
     engine->bass[0].reset(); engine->bass[1].reset();
     engine->drums[0].reset(); engine->drums[1].reset();
     for(auto& synth:engine->synth)synth.reset();
@@ -1373,10 +1408,17 @@ static inline void process_sample_multibus(
     const float current_pcf_cutoff = std::clamp(engine->pcf_freq +
         engine->pcf_envelope * engine->pcf_amt, 0.0f, 1.0f);
 
+    for (int i = 0; i < 6; ++i) {
+        engine->filter_slope_mix[i] += (engine->filter_slope_target[i] - engine->filter_slope_mix[i]) * engine->trim_smoothing;
+        engine->resonance_scale[i] += (engine->resonance_scale_target[i] - engine->resonance_scale[i]) * engine->trim_smoothing;
+    }
     float raw_l[4]{}, raw_r[4]{};
     for (int u = 0; u < 2; ++u) {
         auto& synth = engine->synth[u];
         auto& bass = engine->bass[u];
+        bass.filter_slope_mix = engine->filter_slope_mix[0];
+        bass.resonance_scale = engine->resonance_scale[0];
+        synth.set_filter_character(engine->filter_slope_mix[synth.mode], engine->resonance_scale[synth.mode]);
         if (synth.mode == 0) {
             raw_l[u] = raw_r[u] = bass.render_sample();
         } else {
@@ -1580,8 +1622,10 @@ static inline void process_sample_multibus(
     float out_sample_l = mix_l * master;
     float out_sample_r = mix_r * master;
 
-    float final_l = redbird::fast_tanh(out_sample_l * 0.9f);
-    float final_r = redbird::fast_tanh(out_sample_r * 0.9f);
+    out_bus_l[0] = out_sample_l; out_bus_r[0] = out_sample_r;
+    engine->peak_protection.process(out_bus_l, out_bus_r);
+    float final_l = redbird::fast_tanh(out_bus_l[0] * 0.9f);
+    float final_r = redbird::fast_tanh(out_bus_r[0] * 0.9f);
     constexpr float ceiling = 0.8912509f;
     const float peak = std::max(std::abs(final_l), std::abs(final_r));
     const float required = peak > ceiling ? (ceiling - 1.1920929e-7f) / peak : 1.0f;

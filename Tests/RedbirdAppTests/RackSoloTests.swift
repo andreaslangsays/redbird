@@ -119,7 +119,8 @@ import AppKit
             XCTAssertGreaterThan(left.map(abs).max() ?? 0, 0.0001, "\(backend)")
             engine.soloState.reset()
             engine.renderOffline(frameCount: 2048, left: &left, right: &right)
-            XCTAssertLessThan(left.map(abs).max() ?? 0, 0.000001, "\(backend)")
+            let delay = Int((engine.synthScopeSource.outputLatency * 44100).rounded())
+            XCTAssertLessThan(left.dropFirst(delay).map(abs).max() ?? 0, 0.000001, "\(backend)")
         }
     }
 

@@ -76,6 +76,7 @@ import RealtimeSupport
     }
     public override var outputBusses: AUAudioUnitBusArray { buses }
     public override var inputBusses: AUAudioUnitBusArray { inputs }
+    public override var latency: TimeInterval { Double(Int(ceil(bus.format.sampleRate * 0.003))) / bus.format.sampleRate }
     public override var canProcessInPlace: Bool { false }
     public override var virtualMIDICableCount: Int { 1 }
     public func parameterValue(_ id: ParameterID) -> Float { rt_au_load(renderer.controls, id.rawValue) }

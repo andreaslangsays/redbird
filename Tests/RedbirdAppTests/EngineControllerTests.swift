@@ -79,7 +79,7 @@ import RealtimeSupport
         engine.renderOffline(frameCount: 64, left: &l, right: &r)
         XCTAssertThrowsError(try engine.replaceSamples(urls: [:]))
         XCTAssertTrue(engine.clock.isPlaying); XCTAssertNil(engine.preparationError)
-        engine.renderOffline(frameCount: 64, left: &l, right: &r)
+        for _ in 0..<4 { engine.renderOffline(frameCount: 64, left: &l, right: &r) }
         XCTAssertGreaterThan(l.map { abs($0) }.max() ?? 0, 0)
     }
     func testReconfigurationKeepsSampleOwnershipAndUsesNewRate() throws {

@@ -159,6 +159,17 @@ public final class VUMeterState: ObservableObject {
         for i in engineIDs.indices where replacingOwner || appliedSettings?.engineTrims[i] != profile.engineTrims[i] {
             controller.setParameter(engineIDs[i], value: profile.engineTrims[i])
         }
+        if replacingOwner || appliedSettings?.peakProtection != profile.peakProtection {
+            controller.setParameter(.peakProtection, value: profile.peakProtection)
+        }
+        for i in 0..<6 {
+            if replacingOwner || appliedSettings?.synthFilterSlopes[i] != profile.synthFilterSlopes[i] {
+                controller.setParameter(ParameterID.filterSlopeIDs[i], value: Float(profile.synthFilterSlopes[i]))
+            }
+            if replacingOwner || appliedSettings?.synthResonanceScales[i] != profile.synthResonanceScales[i] {
+                controller.setParameter(ParameterID.resonanceScaleIDs[i], value: profile.synthResonanceScales[i])
+            }
+        }
         if engineTrimsSubject.value != profile.engineTrims {
             engineTrimsSubject.send(profile.engineTrims)
         }
@@ -514,7 +525,7 @@ public final class VUMeterState: ObservableObject {
         let currentBar = (t.step / 16) + 1
         if clock.songBar != currentBar { clock.songBar = currentBar }
         let frame=playbackTimeline.update(t,now:mach_absolute_time(),ticksPerSecond:HostClock.ticksPerSecond,
-            outputLatency:presentationLatency,transportPlaying:clock.isPlaying)
+            outputLatency:presentationLatency + kernel.outputLatency,transportPlaying:clock.isPlaying)
         for unit in 0..<4 { playbackIndicators[unit].update(position:frame.positions[unit],playing:frame.isPlaying,beatPosition:unit < 2 ? frame.synthBeatPositions[unit] : 0) }
         pollCount+=1
         guard pollCount%2 == 0 else { return }

@@ -40,6 +40,7 @@ struct SynthVoiceControls {
     double sr=44100,lfo=0,base_cutoff=30;
     int mode=0;
     float smoothing=.004f,glide=.001f,highpass_pole=0;
+    float filter_slope_mix=1, resonance_scale=1;
     float attack_coeff=.01f,decay_coeff=.001f,release_coeff=.001f,env_coeff=.001f;
     std::array<float,6> current{},smooth_extra{};
 };
@@ -62,7 +63,7 @@ struct ModernSynthVoice {
     void advance(int oscillator,double increment){phase[oscillator]+=increment;if(phase[oscillator]>=1)phase[oscillator]-=1;}
     float sine(double p) const {return tables->lookup(0,0,p);}
     static float saturate(float v,float drive){return v/(1+std::abs(v)*drive);}
-    float run_ladder(std::array<float,4>& st,float source,float drive,float res) {
+    float run_ladder(std::array<float,4>& st,float source,float drive,float res,float slope_mix) {
         // Trapezoidal integrators; solve the linear four-stage feedback path
         // before the bounded input nonlinearity. A compact approximation, not
         // an iterative transistor/OTA circuit solver.
@@ -70,8 +71,10 @@ struct ModernSynthVoice {
         const float comp=1.f+.45f*feedback;
         float input=source*comp*feedback_gain-memory;
         input=saturate(input,drive);
-        for(auto& state:st){const float delta=(input-state)*pole;input=state+delta;state=input+delta;if(std::abs(state)<1e-20f)state=0;}
-        return input*(1.f+.25f*res);
+        float second=0; int stage_index=0;
+        for(auto& state:st){const float delta=(input-state)*pole;input=state+delta;state=input+delta;if(std::abs(state)<1e-20f)state=0;if (++stage_index==2) second=input;}
+        const float filtered=slope_mix>=1?input:second+(input-second)*slope_mix;
+        return filtered*(1.f+.25f*res);
     }
 
     void note_on(int n,float v,bool accent,bool legato,const SynthVoiceControls& c) {
@@ -96,16 +99,17 @@ struct ModernSynthVoice {
         const auto smoothing=c.smoothing,glide=c.glide,highpass_pole=c.highpass_pole;
         const auto attack_coeff=c.attack_coeff,decay_coeff=c.decay_coeff,release_coeff=c.release_coeff,env_coeff=c.env_coeff;
         tables=c.tables;
+        const float resonance=std::min(1.f,current[2]*c.resonance_scale);
         if(tune_changed)target_frequency=std::min(sr*.2,440*std::exp2((note-69+(current[0]-.5f)*24)/12.0));
         if((tick++&7)==0){
             double cutoff=base_cutoff*std::exp2(filter_env*current[3]*5.2);
             cutoff=std::clamp(cutoff,25.0,sr*.40);
-            if(std::abs(cutoff-cached_cutoff)>.01||std::abs(current[2]-cached_resonance)>1e-5f){
-              cached_cutoff=cutoff;cached_resonance=current[2];
+            if(std::abs(cutoff-cached_cutoff)>.01||std::abs(resonance-cached_resonance)>1e-5f){
+              cached_cutoff=cutoff;cached_resonance=resonance;
               const double a=3.141592653589793*cutoff/sr,a2=a*a;
               const double t=a*(135135.0+a2*(-17325.0+a2*(378.0-a2)))/
                   (135135.0+a2*(-62370.0+a2*(3150.0-28.0*a2)));
-              pole=float(t/(1.0+t));feedback=current[2]*(mode==1?3.8f:mode==2?3.9f:3.65f);
+              pole=float(t/(1.0+t));feedback=resonance*(mode==1?3.8f:mode==2?3.9f:3.65f);
               const float g2=pole*pole;feedback_gain=1.f/(1.f+feedback*g2*g2);
               const float memory_scale=(1.f-pole)*feedback*feedback_gain;
               analog_memory_gain={memory_scale*g2*pole,memory_scale*g2,memory_scale*pole,memory_scale};
@@ -171,8 +175,8 @@ struct ModernSynthVoice {
             osc=(osc+spread*1.15f*sine(phase[1]))/(1.f+spread*.55f);
         }
         const float drive=mode==1?.45f:mode==2?.18f:.28f;
-        float input=run_ladder(filter,osc*(mode==1?1.25f:1.f),drive,current[2]);
-        if(mode==3)stereo=run_ladder(side_filter,stereo,drive,current[2]);
+        float input=run_ladder(filter,osc*(mode==1?1.25f:1.f),drive,resonance,c.filter_slope_mix);
+        if(mode==3)stereo=run_ladder(side_filter,stereo,drive,resonance,c.filter_slope_mix);
         const float voice_level=current[5]*(.9f+current[5]);
         float out=input*envelope*velocity*voice_level;
 

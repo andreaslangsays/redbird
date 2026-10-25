@@ -3,6 +3,7 @@ import RedbirdCore
 
 @MainActor struct SettingsView: View {
     @ObservedObject var store: SettingsStore
+    var audioUnit: RackAudioUnit? = nil
     private let units = ["Acid Bass · 1", "Acid Bass · 2", "Drum 1", "Drum 2"]
     private let controls = ["Tune", "Cutoff", "Resonance", "Env Mod", "Decay", "Accent"]
     var body: some View {
@@ -62,6 +63,8 @@ import RedbirdCore
                 Button("Volle Reglerbereiche") { store.profile.bassRanges = SettingsProfile().bassRanges }
                 Spacer()
             }.padding(24).tabItem { Label("Acid Bass", systemImage: "dial.low") }
+            FilterSettingsView(store: store, audioUnit: audioUnit)
+                .tabItem { Label("Klang & Filter", systemImage: "waveform.path") }
             MIDISettingsView(store: store, manager: .shared)
                 .tabItem { Label("MIDI", systemImage: "pianokeys") }
         }.frame(width: 760, height: 590)

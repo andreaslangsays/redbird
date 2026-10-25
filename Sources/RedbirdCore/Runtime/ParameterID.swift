@@ -123,12 +123,25 @@ public enum ParameterID: UInt32, CaseIterable {
     case s1Engine, s1Attack, s1Release, s1Sustain, s1Shape, s1Spread, s1Motion
     case s2Engine, s2Attack, s2Release, s2Sustain, s2Shape, s2Spread, s2Motion
     case trimEngine303, trimEngineMini3, trimEngineJunoDCO, trimEngineSupersaw, trimEngineFM2, trimEngineWavetable
+    case peakProtection
+    case slopeEngine303, slopeEngineMini3, slopeEngineJunoDCO, slopeEngineSupersaw, slopeEngineFM2, slopeEngineWavetable
+    case resonanceEngine303, resonanceEngineMini3, resonanceEngineJunoDCO, resonanceEngineSupersaw, resonanceEngineFM2, resonanceEngineWavetable
+    public static let filterSlopeIDs: [ParameterID] = [.slopeEngine303, .slopeEngineMini3, .slopeEngineJunoDCO, .slopeEngineSupersaw, .slopeEngineFM2, .slopeEngineWavetable]
+    public static let resonanceScaleIDs: [ParameterID] = [.resonanceEngine303, .resonanceEngineMini3, .resonanceEngineJunoDCO, .resonanceEngineSupersaw, .resonanceEngineFM2, .resonanceEngineWavetable]
+    public var globalSoundAddress: UInt32? {
+        if self == .peakProtection { return 0x7020 }
+        if let index = Self.filterSlopeIDs.firstIndex(of: self) { return 0x7030 + UInt32(index) }
+        if let index = Self.resonanceScaleIDs.firstIndex(of: self) { return 0x7040 + UInt32(index) }
+        return nil
+    }
     public static let engineTrimIDs: [ParameterID] = [
         .trimEngine303, .trimEngineMini3, .trimEngineJunoDCO,
         .trimEngineSupersaw, .trimEngineFM2, .trimEngineWavetable
     ]
     public func validated(_ value: Float) -> Float? {
         guard value.isFinite else { return nil }
+        if Self.filterSlopeIDs.contains(self) { return value < 18 ? 12 : 24 }
+        if Self.resonanceScaleIDs.contains(self) { return max(0, min(1.5, value)) }
         switch self {
         case .trim303One, .trim303Two, .trim808, .trim909,
              .trimEngine303, .trimEngineMini3, .trimEngineJunoDCO,

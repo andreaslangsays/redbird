@@ -21,6 +21,7 @@ private struct CxxPendingFlam {
 /// Original assets/data are distinguished from modern DSP approximations in the handover.
 final class CxxDirectAdapter {
     private let engine: OpaquePointer
+    var latencyFrames: Int { Int(redbird_engine_latency_frames(engine)) }
     private let sampleRate: Double
     private var synthClock = SynthPatternClock()
     private let synthScheduler = SynthPatternScheduler()
@@ -98,6 +99,7 @@ final class CxxDirectAdapter {
     private(set) var compMask: UInt64 = 0
     
     func setParameter(_ id: ParameterID, value: Float) {
+        if let address = id.globalSoundAddress { redbird_engine_set_parameter(engine, address, value); return }
         if id == .s1Engine || id == .s2Engine {
             guard value.isFinite else { return }
             let unit = id == .s1Engine ? 0 : 1

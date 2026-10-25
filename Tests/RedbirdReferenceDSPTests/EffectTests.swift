@@ -52,6 +52,70 @@ final class EffectTests: XCTestCase {
             XCTAssertLessThan(energy(upper) / energy(1000), 0.65, "rate \(rate)")
         }
     }
+    func testPCFCutoffJumpDoesNotDumpStoredResonanceIntoOneSample() {
+        // Measured unsmoothed baseline for this exact input and cutoff step.
+        // Require at least 80% less peak sample discontinuity, not reduced Q.
+        for (rate, unsmoothedJump): (Double, Float) in [(44100, 1.1699301), (48000, 1.1699779), (96000, 0.8488532)] {
+            var filter = PatternFilter(sampleRate: rate)
+            var previous: Float = 0
+            var maximumJump: Float = 0
+            for i in 0..<Int(rate * 0.55) {
+                let cutoff: Float = i < Int(rate * 0.4) ? 0 : 1
+                let input = Float(sin(2 * Double.pi * 60 * Double(i) / rate)) * 0.1
+                let output = filter.process(input, cutoff: cutoff, q: 1, bandpass: false)
+                if i > Int(rate * 0.39) { maximumJump = max(maximumJump, abs(output - previous)) }
+                XCTAssertTrue(output.isFinite)
+                previous = output
+            }
+            XCTAssertLessThan(maximumJump, unsmoothedJump * 0.2, "Cutoff jumps must not turn stored low-frequency resonance into a broadband impulse at \(rate) Hz")
+        }
+    }
+
+    func testPCFCutoffAutomationIsBoundedInBothModesAndDirections() {
+        for rate in [44100.0, 48000, 96000] {
+            for bandpass in [false, true] {
+                for upward in [false, true] {
+                    var filter = PatternFilter(sampleRate: rate)
+                    var previous: Float = 0, jump: Float = 0
+                    for frame in 0..<Int(rate * 0.55) {
+                        let low = frame < Int(rate * 0.4) ? upward : !upward
+                        let output = filter.process(Float(sin(2 * Double.pi * 60 * Double(frame) / rate)) * 0.1,
+                                                    cutoff: low ? 0 : 1, q: 1, bandpass: bandpass)
+                        XCTAssertTrue(output.isFinite)
+                        if frame >= Int(rate * 0.39) { jump = max(jump, abs(output - previous)) }
+                        previous = output
+                    }
+                    XCTAssertLessThan(jump, 0.25, "rate=\(rate), BP=\(bandpass), upward=\(upward)")
+                }
+            }
+        }
+    }
+
+    func testPCFSmoothingPreservesSteadyResonanceAndResetStartsAtRequestedCutoff() {
+        for rate in [44100.0, 48000, 96000] {
+            let hz = 440.0
+            let cutoff = Float(log(hz / 60) / log(200))
+            let q: Float = 0.75
+            var filter = PatternFilter(sampleRate: rate)
+            var squares = 0.0
+            var count = 0
+            for frame in 0..<Int(rate) {
+                let input = Float(sin(2 * Double.pi * hz * Double(frame) / rate)) * 0.02
+                let output = filter.process(input, cutoff: cutoff, q: q, bandpass: false)
+                if frame >= Int(rate / 2) { squares += Double(output) * Double(output); count += 1 }
+            }
+            // At cutoff, the TPT lowpass gain is Q = 1 / damping.
+            let expectedGain = 0.707 + Double(q) * 12
+            XCTAssertEqual(sqrt(squares / Double(count)) / (0.02 / sqrt(2)), expectedGain, accuracy: 0.01)
+            filter.reset()
+            var fresh = PatternFilter(sampleRate: rate)
+            for _ in 0..<100 {
+                XCTAssertEqual(filter.process(0.1, cutoff: 0.8, q: q, bandpass: false),
+                               fresh.process(0.1, cutoff: 0.8, q: q, bandpass: false))
+            }
+        }
+    }
+
     func testPCFUsesOriginalVariableLengthsAndEncodedCells() {
         XCTAssertEqual(OriginalPCFPatterns.periods.count, 55)
         XCTAssertTrue(OriginalPCFPatterns.periods.contains { $0 != 16 })

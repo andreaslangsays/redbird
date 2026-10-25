@@ -135,6 +135,7 @@ public final class RenderKernel {
         return copied
     }
 
+    public var outputLatency: TimeInterval { cxxAdapter.map { Double($0.latencyFrames) / sampleRate } ?? 0 }
     public var preparedSampleRate: Double { sampleRate }
     public var telemetry: EngineTelemetry? {
         var value = RTTelemetry()
@@ -273,6 +274,8 @@ public final class RenderKernel {
             return
         }
         switch id {
+        case .peakProtection, .slopeEngine303, .slopeEngineMini3, .slopeEngineJunoDCO, .slopeEngineSupersaw, .slopeEngineFM2, .slopeEngineWavetable,
+             .resonanceEngine303, .resonanceEngineMini3, .resonanceEngineJunoDCO, .resonanceEngineSupersaw, .resonanceEngineFM2, .resonanceEngineWavetable: break // Native production controls.
         case .s1Tune: synth1.tune = v
         case .s1Cutoff: synth1.cutoff = v
         case .s1Resonance: synth1.resonance = v

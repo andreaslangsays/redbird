@@ -30,12 +30,17 @@ final class AudioUnitRenderTests: XCTestCase {
         var e = AURenderEvent(); e.MIDI.eventType = .MIDI; e.MIDI.eventSampleTime = at; e.MIDI.length = 3
         e.MIDI.data = (status, note, velocity); return e
     }
+    func testNativeLookaheadLatencyIsReportedToHost() throws {
+        let au = try unit(); defer { au.deallocateRenderResources() }
+        XCTAssertEqual(au.latency, Double(ceil(44100 * 0.003)) / 44100, accuracy: 1e-9)
+    }
     func testMIDIStartsAtHostSampleOffsetAndInstancesStayIndependent() throws {
         let a = try unit(), b = try unit(); defer { a.deallocateRenderResources(); b.deallocateRenderResources() }
         var event = midi()
         let audio = withUnsafePointer(to: &event) { render(a, event: $0) }
-        XCTAssertTrue(audio.prefix(64).allSatisfy { $0 == 0 })
-        XCTAssertGreaterThan(audio.dropFirst(64).map { abs($0) }.max() ?? 0, 0.0001)
+        let onset = 64 + Int((a.latency * 44100).rounded())
+        XCTAssertTrue(audio.prefix(onset).allSatisfy { $0 == 0 })
+        XCTAssertGreaterThan(audio.dropFirst(onset).map { abs($0) }.max() ?? 0, 0.0001)
         XCTAssertTrue(render(b).allSatisfy { $0 == 0 })
     }
     func testAllStableParametersAreExposedAndAutomationMutesAtOffset() throws {
@@ -47,16 +52,30 @@ final class AudioUnitRenderTests: XCTestCase {
         p.parameter.eventSampleTime = 320; p.parameter.parameterAddress = ParameterID.fxMasterVolume.audioUnitAddress; p.parameter.value = 0
         let audio = withUnsafePointer(to: &p) { render(au, sampleTime: 256, event: $0) }
         XCTAssertGreaterThan(audio.prefix(64).map { abs($0) }.max() ?? 0, 0.0001)
-        XCTAssertTrue(audio.dropFirst(64).allSatisfy { $0 == 0 })
+        XCTAssertTrue(audio.dropFirst(64 + Int((au.latency * 44100).rounded())).allSatisfy { $0 == 0 })
     }
     func testFullStateRoundTripsWithoutOpeningView() throws {
         let au = try unit(), other = try unit(); defer { au.deallocateRenderResources(); other.deallocateRenderResources() }
+        au.setParameter(.peakProtection, value: 0.8)
+        au.setParameter(.slopeEngineJunoDCO, value: 12)
+        au.setParameter(.resonanceEngineJunoDCO, value: 1.3)
         au.parameterTree?.parameter(withAddress: ParameterID.s1Cutoff.audioUnitAddress)?.value = 0.23
         XCTAssertEqual(au.parameterValue(.s1Cutoff), 0.23, accuracy: 0.001)
         let state = try XCTUnwrap(au.fullStateForDocument)
         other.fullState = state
         XCTAssertEqual(other.parameterTree?.parameter(withAddress: ParameterID.s1Cutoff.audioUnitAddress)?.value ?? -1, 0.23, accuracy: 0.001)
+        XCTAssertEqual(other.parameterValue(.peakProtection), 0.8)
+        XCTAssertEqual(other.parameterValue(.slopeEngineJunoDCO), 12)
+        XCTAssertEqual(other.parameterValue(.resonanceEngineJunoDCO), 1.3)
         XCTAssertNotNil(state["rackSong"] as? Data)
+        var oldState = state
+        var values = try XCTUnwrap(state["auParameters"] as? [String: Float])
+        for id in [ParameterID.peakProtection] + ParameterID.filterSlopeIDs + ParameterID.resonanceScaleIDs { values.removeValue(forKey: String(id.audioUnitAddress)) }
+        oldState["auParameters"] = values
+        other.fullState = oldState
+        XCTAssertEqual(other.parameterValue(.peakProtection), 0.5)
+        XCTAssertEqual(other.parameterValue(.slopeEngineJunoDCO), 24)
+        XCTAssertEqual(other.parameterValue(.resonanceEngineJunoDCO), 1)
     }
     func testLinkedEventsSustainAndPanicRespectOffsets() throws {
         let au = try unit(); defer { au.deallocateRenderResources() }
@@ -69,10 +88,12 @@ final class AudioUnitRenderTests: XCTestCase {
         events[3] = midi(0xb0, note: 120, velocity: 0, at: 128)
         events[4] = midi(at: 1000) // future event must not begin inside this block
         for i in 0..<4 { events[i].head.next = events.advanced(by: i+1) }
-        let audio = render(au, event: UnsafePointer(events))
-        XCTAssertGreaterThan(audio[70..<128].map { abs($0) }.max() ?? 0, 0.0001)
-        XCTAssertEqual(audio.dropFirst(128).map(abs).max() ?? 0, 0)
-        XCTAssertEqual(render(au, sampleTime: 256).map(abs).max() ?? 0, 0)
+        let audio = render(au, frames: 512, event: UnsafePointer(events))
+        let delay = Int((au.latency * 44100).rounded())
+        XCTAssertTrue(audio.prefix(delay).allSatisfy { $0 == 0 })
+        XCTAssertGreaterThan(audio[(70 + delay)..<(128 + delay)].map { abs($0) }.max() ?? 0, 0.0001)
+        XCTAssertEqual(audio.dropFirst(128 + delay).map(abs).max() ?? 0, 0)
+        XCTAssertEqual(render(au, sampleTime: 512).map(abs).max() ?? 0, 0)
     }
     func testHostTransportAndTempoDriveSequencerAndStopVoices() throws {
         let au = try unit(); au.deallocateRenderResources()

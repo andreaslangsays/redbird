@@ -78,9 +78,22 @@ public struct PatternFilter {
     private let sampleRate: Double
     private var s1: Double = 0, s2: Double = 0, g: Double = 0.1, k: Double = 1, a1: Double = 1
     private var lastCutoff: Float = -1, lastQ: Float = -1
-    public init(sampleRate: Double) { self.sampleRate = sampleRate }
-    public mutating func reset() { s1=0; s2=0 }
+    private let cutoffSmoothing: Double
+    private var smoothedCutoff: Double = 0
+    private var hasCutoff = false
+    public init(sampleRate: Double) {
+        self.sampleRate = sampleRate
+        cutoffSmoothing = 1 - exp(-1 / (sampleRate * 0.003))
+    }
+    public mutating func reset() { s1=0; s2=0; hasCutoff=false; lastCutoff = -1; lastQ = -1 }
     @inline(__always) public mutating func process(_ input: Float, cutoff: Float, q: Float, bandpass: Bool) -> Float {
+        // A 3 ms time constant in logarithmic frequency prevents pattern steps
+        // from dumping stored resonance into an impulse. Keep Q and depth intact.
+        let target = Double(max(0, min(1, cutoff)))
+        if !hasCutoff { smoothedCutoff=target; hasCutoff=true }
+        else { smoothedCutoff += cutoffSmoothing * (target - smoothedCutoff) }
+        if abs(target - smoothedCutoff) < 1e-9 { smoothedCutoff=target }
+        let cutoff = Float(smoothedCutoff)
         if cutoff != lastCutoff || q != lastQ {
             let frequency = min(sampleRate*0.22,60*pow(200,Double(max(0,min(1,cutoff)))))
             g=tan(.pi*frequency/sampleRate); k=1/(0.707+Double(max(0,min(1,q)))*12)
