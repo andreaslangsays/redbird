@@ -109,10 +109,7 @@ struct CompactStepPagePicker: View {
     @State private var followTrigger: Int = 0
     @State private var noteHeight: CGFloat = 10
     @ObservedObject private var clipboard=PatternEditorClipboard.shared
-    @State private var dragStep:Int?
-    @State private var resizing=false
-    @State private var original:TB303Step?
-    @State private var moved=false
+    @State private var editor = StepPianoRollEditorState()
     init(state:TB303State,playback:PlaybackIndicator,audition:@escaping(Int)->Void,columnWidth:CGFloat=45,bpm:Double=120,editorHeight:CGFloat=RackDesignLayout.pianoHeight,onClose:(()->Void)?=nil){
         self.state=state;self.playback=playback;self.audition=audition
         self.columnWidth=columnWidth
@@ -155,8 +152,8 @@ struct CompactStepPagePicker: View {
                 .help("Tastenhöhe und sichtbare Oktavenanzahl anpassen")
                 SynthPatternLengthControls(state: state, bpm: bpm)
                 RackPopupMenu("Zoom", width:85, items:[CGFloat(1),1.5,2].map { level in RackPopupItem("\(Int(level*100)) %") { zoom=level } })
-                Button("Kopieren"){clipboard.bass=state.currentPattern};Button("Einfügen"){if let p=clipboard.bass{state.currentPattern=p}}.disabled(clipboard.bass == nil)
-                Button("Leeren"){state.clearCurrentPattern()}
+                Button("Kopieren"){clipboard.bass=state.currentPattern};Button("Einfügen"){if let p=clipboard.bass{editor.reset();state.currentPattern=p}}.disabled(clipboard.bass == nil)
+                Text("⌘⌫ Löschen").font(.system(size: 10))
                 if let onClose {Button(action:onClose){Image(systemName:"chevron.up")}.accessibilityLabel("Piano Roll schließen")}
             }.buttonStyle(RackButtonStyle(compact:true)).font(.system(size:11)).padding(.horizontal,10).frame(height:28).background(RackDesign.graphite)
             ScrollViewReader { horizProxy in
@@ -192,12 +189,17 @@ struct CompactStepPagePicker: View {
                         flagRow("Accent",slide:false);flagRow("Slide",slide:true)
                     }
                 }
+                .background(PianoRollScrollObserver(onScroll: {
+                    followPlayhead = false
+                    editor.cancel()
+                }, onOffset: { _ in }, onViewportChange: { editor.cancel() }))
                 .simultaneousGesture(DragGesture(minimumDistance: 3).onChanged { _ in followPlayhead = false })
                 .onReceive(playback.$step) { step in
                     guard followPlayhead, playback.isPlaying, playback.pattern == state.activePatternIndex else { return }
                     let page = step / 16
                     if lastFollowPage != page {
                         lastFollowPage = page
+                        editor.cancel()
                         horizProxy.scrollTo("piano_step_\(page * 16)", anchor: .leading)
                     }
                 }
@@ -205,11 +207,16 @@ struct CompactStepPagePicker: View {
                     guard followPlayhead else { return }
                     let page = playback.step / 16
                     lastFollowPage = page
+                    editor.cancel()
                     horizProxy.scrollTo("piano_step_\(page * 16)", anchor: .leading)
                 }
             }
         }.padding(.vertical,3).frame(height:editorHeight).background(Color(white:0.08)).foregroundColor(.white)
-            .help("Klick: Note setzen/löschen · Ziehen: Tonhöhe · rechter Notenrand: Gate · Klaviatur: vorhören")
+            .onChange(of: state.activePatternIndex) { _ in editor.reset() }
+            .onChange(of: state.currentPattern) { _ in editor.cancel() }
+            .onChange(of: zoom) { _ in editor.cancel() }
+            .onChange(of: noteHeight) { _ in editor.cancel() }
+            .help("Leer: Klick setzt, Ziehen zeichnet Gate · Note: Ziehen verschiebt · Rechter Rand: Gate · Accent: Anschlag · ⌘⌫: Auswahl löschen · Esc: Abbrechen")
     }
     private func flagRow(_ title:String,slide:Bool)->some View {
         HStack(spacing:0){Text(title).font(.system(size:9)).frame(width:62)
@@ -230,29 +237,32 @@ struct CompactStepPagePicker: View {
             for i in 0..<64 {
                 context.stroke(Path(CGRect(x:CGFloat(i)*col,y:0,width:col,height:size.height)),with:.color(Color.white.opacity(i%16==0 ? 0.5:i%4==0 ? 0.25:0.08)),lineWidth:0.5)
                 if i>=state.currentPattern.stepCount{context.fill(Path(CGRect(x:CGFloat(i)*col,y:0,width:col,height:size.height)),with:.color(.black.opacity(0.55)));continue}
-                let s=state.currentPattern.steps[i]
+                let s=(editor.preview ?? state.currentPattern).steps[i]
                 if !s.isRest {
                     let rect=CGRect(x:CGFloat(i)*col+1,y:CGFloat(60-s.midiNoteNumber)*noteHeight+2,width:max(5,col*CGFloat(s.isSlide ? 1:s.gateFraction)-2),height:max(4, noteHeight - 4))
                     let palette:[Color] = [Color(red:0.87,green:0.36,blue:0.33),Color(red:0.89,green:0.63,blue:0.28),Color(red:0.76,green:0.72,blue:0.25),Color(red:0.4,green:0.74,blue:0.36),Color(red:0.27,green:0.72,blue:0.56),Color(red:0.3,green:0.64,blue:0.79),Color(red:0.77,green:0.38,blue:0.64)]
                     context.fill(Path(rect),with:.color(palette[s.midiNoteNumber%palette.count]))
+                    if editor.selectedStep == i { context.stroke(Path(rect), with: .color(.white), lineWidth: 1.2) }
                     context.stroke(Path(CGRect(x:rect.maxX-3,y:rect.minY+1,width:1,height:max(2, noteHeight - 2))),with:.color(.black.opacity(0.5)),lineWidth:1)
                 }
             }
-        }.gesture(DragGesture(minimumDistance:0).onChanged{g in
-            if dragStep == nil {
-                let i=Int(g.startLocation.x/col);guard (0..<state.currentPattern.stepCount).contains(i) else{return}
-                dragStep=i;original=state.currentPattern.steps[i];moved=false
-                let s=original!,midi=60-Int(g.startLocation.y/noteHeight)
-                resizing = !s.isSlide && !s.isRest && s.midiNoteNumber == midi && abs(g.startLocation.x-(CGFloat(i)*col+col*CGFloat(s.gateFraction)))<6
-                if s.isRest || s.midiNoteNumber != midi {state.editPianoStep(i,midiNote:max(24,min(60,midi)));moved=true}
-            }
-            guard let i=dragStep else{return}
-            if resizing {state.editPianoStep(i,gate:Float(max(0.05,min(1,(g.location.x-CGFloat(i)*col)/col))));moved=true}
-            else if abs(g.translation.height)>3 {state.editPianoStep(i,midiNote:max(24,min(60,60-Int(g.location.y/noteHeight))));moved=true}
-        }.onEnded{_ in
-            if let i=dragStep,!moved,let original{state.editPianoStep(i,rest:!original.isRest)}
-            dragStep=nil;original=nil
-        }).accessibilityLabel("Piano Roll: 64 Steps, Tonbereich C1 bis C4")
+        }
+        .overlay {
+            PianoRollInputSurface(onBegin: { point, _ in
+                editor.begin(at: point, pattern: state.currentPattern, patternIndex: state.activePatternIndex, columnWidth: col, noteHeight: noteHeight)
+                editor.update(at: point, patternIndex: state.activePatternIndex, columnWidth: col, noteHeight: noteHeight)
+            }, onDrag: { point in
+                editor.update(at: point, patternIndex: state.activePatternIndex, columnWidth: col, noteHeight: noteHeight)
+            }, onEnd: { point in
+                if let pattern = editor.end(at: point, patternIndex: state.activePatternIndex, columnWidth: col, noteHeight: noteHeight, currentPattern: state.currentPattern), pattern != state.currentPattern {
+                    state.currentPattern = pattern
+                    if let index = editor.selectedStep { audition(pattern.steps[index].midiNoteNumber) }
+                }
+            }, onCancel: { editor.cancel() }, onDelete: {
+                if let index = editor.selectedStep { state.editPianoStep(index, rest: true); editor.reset() }
+            })
+        }
+        .accessibilityLabel("Piano Roll: 64 Steps, Tonbereich C1 bis C4; Anschlag über Accent")
     }
 }
 

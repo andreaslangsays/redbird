@@ -75,59 +75,6 @@ private func freeBlackKey(_ midi: Int) -> Bool {
     [1, 3, 6, 8, 10].contains(midi % 12)
 }
 
-/// AppKit reports live wheel/trackpad scrolling separately from programmatic scrollTo.
-@MainActor private struct ManualTimelineScrollObserver: NSViewRepresentable {
-    let onScroll: () -> Void
-    let onOffset: (CGFloat) -> Void
-    let onViewportChange: () -> Void
-    func makeNSView(context: Context) -> ScrollObservationView {
-        let view = ScrollObservationView()
-        view.onScroll = onScroll
-        view.onOffset = onOffset
-        view.onViewportChange = onViewportChange
-        return view
-    }
-    func updateNSView(_ view: ScrollObservationView, context: Context) { view.onScroll = onScroll; view.onOffset = onOffset; view.onViewportChange = onViewportChange }
-
-    final class ScrollObservationView: NSView {
-        var onScroll: (() -> Void)?
-        var onOffset: ((CGFloat) -> Void)?
-        var onViewportChange: (() -> Void)?
-        private var offsetToken: NSObjectProtocol?
-        private var token: NSObjectProtocol?
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let token { NotificationCenter.default.removeObserver(token) }
-            token = nil
-            if let offsetToken { NotificationCenter.default.removeObserver(offsetToken) }
-            offsetToken = nil
-            guard window != nil else { return }
-            offsetToken = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: nil, queue: .main) { [weak self] notification in
-                guard let self, let clip = notification.object as? NSClipView,
-                      let scroll = clip.superview as? NSScrollView, self.ownsTimeline(scroll) else { return }
-                self.onViewportChange?()
-                if (scroll.documentView?.frame.width ?? 0) > scroll.contentView.bounds.width + 1 { self.onOffset?(clip.bounds.origin.x) }
-            }
-            token = NotificationCenter.default.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: nil, queue: .main) { [weak self] notification in
-                guard let self, let scroll = notification.object as? NSScrollView, self.ownsTimeline(scroll) else { return }
-                self.onScroll?()
-            }
-        }
-        private func ownsTimeline(_ scroll: NSScrollView) -> Bool {
-            guard let window, scroll.window === window,
-                  ((scroll.documentView?.frame.width ?? 0) > scroll.contentView.bounds.width + 1 ||
-                   (scroll.documentView?.frame.height ?? 0) > scroll.contentView.bounds.height + 1) else { return false }
-            let timelineFrame = scroll.convert(scroll.bounds, to: nil)
-            return convert(visibleRect, to: nil).intersects(timelineFrame)
-
-        }
-        deinit {
-            if let token { NotificationCenter.default.removeObserver(token) }
-            if let offsetToken { NotificationCenter.default.removeObserver(offsetToken) }
-        }
-    }
-}
-
 @MainActor struct SynthPatternEditorHost: View {
     let engine: AudioEngine
     let state: TB303State
@@ -159,7 +106,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
     var body: some View {
         let _ = observer
         Group {
-        if state.editingEngineKind == .tb303 && state.currentPattern.mode == .pattern {
+        if state.editingEngineKind == .tb303 && state.currentPattern.mode == .pattern && state.currentPattern.freeNotes == nil {
             PianoRollEditor(
                 state: state,
                 playback: playback,
@@ -296,15 +243,15 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                                         }.id(page)
                                     }
                                 }
-                                .background(ManualTimelineScrollObserver(onScroll: {
+                                .background(PianoRollScrollObserver(onScroll: {
                                     followPlayhead = false
                                     followsRecording = false
-                                    editor.cancelGesture()
+                                    editor.cancelGesture(untilRelease: false)
                                 }, onOffset: { offset in
                                     DispatchQueue.main.async {
                                         horizontalOffset = offset
                                     }
-                                }, onViewportChange: { editor.cancelGesture() }))
+                                }, onViewportChange: { editor.cancelGesture(untilRelease: false) }))
                             }
                             .simultaneousGesture(DragGesture(minimumDistance: 3).onChanged { _ in followPlayhead = false; followsRecording = false })
                             .onReceive(playback.$beatPosition) { beat in
@@ -317,7 +264,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                                 let page = min(pageCount - 1, max(0, Int(beat / max(0.01, stepBeats)) / 16))
                                 if lastFollowPage != page {
                                     lastFollowPage = page
-                                    editor.cancelGesture()
+                                    editor.cancelGesture(untilRelease: false)
                                     horizontal.scrollTo(page, anchor: .trailing)
                                 }
                             }
@@ -325,7 +272,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                                 guard followPlayhead else { return }
                                 let page = min(pageCount - 1, max(0, Int(playback.beatPosition / max(0.01, stepBeats)) / 16))
                                 lastFollowPage = page
-                                editor.cancelGesture()
+                                editor.cancelGesture(untilRelease: false)
                                 horizontal.scrollTo(page, anchor: .trailing)
                             }
                             .onChange(of: isRecording) { recording in
@@ -353,14 +300,14 @@ private func freeBlackKey(_ midi: Int) -> Bool {
             refreshNoteIndex(slot: state.selectedBank * 8 + pattern)
         }
         .onChange(of: state.activePatternIndex) { _ in editor.resetForPatternChange() }
-        .onChange(of: zoom) { _ in editor.cancelGesture() }
-        .onChange(of: noteHeight) { _ in editor.cancelGesture() }
-        .onChange(of: state.snap) { _ in editor.cancelGesture() }
+        .onChange(of: zoom) { _ in editor.cancelGesture(untilRelease: false) }
+        .onChange(of: noteHeight) { _ in editor.cancelGesture(untilRelease: false) }
+        .onChange(of: state.snap) { _ in editor.cancelGesture(untilRelease: false) }
         .padding(.vertical, 3)
         .frame(height: editorHeight)
         .background(Color(white: 0.08))
         .foregroundColor(.white)
-        .help("Zeichnen: Klick setzt eine Note · Auswählen/Verschieben: Ziehen bewegt, rechter Rand ändert die Dauer · Löschen: Klick entfernt eine Note")
+        .help("Leer: Klick setzt, Ziehen zeichnet die Länge · Note: Ziehen verschiebt · Rechter Rand: Länge · ⌥-Ziehen: Anschlagstärke · ⌘⌫: Auswahl löschen · Esc: Zeichnen abbrechen")
     }
 
     private var timelineRuler: some View {
@@ -430,10 +377,6 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                 }
             }
             .disabled(PatternClipboard.shared.copiedTB303 == nil)
-            Button("Leeren") {
-                editor.resetForPatternChange()
-                state.clearCurrentPattern()
-            }
             if let onClose {
                 Button(action: onClose) { Image(systemName: "chevron.up") }
                     .accessibilityLabel("Piano Roll schließen")
@@ -443,23 +386,17 @@ private func freeBlackKey(_ midi: Int) -> Bool {
 
     private var toolbarNoteTools: some View {
         HStack(spacing: 6) {
-            ForEach(FreeSynthRollTool.allCases) { tool in
-                Button(tool.rawValue) { editor.tool = tool }
-                    .buttonStyle(RackButtonStyle(selected: editor.tool == tool, compact: true))
-                    .accessibilityLabel("Werkzeug \(tool.rawValue)")
-                    .accessibilityAddTraits(editor.tool == tool ? .isSelected : [])
-            }
-            RackPopupMenu("Länge: \(editor.noteLength.rawValue)", width: 112, items: FreeSynthNoteLength.allCases.map { length in
+            RackPopupMenu("Länge: \(String(format: "%g", editor.insertionDurationBeats)) B", width: 120, items: FreeSynthNoteLength.allCases.map { length in
                 RackPopupItem(length.rawValue) { editor.noteLength = length }
             })
-            .accessibilityLabel("Notenlänge neuer Noten")
-            .accessibilityValue(editor.noteLength.rawValue)
+            .accessibilityLabel("Notenlänge neuer Noten; übernimmt zuletzt bearbeitete Länge")
+            .accessibilityValue("\(editor.insertionDurationBeats) Beats")
             RackPopupMenu("Snap: \(state.snap.title)", width: 105, items: SynthSnap.allCases.map { snap in
                 RackPopupItem(snap.title) { state.snap = snap }
             })
             .accessibilityLabel("Snap Synth \(state.unitId)")
             .accessibilityValue(state.snap.title)
-            Text(selectedNote == nil ? "Velocity neu" : "Velocity Auswahl")
+            Text(selectedNote == nil ? "Anschlag neu" : "Anschlag Auswahl")
                 .font(.system(size: 10)).fixedSize()
             TextField("Velocity", value: velocityBinding, format: .number.grouping(.never))
                 .textFieldStyle(.roundedBorder).frame(width: 38)
@@ -478,10 +415,9 @@ private func freeBlackKey(_ midi: Int) -> Bool {
             }
             .buttonStyle(RackButtonStyle(selected: selectedNote?.isSlide == true, compact: true))
             .disabled(selectedNote == nil)
-            Button("Auswahl löschen") {
-                if let id = selectedNote?.id { apply(.delete(id: id)) }
-            }
-            .disabled(selectedNote == nil)
+            Text("⌘⌫ Löschen")
+                .font(.system(size: 10)).foregroundStyle(.secondary)
+                .help("Ausgewählte Note nur in der fokussierten Pianoroll löschen")
         }
     }
 
@@ -501,14 +437,17 @@ private func freeBlackKey(_ midi: Int) -> Bool {
         case .insert(let midi, let beat, let duration, let velocity):
             if let note = state.insertFreeNote(midiNote: midi, startBeat: beat, durationBeats: duration, velocity: velocity) {
                 editor.selectedNoteID = note.id
+                editor.remember(note)
                 audition(Int(note.midiNote))
             }
         case .move(let id, let start, let midi, let duration):
             let previousPitch = selectedNote?.midiNote
-            if let note = state.moveFreeNote(id: id, startBeat: start, midiNote: midi, baseDurationBeats: duration), note.midiNote != previousPitch {
-                audition(Int(note.midiNote))
+            if let note = state.moveFreeNote(id: id, startBeat: start, midiNote: midi, baseDurationBeats: duration) {
+                editor.remember(note)
+                if note.midiNote != previousPitch { audition(Int(note.midiNote)) }
             }
-        case .resize(let id, let duration): _ = state.resizeFreeNote(id: id, durationBeats: duration)
+        case .resize(let id, let duration):
+            if let note = state.resizeFreeNote(id: id, durationBeats: duration) { editor.remember(note) }
         case .delete(let id):
             if state.deleteFreeNote(id: id), editor.selectedNoteID == id { editor.selectedNoteID = nil }
         case .velocity(let id, let value): _ = state.setFreeNoteVelocity(id: id, velocity: value)
@@ -627,7 +566,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                 let rect = FreeSynthRollInteraction.noteRect(for: note, columnWidth: col, noteHeight: noteHeight, stepBeats: currentStepBeats).offsetBy(dx: -originX, dy: 0)
                 let baseColor = palette[Int(note.midiNote) % palette.count]
                 let fillColor = note.isAccent ? Color.orange : baseColor
-                context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(fillColor))
+                context.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(fillColor.opacity(0.35 + 0.65 * Double(note.velocity))))
                 let isSelected = (note.id == editor.selectedNoteID)
                 context.stroke(
                     Path(roundedRect: rect, cornerRadius: 1.5),
@@ -652,22 +591,42 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                 context.fill(Path(CGRect(x: 0, y: 0, width: size.width, height: 24)), with: .color(Color.orange.opacity(0.85)))
             }
         }
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { g in
-                    let start = CGPoint(x: g.startLocation.x + originX, y: g.startLocation.y)
-                    if !editor.isTracking {
-                        let hit = FreeSynthRollInteraction.hitTest(point: start, notes: notes, columnWidth: col, noteHeight: noteHeight, stepBeats: stepBeats)
-                        editor.beginGesture(at: start, hit: hit, patternIndex: state.activePatternIndex)
-                    }
-                    apply(editor.updateGesture(at: CGPoint(x: g.location.x + originX, y: g.location.y), patternIndex: state.activePatternIndex, columnWidth: col, noteHeight: noteHeight, stepBeats: stepBeats))
+        .overlay {
+            if case let .insert(midi, beat, duration, velocity) = editor.insertionPreview {
+                let start = FreeSynthRollInteraction.quantizedBeat(beat, snap: state.snap, triplet: isTriplet)
+                let end = state.currentPattern.durationBeats
+                let preview = SynthNoteEvent(id: 0, midiNote: midi, startBeat: start, durationBeats: min(duration, max(0, end - start)), velocity: velocity)
+                let rect = FreeSynthRollInteraction.noteRect(for: preview, columnWidth: col, noteHeight: noteHeight, stepBeats: stepBeats).offsetBy(dx: -originX, dy: 0)
+                if start < end {
+                    RoundedRectangle(cornerRadius: 1.5).fill(Color.cyan.opacity(0.55))
+                        .overlay(RoundedRectangle(cornerRadius: 1.5).stroke(.white, lineWidth: 1))
+                        .frame(width: rect.width, height: rect.height)
+                        .position(x: rect.midX, y: rect.midY)
                 }
-                .onEnded { g in
-                    let startX = g.startLocation.x + originX
-                    let canInsert = startX >= 0 && startX < CGFloat(state.displayedStepCount) * col && g.startLocation.y >= 0 && g.startLocation.y < canvasHeight
-                    apply(editor.endGesture(at: CGPoint(x: g.location.x + originX, y: g.location.y), patternIndex: state.activePatternIndex, columnWidth: col, noteHeight: noteHeight, stepBeats: stepBeats, canInsert: canInsert))
+            }
+        }
+        .overlay {
+            PianoRollInputSurface(onBegin: { point, velocity in
+                let absolute = CGPoint(x: point.x + originX, y: point.y)
+                let hit = FreeSynthRollInteraction.hitTest(point: absolute, notes: notes, columnWidth: col, noteHeight: noteHeight, stepBeats: stepBeats)
+                editor.beginGesture(at: absolute, hit: hit, patternIndex: state.activePatternIndex, adjustingVelocity: velocity)
+                apply(editor.updateGesture(at: absolute, patternIndex: state.activePatternIndex, columnWidth: col, noteHeight: noteHeight, stepBeats: stepBeats))
+            }, onDrag: { point in
+                apply(editor.updateGesture(at: CGPoint(x: point.x + originX, y: point.y), patternIndex: state.activePatternIndex, columnWidth: col, noteHeight: noteHeight, stepBeats: stepBeats))
+            }, onEnd: { point in
+                apply(editor.endGesture(at: CGPoint(x: point.x + originX, y: point.y), patternIndex: state.activePatternIndex, columnWidth: col, noteHeight: noteHeight, stepBeats: stepBeats, canInsert: !FreeSynthRollInteraction.isAtCapacity(state.currentPattern)))
+            }, onCancel: {
+                editor.cancelGesture(untilRelease: false)
+            }, onDelete: {
+                if let id = selectedNote?.id { apply(.delete(id: id)) }
+            }, cursor: { point in
+                switch FreeSynthRollInteraction.hitTest(point: CGPoint(x: point.x + originX, y: point.y), notes: notes, columnWidth: col, noteHeight: noteHeight, stepBeats: stepBeats) {
+                case .none: return .crosshair
+                case .body: return .openHand
+                case .resize: return .resizeLeftRight
                 }
-        )
+            })
+        }
         .accessibilityLabel("Freier Poly-Piano-Roll: 5 Stimmen, Snap \(state.snap.title)")
     }
 

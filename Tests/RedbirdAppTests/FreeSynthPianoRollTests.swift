@@ -26,6 +26,50 @@ import RedbirdCore
         XCTAssertEqual(state.currentPattern, original)
     }
 
+    func testNativeRollDrawingSelectionVelocityAndProtectedDeletion() throws {
+        let state = TB303State(unitId: 1)
+        state.engineKind = .junoDCO
+        state.currentPattern = TB303Pattern(stepCount: 16, freeNotes: [])
+        state.snap = .off
+        let host = NSHostingView(rootView: FreeSynthPianoRoll(state: state, playback: PlaybackIndicator(), audition: { _ in }))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1072, height: RackDesignLayout.pianoHeight), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        func refresh() { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); host.layoutSubtreeIfNeeded() }
+        func inputs(_ view: NSView) -> [PianoRollInputView] {
+            (view as? PianoRollInputView).map { [$0] } ?? view.subviews.flatMap(inputs)
+        }
+        refresh()
+        let surface = try XCTUnwrap(inputs(host).first)
+        func mouse(_ type: NSEvent.EventType, _ point: CGPoint, modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: surface.convert(point, to: nil), modifierFlags: modifiers, timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        }
+        let start = CGPoint(x: 200, y: 675), end = CGPoint(x: 300, y: 675)
+        surface.mouseDown(with: mouse(.leftMouseDown, start))
+        surface.mouseDragged(with: mouse(.leftMouseDragged, end))
+        XCTAssertEqual(state.currentPattern.freeNotes, [], "Drawing only previews until release")
+        surface.mouseUp(with: mouse(.leftMouseUp, end))
+        let drawn = try XCTUnwrap(state.currentPattern.freeNotes?.first)
+        XCTAssertEqual(drawn.durationBeats, 100.0 / 62 * 0.25, accuracy: 0.0001)
+        refresh()
+        // Click selects the existing note without deleting it.
+        let body = CGPoint(x: 210, y: 675)
+        surface.mouseDown(with: mouse(.leftMouseDown, body))
+        surface.mouseUp(with: mouse(.leftMouseUp, body))
+        XCTAssertEqual(state.currentPattern.freeNotes?.count, 1)
+        refresh()
+        surface.mouseDown(with: mouse(.leftMouseDown, body, modifiers: .option))
+        surface.mouseUp(with: mouse(.leftMouseUp, CGPoint(x: 210, y: 695), modifiers: .option))
+        let quieter = try XCTUnwrap(state.currentPattern.freeNotes?.first)
+        XCTAssertLessThan(quieter.velocity, drawn.velocity)
+        XCTAssertEqual(quieter.startBeat, drawn.startBeat)
+        refresh()
+        let deletion = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51)!
+        XCTAssertTrue(surface.performKeyEquivalent(with: deletion))
+        XCTAssertEqual(state.currentPattern.freeNotes, [])
+    }
+
     func testLiveMIDIRecordingWritesFreeNotesAndDrumSteps() throws {
         let rig = MIDIRecordingRig(); defer { rig.cleanup() }
         rig.start(); rig.render(4410); rig.on(); rig.render(11025); rig.off()

@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Swift-5.9-orange?style=flat&logo=swift" alt="Swift 5.9">
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20%7C%20Intel-blue?style=flat" alt="Universal Binary">
   <img src="https://img.shields.io/badge/Plugin-AUv3-green?style=flat" alt="AUv3">
-  <img src="https://img.shields.io/badge/Version-0.9.7-crimson?style=flat" alt="v0.9.7">
+  <img src="https://img.shields.io/badge/Version-0.9.8-crimson?style=flat" alt="v0.9.8">
   <img src="https://img.shields.io/badge/License-Proprietary-lightgrey?style=flat" alt="License">
 </p>
 
@@ -155,6 +155,9 @@ The output artifacts will be available in `.build/`:
 
 | Shortcut | Action |
 | :--- | :--- |
+| `Cmd + Backspace` | Delete the selected note in the focused piano roll |
+| `Option + Drag Note` | Edit free-note velocity without moving the note |
+| `Esc` | Cancel drawing a note |
 | `Space` | Play / Stop transport |
 | `Enter` | Commit tempo / Return to beginning |
 | `Cmd + N` | New song |
@@ -166,6 +169,10 @@ The output artifacts will be available in `.build/`:
 | `Right-Click Handle` | Synth piano roll height presets (360 pt, 520 pt, 720 pt) |
 
 ---
+
+### Piano Roll Editing
+
+Click empty space to insert a note using the last edited length, or drag to draw a new length. Drag a note body to move it and its right edge to resize it. Free notes support arbitrary lengths with Snap Off and velocity values from 1–127, editable by slider, number or Option-drag. The classic 303 roll retains one note per step, gate lengths and Accent dynamics; moving notes never replaces occupied steps. Clicks select existing notes, and deletion requires Cmd-Backspace with the roll focused. Scrolling, Escape and pattern changes cancel pending drawing.
 
 ## 🧱 Repository Structure
 

@@ -57,13 +57,8 @@ enum FreeSynthNoteLength: String, CaseIterable, Identifiable {
     }
 }
 
-enum FreeSynthRollTool: String, CaseIterable, Identifiable {
-    case draw = "Zeichnen", selectMove = "Auswählen/Verschieben", delete = "Löschen"
-    var id: String { rawValue }
-}
-
-/// Pointer intent is resolved before changing the pattern. Insertion and deletion
-/// commit on release only; scrolling or a cancelled drag cannot turn into a click.
+/// Pointer intent is resolved before changing the pattern. Insertion
+/// commits on release only; scrolling or a cancelled drag cannot turn into a click.
 struct FreeSynthRollEditorState {
     enum Edit: Equatable {
         case insert(midiNote: UInt8, startBeat: Double, durationBeats: Double, velocity: Float)
@@ -77,25 +72,29 @@ struct FreeSynthRollEditorState {
         let start: CGPoint
         let hit: FreeSynthRollInteraction.HitTarget
         let patternIndex: Int
+        let adjustingVelocity: Bool
         var crossedThreshold = false
         var crossedHorizontalThreshold = false
     }
 
-    var tool: FreeSynthRollTool = .draw { didSet { if oldValue != tool { cancelGesture() } } }
-    var noteLength: FreeSynthNoteLength = .sixteenth
+    var noteLength: FreeSynthNoteLength = .sixteenth { didSet { insertionDurationBeats = noteLength.durationBeats } }
+    private(set) var insertionDurationBeats: Double = 0.25
+    private(set) var insertionPreview: Edit?
     var selectedNoteID: UInt32?
     private(set) var insertionVelocityMIDI = 127
     private var gesture: Gesture?
     private var suppressedUntilRelease = false
     var isTracking: Bool { gesture != nil || suppressedUntilRelease }
 
-    mutating func beginGesture(at point: CGPoint, hit: FreeSynthRollInteraction.HitTarget, patternIndex: Int) {
+    mutating func beginGesture(at point: CGPoint, hit: FreeSynthRollInteraction.HitTarget, patternIndex: Int, adjustingVelocity: Bool = false) {
         guard !isTracking else { return }
         switch hit {
-        case .body(let note), .resize(let note): selectedNoteID = note.id
+        case .body(let note), .resize(let note):
+            selectedNoteID = note.id
+            remember(note)
         case .none: selectedNoteID = nil
         }
-        gesture = Gesture(start: point, hit: hit, patternIndex: patternIndex)
+        gesture = Gesture(start: point, hit: hit, patternIndex: patternIndex, adjustingVelocity: adjustingVelocity)
     }
 
     mutating func updateGesture(at point: CGPoint, patternIndex: Int, columnWidth: CGFloat, noteHeight: CGFloat = 10, stepBeats: Double = 0.25) -> Edit? {
@@ -106,13 +105,27 @@ struct FreeSynthRollEditorState {
         if hypot(dx, dy) >= 4 { active.crossedThreshold = true }
         if abs(dx) >= 4 { active.crossedHorizontalThreshold = true }
         gesture = active
-        guard active.crossedThreshold, tool == .selectMove else { return nil }
+        if case .none = active.hit {
+            let duration = active.crossedHorizontalThreshold
+                ? max(FreeSynthRollInteraction.minimumDurationBeats, Double(dx / max(1, columnWidth)) * stepBeats)
+                : insertionDurationBeats
+            insertionPreview = .insert(midiNote: FreeSynthRollInteraction.midiNote(atY: active.start.y, noteHeight: noteHeight), startBeat: FreeSynthRollInteraction.beat(atX: active.start.x, columnWidth: columnWidth, stepBeats: stepBeats), durationBeats: duration, velocity: Float(insertionVelocityMIDI) / 127)
+        }
+        guard active.crossedThreshold else { return nil }
         let deltaBeats = FreeSynthRollInteraction.beat(atX: dx, columnWidth: columnWidth, stepBeats: stepBeats)
         switch active.hit {
         case .body(let note):
+            if active.adjustingVelocity {
+                let value = max(1, min(127, Int((note.velocity * 127).rounded()) - Int(dy.rounded())))
+                return .velocity(id: note.id, value: Float(value) / 127)
+            }
             let midi = UInt8(clamping: Int(note.midiNote) - Int((dy / max(1, noteHeight)).rounded()))
             return .move(id: note.id, startBeat: max(0, note.startBeat + deltaBeats), midiNote: min(127, midi), baseDurationBeats: note.durationBeats)
         case .resize(let note):
+            if active.adjustingVelocity {
+                let value = max(1, min(127, Int((note.velocity * 127).rounded()) - Int(dy.rounded())))
+                return .velocity(id: note.id, value: Float(value) / 127)
+            }
             // Vertical pointer jitter alone must never quantize a note's duration.
             guard active.crossedHorizontalThreshold else { return nil }
             return .resize(id: note.id, durationBeats: max(FreeSynthRollInteraction.minimumDurationBeats, note.durationBeats + deltaBeats))
@@ -122,25 +135,28 @@ struct FreeSynthRollEditorState {
 
     mutating func endGesture(at point: CGPoint, patternIndex: Int, columnWidth: CGFloat, noteHeight: CGFloat = 10, stepBeats: Double = 0.25, canInsert: Bool = true) -> Edit? {
         let finalDrag = updateGesture(at: point, patternIndex: patternIndex, columnWidth: columnWidth, noteHeight: noteHeight, stepBeats: stepBeats)
-        defer { gesture = nil; suppressedUntilRelease = false }
+        defer { gesture = nil; suppressedUntilRelease = false; insertionPreview = nil }
         guard let active = gesture, !suppressedUntilRelease, active.patternIndex == patternIndex else { return nil }
-        if active.crossedThreshold { return finalDrag }
-        switch (tool, active.hit) {
-        case (.draw, .none) where canInsert:
-            return .insert(midiNote: FreeSynthRollInteraction.midiNote(atY: active.start.y, noteHeight: noteHeight), startBeat: FreeSynthRollInteraction.beat(atX: active.start.x, columnWidth: columnWidth, stepBeats: stepBeats), durationBeats: noteLength.durationBeats, velocity: Float(insertionVelocityMIDI) / 127)
-        case (.delete, .body(let note)), (.delete, .resize(let note)):
-            return .delete(id: note.id)
-        default: return nil
+        if case .none = active.hit {
+            // Vertical-only drags are navigation, not accidental note insertion.
+            guard canInsert, !active.crossedThreshold || active.crossedHorizontalThreshold else { return nil }
+            return insertionPreview
         }
+        return finalDrag
     }
 
-    mutating func cancelGesture() {
-        if gesture != nil { suppressedUntilRelease = true }
+    mutating func remember(_ note: SynthNoteEvent) {
+        insertionDurationBeats = note.durationBeats
+    }
+
+    mutating func cancelGesture(untilRelease: Bool = true) {
+        if gesture != nil || !untilRelease { suppressedUntilRelease = untilRelease }
         gesture = nil
+        insertionPreview = nil
     }
 
     mutating func resetForPatternChange() {
-        cancelGesture()
+        cancelGesture(untilRelease: false)
         selectedNoteID = nil
     }
 

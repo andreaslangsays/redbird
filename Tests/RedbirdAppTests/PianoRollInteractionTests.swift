@@ -23,7 +23,7 @@ import RedbirdCore
         XCTAssertEqual(clipped.durationBeats, 0.25)
     }
 
-    func testDrawCreatesOnlyOnClickAndSelectsExistingNoteWithoutEditingIt() throws {
+    func testDrawingCreatesOnReleaseAndSelectsExistingNotes() throws {
         var editor = FreeSynthRollEditorState()
         editor.noteLength = .half
         editor.beginGesture(at: CGPoint(x: 100, y: 675), hit: .none, patternIndex: 0)
@@ -33,12 +33,11 @@ import RedbirdCore
         XCTAssertEqual(editor.selectedNoteID, 42)
         XCTAssertNil(editor.endGesture(at: CGPoint(x: 410, y: 675), patternIndex: 0, columnWidth: 100))
         editor.beginGesture(at: CGPoint(x: 100, y: 675), hit: .none, patternIndex: 0)
-        XCTAssertNil(editor.endGesture(at: CGPoint(x: 130, y: 675), patternIndex: 0, columnWidth: 100), "Dragging blank space must not create or resize a note")
+        XCTAssertEqual(editor.endGesture(at: CGPoint(x: 230, y: 675), patternIndex: 0, columnWidth: 100), .insert(midiNote: 60, startBeat: 0.25, durationBeats: 0.325, velocity: 1))
     }
 
-    func testSelectMovePreservesPointerOffsetAndRequiresThreshold() {
+    func testNoteBodiesMoveWithoutModeSwitchAndPreservePointerOffset() {
         var editor = FreeSynthRollEditorState()
-        editor.tool = .selectMove
         editor.beginGesture(at: CGPoint(x: 430, y: 675), hit: .body(note), patternIndex: 0)
         XCTAssertNil(editor.updateGesture(at: CGPoint(x: 432, y: 676), patternIndex: 0, columnWidth: 100))
         XCTAssertNil(editor.endGesture(at: CGPoint(x: 432, y: 676), patternIndex: 0, columnWidth: 100))
@@ -46,12 +45,11 @@ import RedbirdCore
         XCTAssertEqual(editor.updateGesture(at: CGPoint(x: 530, y: 665), patternIndex: 0, columnWidth: 100), .move(id: 42, startBeat: 1.25, midiNote: 61, baseDurationBeats: 0.5))
         _ = editor.endGesture(at: CGPoint(x: 530, y: 665), patternIndex: 0, columnWidth: 100)
         editor.beginGesture(at: CGPoint(x: 100, y: 675), hit: .none, patternIndex: 0)
-        XCTAssertNil(editor.endGesture(at: CGPoint(x: 100, y: 675), patternIndex: 0, columnWidth: 100))
+        XCTAssertEqual(editor.endGesture(at: CGPoint(x: 100, y: 675), patternIndex: 0, columnWidth: 100), .insert(midiNote: 60, startBeat: 0.25, durationBeats: 0.5, velocity: 1))
     }
 
     func testResizeUsesOriginalDurationWithoutJumpingToPointer() {
         var editor = FreeSynthRollEditorState()
-        editor.tool = .selectMove
         editor.beginGesture(at: CGPoint(x: 595, y: 675), hit: .resize(note), patternIndex: 0)
         XCTAssertNil(editor.updateGesture(at: CGPoint(x: 597, y: 675), patternIndex: 0, columnWidth: 100))
         XCTAssertEqual(editor.updateGesture(at: CGPoint(x: 635, y: 675), patternIndex: 0, columnWidth: 100), .resize(id: 42, durationBeats: 0.6))
@@ -59,40 +57,40 @@ import RedbirdCore
 
     func testResizeCanReturnToItsOriginalDurationAfterCrossingThreshold() {
         var editor = FreeSynthRollEditorState()
-        editor.tool = .selectMove
         editor.beginGesture(at: CGPoint(x: 595, y: 675), hit: .resize(note), patternIndex: 0)
         XCTAssertNil(editor.updateGesture(at: CGPoint(x: 595, y: 690), patternIndex: 0, columnWidth: 100), "Vertical movement alone cannot resize")
         XCTAssertEqual(editor.updateGesture(at: CGPoint(x: 635, y: 675), patternIndex: 0, columnWidth: 100), .resize(id: 42, durationBeats: 0.6))
         XCTAssertEqual(editor.endGesture(at: CGPoint(x: 595, y: 675), patternIndex: 0, columnWidth: 100), .resize(id: 42, durationBeats: 0.5))
     }
 
-    func testDeleteRequiresAnExplicitStationaryDeleteToolClick() {
+    func testPointerGesturesNeverDeleteAndCancellationSuppressesInsertion() {
         var editor = FreeSynthRollEditorState()
-        editor.tool = .delete
         editor.beginGesture(at: CGPoint(x: 430, y: 675), hit: .body(note), patternIndex: 0)
-        XCTAssertEqual(editor.endGesture(at: CGPoint(x: 431, y: 675), patternIndex: 0, columnWidth: 100), .delete(id: 42))
-        editor.beginGesture(at: CGPoint(x: 430, y: 675), hit: .resize(note), patternIndex: 0)
-        XCTAssertNil(editor.endGesture(at: CGPoint(x: 450, y: 675), patternIndex: 0, columnWidth: 100))
+        XCTAssertNil(editor.endGesture(at: CGPoint(x: 430, y: 675), patternIndex: 0, columnWidth: 100))
         editor.beginGesture(at: CGPoint(x: 100, y: 675), hit: .none, patternIndex: 0)
-        XCTAssertNil(editor.endGesture(at: CGPoint(x: 100, y: 675), patternIndex: 0, columnWidth: 100))
+        editor.cancelGesture()
+        editor.beginGesture(at: CGPoint(x: 100, y: 675), hit: .none, patternIndex: 0)
+        XCTAssertNil(editor.endGesture(at: CGPoint(x: 230, y: 675), patternIndex: 0, columnWidth: 100))
+        editor.beginGesture(at: CGPoint(x: 100, y: 675), hit: .none, patternIndex: 0)
+        editor.resetForPatternChange()
+        XCTAssertNil(editor.endGesture(at: CGPoint(x: 100, y: 675), patternIndex: 1, columnWidth: 100))
+        XCTAssertNil(editor.selectedNoteID)
     }
 
-    func testScrollZoomAndPatternChangeCancelPendingClicksUntilRelease() {
-        for tool in FreeSynthRollTool.allCases {
-            var editor = FreeSynthRollEditorState()
-            editor.tool = tool
-            editor.beginGesture(at: CGPoint(x: 430, y: 675), hit: .body(note), patternIndex: 0)
-            editor.cancelGesture()
-            editor.beginGesture(at: CGPoint(x: 100, y: 675), hit: .none, patternIndex: 0)
-            XCTAssertNil(editor.endGesture(at: CGPoint(x: 100, y: 675), patternIndex: 0, columnWidth: 100))
-            editor.beginGesture(at: CGPoint(x: 430, y: 675), hit: .body(note), patternIndex: 0)
-            editor.resetForPatternChange()
-            XCTAssertNil(editor.selectedNoteID)
-            XCTAssertNil(editor.endGesture(at: CGPoint(x: 430, y: 675), patternIndex: 1, columnWidth: 100))
-            editor.beginGesture(at: CGPoint(x: 430, y: 675), hit: .body(note), patternIndex: 0)
-            XCTAssertNil(editor.updateGesture(at: CGPoint(x: 530, y: 675), patternIndex: 1, columnWidth: 100))
-            XCTAssertNil(editor.selectedNoteID)
-        }
+    func testSelectedArbitraryDurationBecomesNextInsertionLength() {
+        var editor = FreeSynthRollEditorState()
+        var custom = note
+        custom.durationBeats = 0.611
+        editor.beginGesture(at: CGPoint(x: 430, y: 675), hit: .body(custom), patternIndex: 0)
+        _ = editor.endGesture(at: CGPoint(x: 430, y: 675), patternIndex: 0, columnWidth: 100)
+        editor.beginGesture(at: CGPoint(x: 100, y: 675), hit: .none, patternIndex: 0)
+        XCTAssertEqual(editor.endGesture(at: CGPoint(x: 100, y: 675), patternIndex: 0, columnWidth: 100), .insert(midiNote: 60, startBeat: 0.25, durationBeats: 0.611, velocity: 1))
+    }
+
+    func testOptionDragChangesVelocityWithoutMovingNote() {
+        var editor = FreeSynthRollEditorState()
+        editor.beginGesture(at: CGPoint(x: 430, y: 675), hit: .body(note), patternIndex: 0, adjustingVelocity: true)
+        XCTAssertEqual(editor.endGesture(at: CGPoint(x: 530, y: 665), patternIndex: 0, columnWidth: 100), .velocity(id: 42, value: Float(74) / 127))
     }
 
     func testVelocityClampsAndKeepsInsertionDefaultIndependentOfSelection() throws {
