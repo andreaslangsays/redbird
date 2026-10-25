@@ -7,6 +7,8 @@ final class NativeEffectRoutingTests: XCTestCase {
         defer { redbird_engine_destroy(e) }
         let sample = [Float](repeating: 0.8, count: 8192)
         redbird_engine_load_sample(e, 1000, sample, Int32(sample.count), 48000)
+        // Keep the compressor fixture above its threshold under the original Level curve.
+        redbird_engine_set_parameter(e, 0x3008, 1)
         redbird_engine_set_parameter(e, 0x301b, 1)
         redbird_engine_set_parameter(e, 0x5000, 1)
         redbird_engine_set_parameter(e, 0x5011, power ? 1 : 0)

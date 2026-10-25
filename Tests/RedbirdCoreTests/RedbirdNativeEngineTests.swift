@@ -30,6 +30,20 @@ final class RedbirdNativeEngineTests: XCTestCase {
             XCTAssertEqual(redbird_control_level_gain(x),x*x,accuracy:0.000001)
         }
     }
+    func testOriginalMixerUsesLogarithmicSevenBitControl() {
+        // Independent original initializer values, not a second implementation.
+        let landmarks: [(Int, Float)] = [(0,0), (1,0.0046891141682863235),
+            (32,0.01754189096391201), (64,0.06847710907459259),
+            (96,0.2673095166683197), (102,0.3450760841369629), (127,1)]
+        for (code, gain) in landmarks {
+            XCTAssertEqual(redbird_control_mixer_gain(Float(code)/127),gain,accuracy:1e-7)
+        }
+        var previous: Float = 0
+        for code in 1...127 {
+            let gain = redbird_control_mixer_gain(Float(code)/127)
+            XCTAssertGreaterThan(gain,previous); previous = gain
+        }
+    }
     func testBassTuningChangesHeldNoteWithoutWaitingForNewTrigger() throws {
         let a=try XCTUnwrap(redbird_engine_create(48000,1024)),b=try XCTUnwrap(redbird_engine_create(48000,1024))
         defer { redbird_engine_destroy(a);redbird_engine_destroy(b) }

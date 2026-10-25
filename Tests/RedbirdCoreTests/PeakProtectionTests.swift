@@ -2,12 +2,15 @@ import XCTest
 import RedbirdNativeEngine
 
 final class PeakProtectionTests: XCTestCase {
-    private func render(rate: Double = 44100, strength: Float, amplitude: Float = 8, pan: Float = 0.5, blocks: [Int] = [4096]) throws -> ([Float], [Float]) {
+    private func render(rate: Double = 44100, strength: Float, amplitude: Float = 2, pan: Float = 0.5, blocks: [Int] = [4096]) throws -> ([Float], [Float]) {
         let engine = try XCTUnwrap(redbird_engine_create(rate, 512))
         defer { redbird_engine_destroy(engine) }
         redbird_engine_set_parameter(engine, 0x7020, strength)
         redbird_engine_reset(engine)
         redbird_engine_set_parameter(engine, 0x301c, pan)
+        // Exercise a moderate overload with the original mixer curve. A much
+        // larger signal hits the final ceiling at both half and zero protection.
+        for id: UInt32 in [0x3008,0x301b,0x5000] { redbird_engine_set_parameter(engine,id,1) }
         let sample = (0..<Int(rate * 0.1)).map { Float(sin(2 * Double.pi * 440 * Double($0) / rate)) * amplitude }
         sample.withUnsafeBufferPointer { redbird_engine_load_sample(engine, 1000, $0.baseAddress, Int32($0.count), rate) }
         redbird_engine_trigger_drum(engine, 2, 1, 1, 0.5, 0.5, 0.5, false, 0.5)

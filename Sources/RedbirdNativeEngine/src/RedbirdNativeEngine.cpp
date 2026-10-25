@@ -5,6 +5,7 @@
 #include "RedbirdNativeEngine.h"
 #include "OriginalPCFData.h"
 #include "OriginalControlData.h"
+#include "OriginalMixerControl.h"
 #include "NativePCF.h"
 
 #include <cmath>
@@ -33,10 +34,13 @@ inline int control_code(float value) {
     return std::isfinite(value) ? static_cast<int>(std::round(std::clamp(value,0.0f,1.0f)*127)) : 0;
 }
 inline int bass_transpose(float value) { return original_controls::tb303Transpose[control_code(value) >> 2]; }
+// Drum instrument Level uses squared 7-bit controls (original 808/909 voices).
 inline float level_gain(float value) {
     const float x=static_cast<float>(control_code(value))/127.0f;
     return x*x;
 }
+// Mixer faders and sends use a different, logarithmic controller law.
+inline float mixer_gain(float value) { return original_controls::mixer_level[control_code(value)]; }
 
 // PolyBLEP anti-aliasing residual
 inline float poly_blep(float t, float dt) {
@@ -753,16 +757,19 @@ struct RedbirdNativeEngine {
     struct UnitState {
         float trim_db = 0.0f, trim_gain = 1.0f, trim_target = 1.0f;
         float volume = 0.8f;
+        float volume_gain = redbird::mixer_gain(0.8f);
         float pan = 0.5f;
         bool mix_on = true;
         bool dist_on = false;
         bool pcf_on = false;
         bool comp_on = false;
         float delay_send = 0.0f;
+        float delay_send_gain = 0.0f;
     } units[4];
 
     // Master FX settings
     float master_volume = 0.8f;
+    float master_gain = 2*redbird::mixer_gain(0.8f);
     bool master_comp_on = false;
 
     // PCF settings
@@ -965,9 +972,9 @@ void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id
         case 0x1004: engine->bass[0].param_decay = cl01(); engine->bass[0].update_decays(); engine->synth[0].set_common(4, cl01()); break;
         case 0x1005: engine->bass[0].set_accent(cl01()); engine->synth[0].set_common(5, cl01()); break;
         case 0x1006: engine->bass[0].param_waveform = (value > 0.5f) ? 1 : 0; engine->synth[0].waveform = engine->bass[0].param_waveform; break;
-        case 0x1007: engine->units[0].volume = cl01(); break;
+        case 0x1007: engine->units[0].volume = cl01(); engine->units[0].volume_gain = redbird::mixer_gain(engine->units[0].volume); break;
         case 0x1008: engine->units[0].pan = cl01(); break;
-        case 0x1009: engine->units[0].delay_send = cl01(); break;
+        case 0x1009: engine->units[0].delay_send = cl01(); engine->units[0].delay_send_gain = redbird::mixer_gain(engine->units[0].delay_send); break;
         case 0x100a: engine->units[0].mix_on = bval(); break;
         case 0x100b: if(engine->units[0].dist_on!=bval())engine->dist_filter[0].reset(); engine->units[0].dist_on = bval(); break;
         case 0x100c: engine->units[0].pcf_on = bval(); break;
@@ -981,9 +988,9 @@ void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id
         case 0x2004: engine->bass[1].param_decay = cl01(); engine->bass[1].update_decays(); engine->synth[1].set_common(4, cl01()); break;
         case 0x2005: engine->bass[1].set_accent(cl01()); engine->synth[1].set_common(5, cl01()); break;
         case 0x2006: engine->bass[1].param_waveform = (value > 0.5f) ? 1 : 0; engine->synth[1].waveform = engine->bass[1].param_waveform; break;
-        case 0x2007: engine->units[1].volume = cl01(); break;
+        case 0x2007: engine->units[1].volume = cl01(); engine->units[1].volume_gain = redbird::mixer_gain(engine->units[1].volume); break;
         case 0x2008: engine->units[1].pan = cl01(); break;
-        case 0x2009: engine->units[1].delay_send = cl01(); break;
+        case 0x2009: engine->units[1].delay_send = cl01(); engine->units[1].delay_send_gain = redbird::mixer_gain(engine->units[1].delay_send); break;
         case 0x200a: engine->units[1].mix_on = bval(); break;
         case 0x200b: if(engine->units[1].dist_on!=bval())engine->dist_filter[1].reset(); engine->units[1].dist_on = bval(); break;
         case 0x200c: engine->units[1].pcf_on = bval(); break;
@@ -1017,9 +1024,9 @@ void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id
         case 0x3018: engine->drums[0].param_decay[10] = cl01(); break; // oh decay
         case 0x3019: engine->drums[0].param_level[10] = cl01(); break; // oh level
         case 0x301a: engine->drums[0].param_level[11] = cl01(); break; // ch level
-        case 0x301b: engine->units[2].volume = cl01(); break;
+        case 0x301b: engine->units[2].volume = cl01(); engine->units[2].volume_gain = redbird::mixer_gain(engine->units[2].volume); break;
         case 0x301c: engine->units[2].pan = cl01(); break;
-        case 0x301d: engine->units[2].delay_send = cl01(); break;
+        case 0x301d: engine->units[2].delay_send = cl01(); engine->units[2].delay_send_gain = redbird::mixer_gain(engine->units[2].delay_send); break;
         case 0x301e: engine->units[2].mix_on = bval(); break;
         case 0x301f: if(engine->units[2].dist_on!=bval())engine->dist_filter[2].reset(); engine->units[2].dist_on = bval(); break;
         case 0x3020: engine->units[2].pcf_on = bval(); break;
@@ -1054,16 +1061,16 @@ void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id
         case 0x4019: engine->drums[1].param_level[10] = cl01(); break; // cc level (instrument 10)
         case 0x401a: engine->drums[1].param_tune[11] = cl01(); break; // rc tune (instrument 11)
         case 0x401b: engine->drums[1].param_level[11] = cl01(); break; // rc level (instrument 11)
-        case 0x401c: engine->units[3].volume = cl01(); break;
+        case 0x401c: engine->units[3].volume = cl01(); engine->units[3].volume_gain = redbird::mixer_gain(engine->units[3].volume); break;
         case 0x401d: engine->units[3].pan = cl01(); break;
-        case 0x401e: engine->units[3].delay_send = cl01(); break;
+        case 0x401e: engine->units[3].delay_send = cl01(); engine->units[3].delay_send_gain = redbird::mixer_gain(engine->units[3].delay_send); break;
         case 0x401f: engine->units[3].mix_on = bval(); break;
         case 0x4020: if(engine->units[3].dist_on!=bval())engine->dist_filter[3].reset(); engine->units[3].dist_on = bval(); break;
         case 0x4021: engine->units[3].pcf_on = bval(); break;
         case 0x4022: engine->units[3].comp_on = bval(); break;
 
         // --- Master FX (0x5000) ---
-        case 0x5000: engine->master_volume = cl01(); break;
+        case 0x5000: engine->master_volume = cl01(); engine->master_gain = 2*redbird::mixer_gain(engine->master_volume); break;
         case 0x5001: engine->master_comp_on = bval(); break;
         case 0x5002:
             if(engine->pcf_enabled != bval()) { engine->pcf_l.reset();engine->pcf_r.reset(); }
@@ -1422,7 +1429,7 @@ static inline void process_sample_multibus(
     int pcf_route_count = 0;
     for (int u = 0; u < 4; ++u) {
         pcf_route[u] = engine->pcf_enabled && engine->units[u].pcf_on &&
-            engine->units[u].mix_on && engine->units[u].volume > 0.0f && engine->units[u].trim_target > 0.0f;
+            engine->units[u].mix_on && engine->units[u].volume_gain > 0.0f && engine->units[u].trim_target > 0.0f;
         if (pcf_route[u]) ++pcf_route_count;
     }
     const bool shared_pcf = pcf_route_count > 1;
@@ -1455,7 +1462,7 @@ static inline void process_sample_multibus(
         auto& unit = engine->units[u];
         unit.trim_gain += (unit.trim_target - unit.trim_gain) * engine->trim_smoothing;
         const float engine_trim = (u < 2) ? engine->engine_trim_gain[std::clamp(engine->synth[u].mode, 0, 5)] : 1.0f;
-        float fader = unit.trim_gain * engine_trim * engine->units[u].volume * (engine->units[u].mix_on ? 1.0f : 0.0f);
+        float fader = unit.trim_gain * engine_trim * engine->units[u].volume_gain * (engine->units[u].mix_on ? 1.0f : 0.0f);
         dry_gain_l[u] = gain * std::min(1.0f, 2.0f * (1.0f - pan)) * fader;
         dry_gain_r[u] = gain * std::min(1.0f, 2.0f * pan) * fader;
         left_ch *= fader;
@@ -1464,7 +1471,7 @@ static inline void process_sample_multibus(
         unit_ch_l[u] = left_ch;
         unit_ch_r[u] = right_ch;
 
-        float send = engine->units[u].delay_send;
+        float send = engine->units[u].delay_send_gain;
         if (send > 0.0f) {
             delay_send_l += left_ch * send;
             delay_send_r += right_ch * send;
@@ -1579,7 +1586,7 @@ static inline void process_sample_multibus(
         engine->compressor.process(mix_l, mix_r, engine->comp_thres, engine->comp_ratio);
     }
 
-    float master = engine->master_volume;
+    float master = engine->master_gain;
     float out_sample_l = mix_l * master;
     float out_sample_r = mix_r * master;
 
@@ -1664,6 +1671,7 @@ uint16_t redbird_control_pitch_step(int unit,int code) {
     return unit==2 ? redbird::original_controls::pitch808[c] : unit==3 ? redbird::original_controls::pitch909[c] : 256;
 }
 float redbird_control_level_gain(float normalized) { return redbird::level_gain(normalized); }
+float redbird_control_mixer_gain(float normalized) { return redbird::mixer_gain(normalized); }
 
 uint8_t redbird_pcf_period(int pattern) {
     return pattern >= 0 && pattern < 55 ? redbird::original_pcf::periods[pattern] : 0;

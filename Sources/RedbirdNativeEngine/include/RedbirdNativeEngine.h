@@ -78,6 +78,8 @@ void redbird_engine_process_sample(RedbirdNativeEngine* engine, float* out_left,
 int32_t redbird_control_bass_transpose(int code);
 uint16_t redbird_control_pitch_step(int unit, int code);
 float redbird_control_level_gain(float normalized);
+/* Mixer channel/send gain, distinct from per-instrument drum Level. */
+float redbird_control_mixer_gain(float normalized);
 
 /* Encoded PCF source data; invalid indices return zero. */
 uint8_t redbird_pcf_period(int pattern);

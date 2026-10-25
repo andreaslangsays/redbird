@@ -22,12 +22,18 @@ final class PCFBusTests: XCTestCase {
             func signal(twoSources: Bool) throws -> [Float] {
                 let kernel = RenderKernel(backend: backend)
                 try kernel.prepare(configuration: .init(sampleRate: 48000, maxFrames: 512), samples: samples)
-                for (id, value) in [(ParameterID.fxPcfOn, Float(1)), (.fxPcfFreq, 0.15), (.fxPcfAmt, 0.7), (.fxPcfQ, 0.3), (.s1PcfOn, 1), (.s2PcfOn, twoSources ? 1 : 0), (.s1Volume, twoSources ? 0.3 : 0.6), (.s2Volume, twoSources ? 0.3 : 0)] {
+                for (id, value) in [(ParameterID.fxPcfOn, Float(1)), (.fxPcfFreq, 0.15), (.fxPcfAmt, 0.7), (.fxPcfQ, 0.3), (.s1PcfOn, 1), (.s2PcfOn, twoSources ? 1 : 0), (.s1Volume, backend == .cxxDirect ? 1 : twoSources ? 0.3 : 0.6), (.s2Volume, twoSources ? (backend == .cxxDirect ? 1 : 0.3) : 0)] {
                     _ = kernel.mailbox.trySubmit(.init(kind: 1, parameter: id.rawValue, value: value))
+                }
+                if backend == .cxxDirect {
+                    // Original faders are logarithmic/quantized: doubling a knob
+                    // value does not double gain. Exact half gains use dB trims.
+                    _ = kernel.mailbox.trySubmit(.init(kind: 1, parameter: ParameterID.trim303One.rawValue, value: twoSources ? -6.0205999 : 0))
+                    _ = kernel.mailbox.trySubmit(.init(kind: 1, parameter: ParameterID.trim303Two.rawValue, value: -6.0205999))
                 }
                 var left = [Float](repeating: 0, count: 512), right = left
                 // Settle parameter ramps before the note and PCF clock begin.
-                kernel.render(frameCount: 512, left: &left, right: &right)
+                for _ in 0..<8 { kernel.render(frameCount: 512, left: &left, right: &right) }
                 var rack = RackPatternSnapshot(), pattern = FixedPattern()
                 pattern.setStep(0, midiNote: 36, accent: false, slide: false, rest: false)
                 rack.setPattern(pattern, unit: .tb303One, id: PatternID(bank: 0, slot: 0)!)

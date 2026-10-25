@@ -120,6 +120,8 @@ final class SynthLevelBalanceTests: XCTestCase {
             func renderStats(configure: (OpaquePointer) -> Void) throws -> (rms: Double, hfRms: Double, lateRms: Double, sideRms: Double) {
                 let e = try XCTUnwrap(redbird_engine_create(rate, 512))
                 defer { redbird_engine_destroy(e) }
+                // Isolate timbre at unity fader; do not depend on the replaced linear law.
+                redbird_engine_set_parameter(e, 0x1007, 1)
                 redbird_engine_set_parameter(e, 0x7100, Float(mode))
                 configure(e)
                 redbird_engine_trigger_bass(e, 0, 48, 1, false, false)
@@ -211,6 +213,7 @@ final class SynthLevelBalanceTests: XCTestCase {
                 let eHigh = try XCTUnwrap(redbird_engine_create(rate, 512))
                 defer { redbird_engine_destroy(eLow); redbird_engine_destroy(eHigh) }
                 for e in [eLow, eHigh] {
+                    redbird_engine_set_parameter(e, 0x1007, 1)
                     redbird_engine_set_parameter(e, 0x7100, Float(mode))
                     redbird_engine_set_parameter(e, 0x1001, 0.8)
                     if mode == 5 && extraParam == 0x7106 {

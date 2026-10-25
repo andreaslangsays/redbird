@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Swift-5.9-orange?style=flat&logo=swift" alt="Swift 5.9">
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20%7C%20Intel-blue?style=flat" alt="Universal Binary">
   <img src="https://img.shields.io/badge/Plugin-AUv3-green?style=flat" alt="AUv3">
-  <img src="https://img.shields.io/badge/Version-0.9.11-crimson?style=flat" alt="v0.9.11">
+  <img src="https://img.shields.io/badge/Version-0.9.12-crimson?style=flat" alt="v0.9.12">
   <img src="https://img.shields.io/badge/License-Proprietary-lightgrey?style=flat" alt="License">
 </p>
 
@@ -64,6 +64,14 @@ editable and save as normal Redbird songs.
 | Afterhours Keys | House | 124 | Mini-3 + Juno DCO |
 | Echo Harbour | Dub | 92 | Acid Bass + Wavetable |
 | Glass Skyline | Melodic | 108 | Supersaw + FM 2 |
+
+## Mixer levels
+
+Native channel faders and delay sends use the original ReBirth logarithmic
+seven-bit gain curve; the master uses twice that curve. Drum instrument Level
+knobs retain their separate squared curve. Synth engines share the same mixer
+law as the 808 and 909. The five new factory mixes encode their intended gains
+with these original controls. Per-engine and per-track dB trims remain separate.
 
 ## Klang & Filter preferences
 

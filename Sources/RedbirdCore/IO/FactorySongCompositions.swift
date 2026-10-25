@@ -1,4 +1,5 @@
 import Foundation
+import RedbirdNativeEngine
 
 /// Original four-bar compositions, built on document load rather than the audio
 /// thread. A1 is the main groove; A2 adds movement, A3 is a breakdown, A4 a fill.
@@ -55,20 +56,34 @@ enum FactorySongCompositions {
         let controls: [(ParameterID, Float)] = [
             (.tempo, score.bpm), (.shuffle, preset == .afterhoursKeys ? 0.14 : preset == .echoHarbour ? 0.08 : 0),
             (.s1Cutoff, score.cutoff), (.s1Resonance, score.resonance), (.s1EnvMod, 0.43), (.s1Decay, 0.36),
-            (.s1Accent, 0.58), (.s1Volume, 0.66), (.s1Pan, 0.43),
+            (.s1Accent, 0.58), (.s1Pan, 0.43),
             (.s2Cutoff, score.leadCutoff), (.s2Resonance, 0.32), (.s2EnvMod, 0.25), (.s2Decay, 0.46),
-            (.s2Accent, 0.48), (.s2Volume, preset == .neonAcid ? 0.43 : 0.53), (.s2Pan, 0.58),
+            (.s2Accent, 0.48), (.s2Pan, 0.58),
             (.s2Waveform, score.lead == .tb303 ? 1 : 0),
-            (.d8Volume, 0.60), (.d9Volume, 0.53), (.d8BdLevel, 0.83), (.d8BdDecay, 0.43),
-            (.d8ChLevel, 0.41), (.d8OhLevel, 0.39), (.d8RsLevel, 0.48), (.d8CpLevel, 0.48),
-            (.d9BdLevel, 0.80), (.d9SdLevel, 0.58), (.d9CpLevel, 0.55), (.d9HhLevel, 0.42),
-            (.d9RcLevel, 0.32), (.d9CcLevel, 0.36),
-            (.fxMasterVolume, 0.68), (.fxDelayOn, 1), (.fxDelaySteps, preset == .echoHarbour ? 6 : 3),
+            (.d8BdDecay, 0.43),
+            (.fxDelayOn, 1), (.fxDelaySteps, preset == .echoHarbour ? 6 : 3),
             (.fxDelayFeedback, preset == .echoHarbour ? 0.42 : 0.23),
+        ]
+        for (id, value) in controls { values[id] = value }
+        // Author the mix in physical gains, then encode original ReBirth knobs.
+        // This keeps percussion present without changing the engine's common law.
+        let mix: [(ParameterID, Float)] = [
+            (.s1Volume, 0.55), (.s2Volume, preset == .neonAcid ? 0.36 : 0.43),
+            (.d8Volume, 0.75), (.d9Volume, 0.70), (.fxMasterVolume, 0.40), // master has 2x gain
+            (.d8BdLevel, 0.70), (.d8SdLevel, 0.45), (.d8ChLevel, 0.16), (.d8OhLevel, 0.15),
+            (.d8RsLevel, 0.23), (.d8CpLevel, 0.23), (.d8LtLevel, 0.40), (.d8MtLevel, 0.40),
+            (.d8HtLevel, 0.40), (.d8CbLevel, 0.30), (.d8CyLevel, 0.25),
+            (.d9BdLevel, 0.64), (.d9SdLevel, 0.34), (.d9CpLevel, 0.30), (.d9HhLevel, 0.18),
+            (.d9LtLevel, 0.40), (.d9MtLevel, 0.40), (.d9HtLevel, 0.40), (.d9RsLevel, 0.25),
+            (.d9RcLevel, 0.10), (.d9CcLevel, 0.13),
             (.s1DelaySend, 0), (.s2DelaySend, preset == .echoHarbour ? 0.34 : 0.16),
             (.d8DelaySend, preset == .echoHarbour ? 0.10 : 0), (.d9DelaySend, 0)
         ]
-        for (id, value) in controls { values[id] = value }
+        let faders: Set<ParameterID> = [.s1Volume,.s2Volume,.d8Volume,.d9Volume,.fxMasterVolume,
+            .s1DelaySend,.s2DelaySend,.d8DelaySend,.d9DelaySend]
+        for (id, gain) in mix {
+            values[id] = faders.contains(id) ? originalMixControl(gain: gain) : (sqrt(gain)*127).rounded()/127
+        }
         let parameters = ParameterID.allCases.compactMap { id -> StoredParameter? in
             guard let native = id.nativeParameter else { return nil }
             return StoredParameter(address: UInt32(native.rawValue), value: values[id]!)
@@ -77,6 +92,17 @@ enum FactorySongCompositions {
             patterns808: drums808, patterns909: drums909, selections: [0,0,0,0], parameters: parameters)
         document.synthPatches = [patch(score.bass, lead: false), patch(score.lead, lead: true)]
         return document
+    }
+    private static func originalMixControl(gain: Float) -> Float {
+        guard gain > 0 else { return 0 }
+        for code in 1...127 {
+            let high = redbird_control_mixer_gain(Float(code)/127)
+            if high >= gain {
+                let low = redbird_control_mixer_gain(Float(code-1)/127)
+                return Float(gain-low < high-gain ? code-1 : code)/127
+            }
+        }
+        return 1
     }
     private static func patch(_ kind: SynthEngineKind, lead: Bool) -> SynthPatch {
         var patch = SynthPatch(); patch.kind = kind
