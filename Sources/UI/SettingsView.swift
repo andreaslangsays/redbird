@@ -65,7 +65,7 @@ import RedbirdCore
             }.padding(24).tabItem { Label("Acid Bass", systemImage: "dial.low") }
             FilterSettingsView(store: store, audioUnit: audioUnit)
                 .tabItem { Label("Klang & Filter", systemImage: "waveform.path") }
-            MIDISettingsView(store: store, manager: .shared)
+            MIDISettingsView(store:store,manager:.shared,showsComputerKeyboard:audioUnit == nil)
                 .tabItem { Label("MIDI", systemImage: "pianokeys") }
         }.frame(width: 760, height: 590)
     }

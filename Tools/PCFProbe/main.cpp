@@ -184,4 +184,30 @@ static void benchmark() {
     check(render_allocations==0&&render_frees==0,"Render must not allocate or free");
     redbird_engine_destroy(engine);
 }
-int main() { originalFilterLandmarks();originalEnvelopeRules();stableStereoAndRates();highRatePoleStability();synthResonancePassband();synthResonanceLandmarksAndStability();benchmark();std::printf("PCF checks: %d failures\n",failures);return failures?1:0; }
+static void realtimeLiveChordsAndDrums() {
+    auto* engine=redbird_engine_create(48000,512);
+    redbird_engine_set_parameter(engine,0x7100,1);
+    redbird_engine_set_parameter(engine,0x7200,3);
+    std::array<float,512> sample{};sample.fill(.01f);
+    for(int id=1000;id<=1045;++id)redbird_engine_load_sample(engine,id,sample.data(),512,48000);
+    std::array<float,512> l{},r{};std::array<uint64_t,10> tokens{};
+    redbird_engine_render(engine,512,l.data(),r.data());
+    render_allocations=render_frees=0;allocation_guard=true;
+    for(int block=0;block<256;++block) {
+        if(block%8==0) {
+            for(int unit=0;unit<2;++unit)for(int n=0;n<5;++n) {
+                auto& token=tokens[unit*5+n];
+                redbird_engine_note_off_synth(engine,unit,token);
+                token=redbird_engine_note_on_synth(engine,unit,uint8_t(36+unit*12+n*3+block%12),.78f,false,0);
+            }
+            for(int instrument=1;instrument<=11;++instrument)for(int unit:{2,3})
+                redbird_engine_trigger_drum(engine,unit,instrument,.78f,-1,-1,-1,false,-1);
+        }
+        redbird_engine_render(engine,512,l.data(),r.data());
+    }
+    allocation_guard=false;
+    std::printf("Live chords + simultaneous drum hits: allocations/frees %zu/%zu\n",render_allocations,render_frees);
+    check(render_allocations==0&&render_frees==0,"Live-note/drum event handling must not allocate or free");
+    redbird_engine_destroy(engine);
+}
+int main() { originalFilterLandmarks();originalEnvelopeRules();stableStereoAndRates();highRatePoleStability();synthResonancePassband();synthResonanceLandmarksAndStability();realtimeLiveChordsAndDrums();benchmark();std::printf("PCF checks: %d failures\n",failures);return failures?1:0; }

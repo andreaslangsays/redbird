@@ -23,6 +23,7 @@ struct MIDIParameterChoice: Identifiable {
 @MainActor struct MIDISettingsView: View {
     @ObservedObject var store: SettingsStore
     @ObservedObject var manager: MIDIManager
+    var showsComputerKeyboard = true
     @State private var learnTarget: UInt32 = 0x1001
     @State private var learnMode: MIDIEncoderMode = .absolute
     var body: some View {
@@ -33,7 +34,21 @@ struct MIDIParameterChoice: Identifiable {
                     Spacer()
                     Button("Panic · Noten aus") { manager.panic() }
                 }
-                Toggle("MIDI-Eingang aktiv", isOn: $store.profile.midi.enabled)
+                if showsComputerKeyboard {
+                    VStack(alignment:.leading,spacing:6) {
+                        Text("Computertastatur · Standalone").font(.headline)
+                        Text("Immer verfügbar, auch ohne MIDI-Gerät. Die MIDI-Taste im Rack wählt das Spielziel.")
+                        Text("Weiß: A S D F G H J K L Ö Ä · Schwarz: W E T Z U O P").font(.system(.caption,design:.monospaced))
+                        Text("Y/X: Oktave des gewählten Synths. Drums: elf feste Instrumente auf den weißen Tasten. Akkorde bei polyphonen Engines; 303 mit letzter-Note-Priorität.").font(.caption).foregroundStyle(.secondary)
+                        HStack {
+                            ForEach(0..<2,id:\.self) { unit in
+                                Stepper("Synth \(unit+1): C\(store.profile.computerKeyboardOctaves[unit])",value:$store.profile.computerKeyboardOctaves[unit],in:1...8)
+                            }
+                        }
+                        Text("Texteingaben und Cmd-/Option-/Ctrl-Kürzel bleiben frei.").font(.caption).foregroundStyle(.secondary)
+                    }.padding(10).background(Color.secondary.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius:6))
+                }
+                Toggle(showsComputerKeyboard ? "Hardware-MIDI-Eingang aktiv" : "MIDI-Eingang aktiv", isOn: $store.profile.midi.enabled)
                 HStack {
                     Picker("Gerät", selection: sourceBinding) {
                         Text("Automatisch (MiniLab bevorzugt)").tag(Int64.min)

@@ -12,6 +12,9 @@ import RedbirdCore
     @Published private(set) var learningAddress: UInt32?
     private let input: CoreMIDIInput
     private var router: MIDIControllerRouter?
+    private weak var attachedEngine: AudioEngine?
+    private weak var attachedStore: SettingsStore?
+    private(set) var computerKeyboard: ComputerKeyboardController?
     private var settingsSubscription: AnyCancellable?
     private var configuration: SettingsProfile?
     private var activeSource: MIDIInputSource?
@@ -23,8 +26,13 @@ import RedbirdCore
         refreshSources()
     }
     func attach(engine: AudioEngine, store: SettingsStore) {
-        router?.panic()
-        router = MIDIControllerRouter(engine: engine, store: store)
+        guard attachedEngine !== engine || attachedStore !== store else { return }
+        computerKeyboard?.releaseAll();router?.panic()
+        attachedEngine=engine;attachedStore=store
+        let nextRouter=MIDIControllerRouter(engine:engine,store:store)
+        router=nextRouter
+        computerKeyboard=ComputerKeyboardController(router:nextRouter,store:store)
+        learningAddress=nil
         rackLearn.cancel()
         router?.onChange = { [weak self] in
             guard let self else { return }

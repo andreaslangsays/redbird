@@ -17,6 +17,7 @@ import RedbirdCore
     private(set) var learningAddress: UInt32?
     private var learningMode: MIDIEncoderMode = .absolute
     var currentNote: UInt8? { notes.last?.note }
+    var onReset: (() -> Void)?
     var onChange: (() -> Void)?
     var onLearned: ((UInt32, Int, UInt8) -> Void)?
     init(engine: AudioEngine, store: SettingsStore) {
@@ -47,15 +48,34 @@ import RedbirdCore
     private func clearHeldNotes() {
         engine?.midiRecording.finishAll()
         notes.removeAll(keepingCapacity: true); sustainedChannels.removeAll(keepingCapacity: true)
+        onReset?()
     }
     /// Called once per receive batch, retaining MainActor as the sole producer.
     func flushImmediate() { engine?.controller.flushPending() }
-    func receive(_ message: MIDIMessage) {
-        guard profile.midi.enabled, (1...16).contains(message.channel) else { return }
-        let mainChannel = profile.midiChannel == 0 || profile.midiChannel == message.channel
+    /// Lane zero is internal only: physical MIDI remains channels1...16. This
+    /// separates held notes and recording ownership without inventing a device.
+    func receiveComputerNote(_ note: UInt8, pressed: Bool) {
+        receive(pressed ? .noteOn(channel:0,note:note,velocity:100) : .noteOff(channel:0,note:note), computer:true)
+        flushImmediate()
+    }
+    func releaseComputerNotes() {
+        let previous=notes.last, owned=notes.filter { $0.channel == 0 }
+        notes.removeAll { $0.channel == 0 }
+        if isPolyphonicTarget {
+            for pitch in Set(owned.map(\.note)) where !notes.contains(where: { $0.note == pitch }) {
+                engine?.controller.liveNoteOff(unit:profile.midi.noteTarget,note:Int(pitch))
+            }
+        } else { updateVoice(previous:previous) }
+        flushImmediate()
+        for note in owned { engine?.midiRecording.noteOff(channel:0,note:note.note) }
+    }
+    func receive(_ message: MIDIMessage) { receive(message,computer:false) }
+    private func receive(_ message: MIDIMessage, computer: Bool) {
+        guard computer ? message.channel == 0 : (profile.midi.enabled && (1...16).contains(message.channel)) else { return }
+        let mainChannel = computer || profile.midiChannel == 0 || profile.midiChannel == message.channel
         let triggerChannel = profile.midi.patternTriggerChannel == 0 ? mainChannel :
             profile.midi.patternTriggerChannel == message.channel
-        if profile.midi.patternTriggerTarget != .off && triggerChannel {
+        if !computer && profile.midi.patternTriggerTarget != .off && triggerChannel {
             switch message {
             case let .noteOn(_, note, velocity):
                 guard note < 128, velocity > 0, velocity < 128 else { return }
@@ -116,18 +136,27 @@ import RedbirdCore
             guard note < 128, velocity > 0, velocity < 128 else { return }
             let unit = profile.midi.noteTarget
             if unit >= 2 {
-                if let instrument = profile.midi.drumInstrument(note: note, unit: unit) {
+                let instrument = computer ? ((1...11).contains(note) ? Int(note) : nil) : profile.midi.drumInstrument(note:note,unit:unit)
+                if let instrument {
+                    if computer {
+                        engine?.controller.liveNoteOn(unit:unit,note:instrument,velocity:Float(velocity)/127)
+                        flushImmediate()
+                    }
                     engine?.midiRecording.noteOn(unit: unit, channel: channel, note: note, velocity: velocity, instrument: instrument)
-                    engine?.controller.liveNoteOn(unit: unit, note: instrument, velocity: Float(velocity) / 127)
+                    if !computer { engine?.controller.liveNoteOn(unit:unit,note:instrument,velocity:Float(velocity)/127) }
                 }
             } else {
+                if computer {
+                    engine?.controller.liveNoteOn(unit:unit,note:Int(note),velocity:Float(velocity)/127)
+                    flushImmediate()
+                }
                 engine?.midiRecording.noteOn(unit: unit, channel: channel, note: note, velocity: velocity)
                 notes.removeAll { $0.channel == channel && $0.note == note }
                 notes.append(.init(channel: channel, note: note, velocity: velocity, pressed: true))
-                engine?.controller.liveNoteOn(unit: unit, note: Int(note), velocity: Float(velocity) / 127)
+                if !computer { engine?.controller.liveNoteOn(unit:unit,note:Int(note),velocity:Float(velocity)/127) }
             }
         case let .noteOff(channel, note):
-            engine?.midiRecording.noteOff(channel: channel, note: note)
+            if !computer { engine?.midiRecording.noteOff(channel:channel,note:note) }
             let previous = notes.last
             let wasHeld = notes.contains { $0.channel == channel && $0.note == note }
             if sustainedChannels.contains(channel) {
@@ -138,6 +167,7 @@ import RedbirdCore
                     engine?.controller.liveNoteOff(unit: profile.midi.noteTarget, note: Int(note))
                 }
             } else { updateVoice(previous: previous) }
+            if computer { flushImmediate();engine?.midiRecording.noteOff(channel:channel,note:note) }
         }
     }
     private var isPolyphonicTarget: Bool {

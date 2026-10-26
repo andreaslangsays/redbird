@@ -239,11 +239,12 @@ import RedbirdCore
 @MainActor private struct RackReferenceMIDIStatus: View {
     @ObservedObject private var manager = MIDIManager.shared
     @ObservedObject private var settings = SettingsStore.shared
+    @Environment(\.computerKeyboardAvailable) private var computerKeyboard
     var body: some View {
         HStack(spacing: 10) {
             Circle().fill(settings.profile.midi.enabled && manager.connectedSourceName != nil ? Color.green : Color(white: 0.35)).frame(width: 10, height: 10)
-            Text(settings.profile.midi.enabled ? manager.connectedSourceName ?? "Kein MIDI-Gerät" : "MIDI aus").lineLimit(1)
-            Text(settings.profile.midiChannel == 0 ? "Alle Kanäle" : "Kanal \(settings.profile.midiChannel)").foregroundStyle(.gray)
+            Text(settings.profile.midi.enabled ? manager.connectedSourceName ?? (computerKeyboard ? "Tastatur aktiv" : "Kein MIDI-Gerät") : (computerKeyboard ? "Tastatur aktiv" : "MIDI aus")).lineLimit(1)
+            Text(computerKeyboard && (!settings.profile.midi.enabled || manager.connectedSourceName == nil) ? ["Synth 1","Synth 2","Drum 1","Drum 2"][settings.profile.midi.noteTarget] : settings.profile.midiChannel == 0 ? "Alle Kanäle" : "Kanal \(settings.profile.midiChannel)").foregroundStyle(.gray)
         }.font(.system(size: 11)).padding(.horizontal, 12).frame(width: 260, height: 30).background(Color.black.opacity(0.5)).clipShape(RoundedRectangle(cornerRadius: 3))
     }
 }

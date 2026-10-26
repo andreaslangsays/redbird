@@ -34,16 +34,17 @@ extension TR909State: RackMixState {
     let unit: Int
     var dark = false
     @ObservedObject private var settings = SettingsStore.shared
-    private var selected: Bool { settings.profile.midi.enabled && settings.profile.midi.noteTarget == unit }
+    @Environment(\.computerKeyboardAvailable) private var computerKeyboard
+    private var selected: Bool { (settings.profile.midi.enabled || computerKeyboard) && settings.profile.midi.noteTarget == unit }
     var body: some View {
-        Button { settings.selectMIDITarget(unit) } label: {
+        Button { settings.selectMIDITarget(unit,allowComputerKeyboard:computerKeyboard) } label: {
             VStack(spacing: 4) {
                 RoundedRectangle(cornerRadius: 3).fill(Color(white: 0.06)).frame(width: 22, height: 22)
                     .overlay(RoundedRectangle(cornerRadius: 1).fill(selected ? RackDesign.cyan : Color(white: 0.24)).padding(5))
                     .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.white.opacity(0.25)))
                 Text("MIDI").font(.system(size: 8)).foregroundStyle(dark ? Color(white: 0.85) : Color.black)
             }
-        }.buttonStyle(.plain).disabled(!settings.profile.midi.enabled)
+        }.buttonStyle(.plain).disabled(!settings.profile.midi.enabled && !computerKeyboard)
             .accessibilityLabel("MIDI-Ziel \(["Synth 1", "Synth 2", "Drum 1", "Drum 2"][unit])")
             .accessibilityValue(selected ? "ausgewählt" : "nicht ausgewählt")
     }
@@ -97,6 +98,7 @@ extension TR909State: RackMixState {
                 RackMixToggle(isOn: state.isMixOn, onToggle: { state.isMixOn.toggle() }, dark: false, compact: false)
                 soloButton
                 RackMIDISwitch(unit: unit)
+                if unit<2 { ComputerKeyboardOctaveControls(unit:unit) }
             }
             panKnob(34, dark: false)
             delayKnob(34, dark: false)

@@ -12,8 +12,8 @@ import RedbirdCore
             if let data = try? JSONEncoder().encode(profile) { defaults.set(data, forKey: Self.storageKey) }
         }
     }
-    @discardableResult func selectMIDITarget(_ unit: Int) -> Bool {
-        guard profile.midi.enabled, (0..<4).contains(unit) else { return false }
+    @discardableResult func selectMIDITarget(_ unit: Int, allowComputerKeyboard: Bool = false) -> Bool {
+        guard (profile.midi.enabled || allowComputerKeyboard), (0..<4).contains(unit) else { return false }
         if profile.midi.noteTarget != unit { profile.midi.noteTarget = unit }
         return true
     }

@@ -18,11 +18,13 @@ public struct SettingsProfile: Codable, Equatable {
     public var engineTrims: [Float] = [0, 0, 0, 0, 0, 0]
     // Tune, cutoff, resonance, envelope modulation, decay, accent; both TB-303s.
     public var bassRanges = Array(repeating: NormalizedControlRange(), count: 6)
+    /// Independent starting octaves for the two standalone computer-keyboard targets.
+    public var computerKeyboardOctaves = [2,3]
     /// 0 = all channels.
     public var midiChannel = 0
     public var midi = MIDIConfiguration()
     public init() {}
-    private enum CodingKeys: String, CodingKey { case version, unitTrims, engineTrims, bassRanges, midiChannel, midi, peakProtection, synthFilterSlopes, synthResonanceScales }
+    private enum CodingKeys: String, CodingKey { case computerKeyboardOctaves, version, unitTrims, engineTrims, bassRanges, midiChannel, midi, peakProtection, synthFilterSlopes, synthResonanceScales }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = try c.decode(Int.self, forKey: .version)
@@ -32,11 +34,13 @@ public struct SettingsProfile: Codable, Equatable {
         synthFilterSlopes = try c.decodeIfPresent([Int].self, forKey: .synthFilterSlopes) ?? Array(repeating: 24, count: 6)
         synthResonanceScales = try c.decodeIfPresent([Float].self, forKey: .synthResonanceScales) ?? Array(repeating: 1, count: 6)
         bassRanges = try c.decode([NormalizedControlRange].self, forKey: .bassRanges)
+        computerKeyboardOctaves = try c.decodeIfPresent([Int].self,forKey:.computerKeyboardOctaves) ?? [2,3]
         midiChannel = try c.decode(Int.self, forKey: .midiChannel)
         midi = try c.decodeIfPresent(MIDIConfiguration.self, forKey: .midi) ?? .init()
     }
     public var isValid: Bool {
-        midi.isValid && version == 1 && unitTrims.count == 4 && unitTrims.allSatisfy { $0.isFinite && (-12...12).contains($0) }
+        computerKeyboardOctaves.count == 2 && computerKeyboardOctaves.allSatisfy { (1...8).contains($0) }
+        && midi.isValid && version == 1 && unitTrims.count == 4 && unitTrims.allSatisfy { $0.isFinite && (-12...12).contains($0) }
         && engineTrims.count == 6 && engineTrims.allSatisfy { $0.isFinite && (-12...12).contains($0) }
         && peakProtection.isFinite && (0...1).contains(peakProtection)
         && synthFilterSlopes.count == 6 && synthFilterSlopes.allSatisfy { $0 == 12 || $0 == 24 }

@@ -27,6 +27,8 @@ import AppKit
             .background(RackWindowHost(rackSize: CGSize(width: RackDesignLayout.width, height: canvasHeight), zoomMode: zoomMode, isFullScreen: $isFullScreen))
         }
         .environmentObject(MIDIManager.shared.rackLearn)
+        .environment(\.computerKeyboardAvailable,true)
+        .background(ComputerKeyboardInput(engine:audioEngine,store:.shared,manager:.shared))
         .background(RackMIDILearnShortcuts(learn: MIDIManager.shared.rackLearn))
         .navigationTitle(audioEngine.documentTitle + (KitReviewStore.isReviewBuild ? " · Klangset-Test" : ""))
         .focusedSceneValue(\.audioTransport, audioEngine).preferredColorScheme(.dark)
