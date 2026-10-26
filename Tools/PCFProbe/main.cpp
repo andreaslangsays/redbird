@@ -201,7 +201,7 @@ static void realtimeLiveChordsAndDrums() {
                 token=redbird_engine_note_on_synth(engine,unit,uint8_t(36+unit*12+n*3+block%12),.78f,false,0);
             }
             for(int instrument=1;instrument<=11;++instrument)for(int unit:{2,3})
-                redbird_engine_trigger_drum(engine,unit,instrument,.78f,-1,-1,-1,false,-1);
+                redbird_engine_trigger_drum(engine,unit,instrument,redbird_control_drum_step_gain(unit,1+instrument%3,true,1,false),-1,-1,-1,false,-1);
         }
         redbird_engine_render(engine,512,l.data(),r.data());
     }

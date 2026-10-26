@@ -310,7 +310,6 @@ final class CxxDirectAdapter {
         let index = UInt32(patternStep)
         let total = rt_hit(pattern, 0, index) > 0
         let accentLevel = redbird_engine_get_parameter(engine, unit == 2 ? 0x3005 : 0x4000)
-        let accent = total ? 1.0 + accentLevel * 0.8 : 1.0
         let ch = rt_hit(pattern, unit == 2 ? 11 : 8, index)
         let oh = rt_hit(pattern, unit == 2 ? 10 : 9, index)
         
@@ -318,7 +317,7 @@ final class CxxDirectAdapter {
             let value = rt_hit(pattern, UInt32(inst), index)
             guard value > 0 else { continue }
             if oh > 0 && ch > 0 && inst == (unit == 2 ? 11 : 8) { continue }
-            let velocity: Float = (value == 2 ? 1.0 : value == 3 ? 0.7 : 0.65) * accent
+            let velocity = redbird_control_drum_step_gain(Int32(unit), Int32(value), total, accentLevel, false)
             redbird_engine_trigger_drum(engine, Int32(unit), Int32(inst), velocity, -1.0, -1.0, -1.0, false, -1.0)
             
             if unit == 3 && value == 3 {
@@ -327,7 +326,7 @@ final class CxxDirectAdapter {
                     flam[i] = CxxPendingFlam(
                         remaining: Int(sampleRate * (0.01 + Double(flamTime) * 0.05)),
                         instrument: UInt8(inst),
-                        velocity: accent
+                        velocity: redbird_control_drum_step_gain(Int32(unit), Int32(value), total, accentLevel, true)
                     )
                     break
                 }

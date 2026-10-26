@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Swift-5.9-orange?style=flat&logo=swift" alt="Swift 5.9">
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20%7C%20Intel-blue?style=flat" alt="Universal Binary">
   <img src="https://img.shields.io/badge/Plugin-AUv3-green?style=flat" alt="AUv3">
-  <img src="https://img.shields.io/badge/Version-1.0.0-crimson?style=flat" alt="v1.0.0">
+  <img src="https://img.shields.io/badge/Version-1.0.1-crimson?style=flat" alt="v1.0.1">
   <img src="https://img.shields.io/badge/License-Proprietary-lightgrey?style=flat" alt="License">
 </p>
 
@@ -139,6 +139,9 @@ Standalone preferences are global; hosted controls belong to each AU instance.
   - Hold several keys for chords on polyphonic engines. The 303 uses last-note priority and returns to the previous held note.
   - Drum machines use a fixed assignment of the eleven white keys to their eleven instruments; simultaneous hits are supported.
   - Text fields and command shortcuts keep normal keyboard behavior. Releasing focus stops keyboard notes. The AUv3 editor leaves the host keyboard untouched.
+- **Original Drum Dynamics**:
+  - Pattern hits use the original 808/909 soft, strong and flam gains, including the full Accent range.
+  - Original PCM levels are preserved; MIDI velocity remains linear and independent of pattern dynamics.
 - **Full MIDI Integration**:
   - MIDI Learn for all rack knobs and faders.
   - Live MIDI recording directly into sequencer patterns.

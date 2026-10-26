@@ -500,6 +500,9 @@ public:
     }
 
     void trigger(int inst, float vel, float tune, float decay, float tone, bool variant, float snappy) {
+        // Original high 909 + full Accent reaches 2*(1+127/32)=9.9375.
+        // Preserve those dynamics before channel/master processing.
+        vel = std::isfinite(vel) ? std::clamp(vel,0.0f,9.9375f) : 0.0f;
         int sample_id = 1000;
         int i_idx = (inst >= 0 && inst < 12) ? inst : 0;
         float t = (tune >= 0.0f) ? std::max(0.0f, std::min(1.0f, tune)) : param_tune[i_idx];
@@ -562,7 +565,7 @@ public:
         v.sample = &sample_bank[idx];
         v.position = 0.0;
         v.rate = (v.sample->sample_rate / engine_sample_rate) * pitch;
-        v.gain = std::max(0.0f, std::min(1.8f, (inst == 2 ? v_gain * 0.65f : v_gain)));
+        v.gain = inst == 2 ? v_gain * 0.65f : v_gain;
         v.env = 1.0f;
         v.decay = decay_coeff;
         v.tone = tn;
@@ -589,7 +592,7 @@ public:
                 nv.sample = &sample_bank[n_idx];
                 nv.position = 0.0;
                 nv.rate = nv.sample->sample_rate / engine_sample_rate;
-                nv.gain = std::max(0.0f, std::min(1.8f, vel * level_gain(param_level[2]) * s_val * 0.5f));
+                nv.gain = vel * level_gain(param_level[2]) * s_val * 0.5f;
                 nv.env = 1.0f;
                 nv.decay = decay_coeff;
                 nv.tone = tn;
@@ -1672,6 +1675,14 @@ uint16_t redbird_control_pitch_step(int unit,int code) {
 }
 float redbird_control_level_gain(float normalized) { return redbird::level_gain(normalized); }
 float redbird_control_mixer_gain(float normalized) { return redbird::mixer_gain(normalized); }
+float redbird_control_drum_step_gain(int unit,int step,bool accent,float accent_level,bool flam_repeat) {
+    if((unit!=2 && unit!=3) || step<1 || step>3 || (flam_repeat && (unit!=3 || step!=3)))return 0;
+    // Original 808 step dispatcher and 909 low/high/flam branches. Accent uses
+    // the 7-bit code divided by 32, independently of the squared instrument Level.
+    const float accent_gain=accent ? 1.0f+redbird::control_code(accent_level)/32.0f : 1.0f;
+    const float hit_gain=unit==2 ? 1.0f : flam_repeat ? 1.5f : step==2 ? 2.0f : 0.8f;
+    return hit_gain*accent_gain;
+}
 
 uint8_t redbird_pcf_period(int pattern) {
     return pattern >= 0 && pattern < 55 ? redbird::original_pcf::periods[pattern] : 0;

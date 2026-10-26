@@ -1,6 +1,7 @@
 // Compile the actual native renderer to test controls before master saturation.
 #include "../../Sources/RedbirdNativeEngine/src/RedbirdNativeEngine.cpp"
 #include <cstdio>
+#include <tuple>
 static int failures=0;
 static void check(bool ok,const char* message) { if(!ok){++failures;std::fprintf(stderr,"FAIL: %s\n",message);} }
 static double stemLevel(int unit,float channel,float instrument=1) {
@@ -21,6 +22,33 @@ static double stemLevel(int unit,float channel,float instrument=1) {
     const int bus=unit<2?unit+1:unit==2?3:8;
     double energy=0;for(float x:l[bus])energy+=double(x)*x;
     redbird_engine_destroy(e);return std::sqrt(energy/512);
+}
+static void originalStepLandmarks() {
+    for(int code:{0,63,100,127}) {
+        const float a=1+code/32.f;
+        for(bool accented:{false,true}) {
+            const float base=accented?a:1;
+            for(auto [unit,step,hit]:{std::tuple<int,int,float>{2,1,1},{3,1,.8f},{3,2,2},{3,3,.8f}})
+                check(std::abs(redbird_control_drum_step_gain(unit,step,accented,code/127.f,false)-base*hit)<1e-6f,
+                    "808/909 step and Accent original landmarks");
+            check(std::abs(redbird_control_drum_step_gain(3,3,accented,code/127.f,true)-base*1.5f)<1e-6f,
+                "Original 909 delayed flam gain");
+        }
+    }
+    check(redbird_control_drum_step_gain(2,0,false,1,false)==0,"Rest remains silent");
+    check(redbird_control_drum_step_gain(0,1,false,1,false)==0,"Invalid drum unit remains silent");
+}
+static void originalAccentHeadroom() {
+    for(int unit:{2,3}) {
+        auto* e=redbird_engine_create(48000,512);
+        std::array<float,512> sample{};sample.fill(.001f);
+        redbird_engine_load_sample(e,unit==2?1000:1026,sample.data(),512,48000);
+        redbird_engine_set_parameter(e,unit==2?0x3008:0x4005,1);
+        redbird_engine_trigger_drum(e,unit,1,9.9375f,.5,1,1,false,.5);
+        const auto& voice=e->drums[unit-2].voices[0];
+        check(std::abs(voice.gain-9.9375f)<1e-6f,"Original accented high hits must retain gain above 1.8");
+        redbird_engine_destroy(e);
+    }
 }
 static void originalGainLandmarks() {
     // Independent floats read from original initializer0x100046b0 table0x10054550.
@@ -79,7 +107,7 @@ static void quantizedSilentPCFRoute() {
     redbird_engine_destroy(a);redbird_engine_destroy(b);
 }
 int main() {
-    originalGainLandmarks();originalMaster();quantizedSilentPCFRoute();
+    originalGainLandmarks();originalMaster();originalStepLandmarks();originalAccentHeadroom();quantizedSilentPCFRoute();
     const double tail=delayTail(1);check(tail>0,"Delay fixture must produce an effect tail");
     check(std::abs(delayTail(64.f/127)/tail-.06847710907459259)<1e-5,"Delay send must use original level law");
     std::printf("Native mix checks: %d failures\n",failures);return failures?1:0;

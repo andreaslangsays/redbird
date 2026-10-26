@@ -80,6 +80,10 @@ uint16_t redbird_control_pitch_step(int unit, int code);
 float redbird_control_level_gain(float normalized);
 /* Mixer channel/send gain, distinct from per-instrument drum Level. */
 float redbird_control_mixer_gain(float normalized);
+/* Original pattern-hit dynamics, separate from linear live-MIDI velocity.
+   unit2: 808; unit3: 909. step1: low, step2: high, step3: flam.
+   flam_repeat selects the delayed second strike. No allocation or state. */
+float redbird_control_drum_step_gain(int unit, int step, bool accent, float accent_level, bool flam_repeat);
 
 /* Encoded PCF source data; invalid indices return zero. */
 uint8_t redbird_pcf_period(int pattern);

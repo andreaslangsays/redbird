@@ -143,7 +143,7 @@ extension AudioEngine {
         VStack(spacing: 0) {
             // AU Control bar
             HStack(spacing: 12) {
-                Text("AUv3 · v1.0.0").font(.system(size: 10, weight: .bold, design: .monospaced))
+                Text("AUv3 · v1.0.1").font(.system(size: 10, weight: .bold, design: .monospaced))
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(RackDesign.cyan.opacity(0.2))
                     .foregroundColor(RackDesign.cyan)
