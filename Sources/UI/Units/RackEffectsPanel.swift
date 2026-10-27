@@ -43,7 +43,7 @@ import RedbirdCore
                 }
                 VStack(spacing: 10) {
                     Text("VOL").font(.system(size: 9, weight: .bold, design: .monospaced))
-                    RackFader(value: state.controlBinding(\.masterVolume), publisher: state.$masterVolume.eraseToAnyPublisher(), height: 116).midiLearnParameter(.fxMasterVolume)
+                    RackFader(value: state.controlBinding(\.masterVolume), publisher: state.$masterVolume.eraseToAnyPublisher(), height: 116, showMixerGain:true).midiLearnParameter(.fxMasterVolume)
                 }
             }
             HStack { Spacer(); Button("COMP") { state.masterCompOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.masterCompOn, compact: true)) }.padding(.horizontal, 16)

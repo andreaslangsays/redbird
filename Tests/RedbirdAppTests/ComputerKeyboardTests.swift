@@ -113,6 +113,50 @@ import RedbirdCore
         rig.off(48)
         XCTAssertNil(rig.router.currentNote)
     }
+    func testSynthTwoModernVoiceLevelCanBeUnmutedWithoutChangingKeyboardRouting() {
+        for kind in SynthEngineKind.allCases where kind != .tb303 {
+            let rig=MIDIRecordingRig();defer {rig.cleanup()}
+            rig.store.profile.midi.enabled=false;rig.store.profile.midi.noteTarget=1
+            rig.engine.synth2State.engineKind=kind
+            rig.engine.synth2State.accent=0
+            let keyboard=ComputerKeyboardController(router:rig.router,store:rig.store)
+            rig.render(128)
+            func peak() -> Float {
+                var left=[Float](repeating:0,count:4096),right=left
+                rig.engine.renderOffline(frameCount:4096,left:&left,right:&right)
+                return max(left.map(abs).max() ?? 0,right.map(abs).max() ?? 0)
+            }
+            _=keyboard.keyDown(code:0,characters:"a")
+            XCTAssertEqual(rig.router.currentNote,48)
+            XCTAssertEqual(peak(),0,"LEVEL0 intentionally silences modern engines")
+            _=keyboard.keyUp(code:0)
+            rig.engine.synth2State.accent=0.5
+            _=keyboard.keyDown(code:0,characters:"a")
+            XCTAssertGreaterThan(peak(),0.0001,"Restoring LEVEL must restore computer-key playback for \(kind)")
+            _=keyboard.keyUp(code:0)
+        }
+    }
+    func testSynthTwoComputerNotesReachEveryEngineStoppedAndPlaying() {
+        for kind in SynthEngineKind.allCases {
+            for playing in [false,true] {
+                let rig=MIDIRecordingRig();defer { rig.cleanup() }
+                rig.store.profile.midi.enabled=false
+                rig.engine.synth2State.engineKind=kind
+                var pattern=TB303Pattern.empty();pattern.engineOverride=kind
+                rig.engine.synth2State.currentPattern=pattern
+                let keyboard=ComputerKeyboardController(router:rig.router,store:rig.store)
+                rig.store.selectMIDITarget(1,allowComputerKeyboard:true)
+                if playing { rig.start(record:false) }
+                rig.render(128)
+                XCTAssertTrue(keyboard.keyDown(code:0,characters:"a"))
+                var left=[Float](repeating:0,count:4096),right=left
+                rig.engine.renderOffline(frameCount:4096,left:&left,right:&right)
+                let peak=max(left.map(abs).max() ?? 0,right.map(abs).max() ?? 0)
+                XCTAssertGreaterThan(peak,0.0001,"Synth2 \(kind), playing \(playing)")
+                _=keyboard.keyUp(code:0)
+            }
+        }
+    }
     func testDrumsRemainFixedAcrossHardwareLayoutAndSynthOctaves() {
         for unit in [2,3] {
             let rig=MIDIRecordingRig(); defer { rig.cleanup() }

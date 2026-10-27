@@ -3,6 +3,11 @@ import RedbirdCore
 @testable import Redbird
 
 @MainActor final class FactorySongTests: XCTestCase {
+    func testDefaultDrumFadersStartAtMatchingUnityGain() throws {
+        guard case let .legacy(song)=try FactorySongPreset.redbirdDefault.load() else { return XCTFail("Legacy default expected") }
+        XCTAssertEqual(song.tr808Volume,1)
+        XCTAssertEqual(song.tr909Volume,1,"The default909 must not start10dB below808")
+    }
     func testBothBundledSongsLoadTheirBanksSoundAndEffects() throws {
         XCTAssertEqual(FactorySongPreset.allCases.count, 7)
         for preset in [FactorySongPreset.redbirdDefault, .silentDefault] {

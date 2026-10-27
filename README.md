@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Swift-5.9-orange?style=flat&logo=swift" alt="Swift 5.9">
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20%7C%20Intel-blue?style=flat" alt="Universal Binary">
   <img src="https://img.shields.io/badge/Plugin-AUv3-green?style=flat" alt="AUv3">
-  <img src="https://img.shields.io/badge/Version-1.0.1-crimson?style=flat" alt="v1.0.1">
+  <img src="https://img.shields.io/badge/Version-1.0.2-crimson?style=flat" alt="v1.0.2">
   <img src="https://img.shields.io/badge/License-Proprietary-lightgrey?style=flat" alt="License">
 </p>
 
@@ -72,6 +72,13 @@ seven-bit gain curve; the master uses twice that curve. Drum instrument Level
 knobs retain their separate squared curve. Synth engines share the same mixer
 law as the 808 and 909. The five new factory mixes encode their intended gains
 with these original controls. Per-engine and per-track dB trims remain separate.
+Mixer and master faders display attenuation in dB relative to fully open; their
+physical positions still follow the original curve. The bundled default song
+starts both drum channels at the same unity fader setting.
+
+For Acid Bass, the sixth common knob is **ACCENT**. The five modern engines use
+that address for **LEVEL**: zero intentionally mutes the voice, including live
+keyboard notes. Their panel now labels this explicitly and displays “Stumm” at zero.
 
 ## Klang & Filter preferences
 

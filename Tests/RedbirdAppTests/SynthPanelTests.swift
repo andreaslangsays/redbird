@@ -27,6 +27,17 @@ import RedbirdCore
             }
         }
     }
+    func testModernVoiceLevelIsLabelledAsLevelAndZeroAsMuted() {
+        for unit in 0..<2 {
+            for kind in SynthEngineKind.allCases {
+                let control=RackSynthCatalog.controls(kind:kind,unit:unit)[5]
+                XCTAssertEqual(control.title,kind == .tb303 ? "ACCENT" : "LEVEL")
+                if kind != .tb303 {
+                    XCTAssertEqual(RackSynthCatalog.formattedValue(kind:kind,parameter:control.id,value:0),"Stumm")
+                }
+            }
+        }
+    }
     func testDSPFormattersAndWaveformAvailability() {
         for (value, expected) in [(Float(0), "1:1"), (0.125, "2:1"), (0.5, "5:1"), (0.875, "8:1"), (1, "8:1")] {
             XCTAssertEqual(RackSynthCatalog.formattedValue(kind: .fm2, parameter: .s1Shape, value: value), expected)

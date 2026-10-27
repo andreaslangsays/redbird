@@ -28,7 +28,7 @@ enum RackSynthCatalog {
         let common: [RackControlDescriptor<TB303State>] = [
             .init("TUNE",ids[0],\.tune,\.$tune), .init("CUTOFF",ids[1],\.cutoff,\.$cutoff),
             .init("RESO",ids[2],\.resonance,\.$resonance), .init("ENV MOD",ids[3],\.envMod,\.$envMod),
-            .init("DECAY",ids[4],\.decay,\.$decay), .init("ACCENT",ids[5],\.accent,\.$accent)
+            .init("DECAY",ids[4],\.decay,\.$decay), .init(kind == .tb303 ? "ACCENT" : "LEVEL",ids[5],\.accent,\.$accent)
         ]
         guard kind != .tb303 else { return common }
         return common + [
@@ -39,6 +39,7 @@ enum RackSynthCatalog {
     }
     static func formattedValue(kind: SynthEngineKind, parameter: ParameterID, value: Float) -> String {
         let v = max(0, min(1, value))
+        if kind != .tb303, (parameter == .s1Accent || parameter == .s2Accent), v == 0 { return "Stumm" }
         switch parameter {
         case .s1Tune,.s2Tune: return kind == .tb303 ? OriginalInstrumentControls.bassTuningText(v) : String(format: "%+.1f st", (v - 0.5) * 24)
         case .s1Attack,.s2Attack: return String(format: "%.0f ms", (0.001 + 3*v*v)*1000)

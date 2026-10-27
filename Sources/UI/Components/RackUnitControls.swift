@@ -102,7 +102,7 @@ extension TR909State: RackMixState {
             }
             panKnob(34, dark: false)
             delayKnob(34, dark: false)
-            RackFader("VOL", value: state.controlBinding(\.volume), publisher: state.rackVolumePublisher, height: 68).midiLearnParameter(ids[0])
+            RackFader("VOL", value: state.controlBinding(\.volume), publisher: state.rackVolumePublisher, height: 68, showMixerGain:true).midiLearnParameter(ids[0])
             VStack(spacing: 4) { routingButtons }
         }.padding(.horizontal, 12).frame(height: RackDesignLayout.synthHeight)
     }
@@ -115,7 +115,7 @@ extension TR909State: RackMixState {
             soloButton
             HStack(spacing: 10) {
                 VStack(spacing: 8) { panKnob(23, dark: true); delayKnob(23, dark: true) }
-                RackFader("VOL", value: state.controlBinding(\.volume), publisher: state.rackVolumePublisher, height: 65).midiLearnParameter(ids[0])
+                RackFader("VOL", value: state.controlBinding(\.volume), publisher: state.rackVolumePublisher, height: 65, showMixerGain:true).midiLearnParameter(ids[0])
             }
             HStack(spacing: 3) {
                 Button("DIST") { state.distOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.distOn, compact: true, height: 19))

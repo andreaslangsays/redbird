@@ -198,7 +198,7 @@ import RedbirdCore
             ForEach(controls) { control in
                 RackKnob(control.title, value: state.controlBinding(control.path), publisher: state[keyPath: control.publisher].eraseToAnyPublisher(), diameter: 43, tint: palette.accent, dark: palette.dark, defaultValue: control.defaultValue,
                     formatter: { RackSynthCatalog.formattedValue(kind: kind, parameter: control.id, value: $0) },
-                    accessibilityTitle: MIDIParameterChoice.title(control.id.controlAddress!))
+                    accessibilityTitle: "\(kind.title) \(state.unitId) · \(control.title)")
                     .midiLearnParameter(control.id).frame(width: 80)
             }
         }

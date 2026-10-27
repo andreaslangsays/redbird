@@ -1,19 +1,24 @@
 import SwiftUI
 import Combine
+import RedbirdCore
 
 @MainActor struct RackFader: View {
     let binding: Binding<Float>
     let height: CGFloat
     let title: String
     let defaultValue: Float
+    let showMixerGain: Bool
     @StateObject private var observer: ParameterValueObserver
     @State private var tracking = false
 
-    init(_ title: String = "", value: Binding<Float>, publisher: AnyPublisher<Float, Never>, height: CGFloat = 70, defaultValue: Float = 0.8) {
-        self.title = title; self.binding = value; self.height = height; self.defaultValue = defaultValue
+    init(_ title: String = "", value: Binding<Float>, publisher: AnyPublisher<Float, Never>, height: CGFloat = 70, defaultValue: Float = 0.8, showMixerGain: Bool = false) {
+        self.title = title; self.binding = value; self.height = height; self.defaultValue = defaultValue; self.showMixerGain = showMixerGain
         _observer = StateObject(wrappedValue: ParameterValueObserver(initial: value.wrappedValue, publisher: publisher))
     }
 
+    private var readout: String {
+        showMixerGain ? OriginalInstrumentControls.mixerAttenuationText(observer.value) : "\(Int((observer.value*100).rounded())) %"
+    }
     var body: some View {
         VStack(spacing: 5) {
             if !title.isEmpty { Text(title).font(.system(size: 9, weight: .medium)) }
@@ -41,14 +46,18 @@ import Combine
                 .overlay(NativeControlSurface(kind: .fader(height: Double(height)), logicalHeight: height, value: Binding(get: { observer.value }, set: { binding.wrappedValue = $0 }), defaultValue: defaultValue, onTrackingChanged: { tracking = $0 }))
                 .overlay(alignment: .top) {
                     if tracking {
-                        Text("\(Int((observer.value * 100).rounded())) %").font(.system(size: 10, design: .monospaced))
+                        Text(readout).font(.system(size: 10, design: .monospaced))
                             .padding(4).background(Color.black).foregroundStyle(RackDesign.cyan).fixedSize().offset(y: -24)
                     }
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(title.isEmpty ? "Lautstärke" : title)
-                .accessibilityValue("\(Int((observer.value * 100).rounded())) Prozent")
+                .accessibilityValue(showMixerGain ? readout : "\(Int((observer.value * 100).rounded())) Prozent")
                 .accessibilityAdjustableAction { direction in binding.wrappedValue = max(0, min(1, observer.value + (direction == .increment ? 0.02 : -0.02))) }
+            if showMixerGain {
+                Text(readout).font(.system(size:7,design:.monospaced)).lineLimit(1).fixedSize()
+                    .help("Absenkung gegenüber dem voll geöffneten Fader auf der originalen logarithmischen Kennlinie")
+            }
         }
     }
 }
