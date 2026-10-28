@@ -22,7 +22,7 @@ import RedbirdCore
     var onLearned: ((UInt32, Int, UInt8) -> Void)?
     init(engine: AudioEngine, store: SettingsStore) {
         self.engine = engine; self.store = store; profile = store.profile
-        bindings = Dictionary(uniqueKeysWithValues: (engine.parameterBindings() + engine.synthParameterBindings() + engine.customPCFParameterBindings()).map { ($0.id.controlAddress!, $0) })
+        bindings = Dictionary(uniqueKeysWithValues: (engine.parameterBindings() + engine.synthParameterBindings() + engine.customPCFParameterBindings() + engine.mixerParameterBindings()).map { ($0.id.controlAddress!, $0) })
         engine.onLiveReset = { [weak self] in self?.clearHeldNotes() }
         subscription = store.$profile.filter(\.isValid).sink { [weak self] next in
             guard let self else { return }

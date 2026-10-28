@@ -56,6 +56,7 @@ public final class VUMeterState: ObservableObject {
     public let playbackIndicators = (0..<4).map { _ in PlaybackIndicator() }
     private let playbackTimeline = PlaybackTimeline()
     private var pollCount=0
+    let mixerState = MixerState()
     public let synth1State = TB303State(unitId: 1), synth2State = TB303State(unitId: 2)
     public let tr808State = TR808State(), tr909State = TR909State()
     public let fxState = MasterFXState()
@@ -84,6 +85,8 @@ public final class VUMeterState: ObservableObject {
         controller = EngineController(mailbox: initialKernel.mailbox)
         if let audioUnit {
             controller.parameterSink = { _, _ in }
+            controller.mixerSink = { _ in true }
+            mixerState.configuration=audioUnit.currentSong().mixerConfiguration
             controller.rackSink = { [weak audioUnit] rack in audioUnit?.publishEditorRack(&rack) ?? false }
         }
         controller.onLiveOverflow = { [weak self] in self?.stopPlayback() }
@@ -99,7 +102,7 @@ public final class VUMeterState: ObservableObject {
         } catch { preparationError = error.localizedDescription } }
         outputSampleRate = initialKernel.preparedSampleRate
         synth2State.waveform = .square; synth2State.cutoff = 0.42; synth2State.resonance = 0.65
-        bindStates(); setupFXRoutingMutualExclusion(); if audioUnit == nil { publishPatterns() }
+        bindMixer(); bindStates(); setupFXRoutingMutualExclusion(); if audioUnit == nil { publishPatterns() }
         if let settings {
             settingsSubscription = settings.$profile.filter(\.isValid).sink { [weak self] in self?.applySettings($0) }
         }
@@ -362,7 +365,7 @@ public final class VUMeterState: ObservableObject {
     private func setupFXRoutingMutualExclusion() {
         // Compressor mutual exclusion: Only one section or Master can have Compressor activated (Manual p. 66)
         synth1State.$compOn.dropFirst().sink { [weak self] on in
-            guard let self = self, on, !self.isUpdatingFXRouting else { return }
+            guard let self = self, on, !self.isUpdatingFXRouting, self.mixerState.configuration == nil else { return }
             self.isUpdatingFXRouting = true
             if self.synth2State.compOn { self.synth2State.compOn = false }
             if self.tr808State.compOn { self.tr808State.compOn = false }
@@ -372,7 +375,7 @@ public final class VUMeterState: ObservableObject {
         }.store(in: &cancellables)
         
         synth2State.$compOn.dropFirst().sink { [weak self] on in
-            guard let self = self, on, !self.isUpdatingFXRouting else { return }
+            guard let self = self, on, !self.isUpdatingFXRouting, self.mixerState.configuration == nil else { return }
             self.isUpdatingFXRouting = true
             if self.synth1State.compOn { self.synth1State.compOn = false }
             if self.tr808State.compOn { self.tr808State.compOn = false }
@@ -382,7 +385,7 @@ public final class VUMeterState: ObservableObject {
         }.store(in: &cancellables)
         
         tr808State.$compOn.dropFirst().sink { [weak self] on in
-            guard let self = self, on, !self.isUpdatingFXRouting else { return }
+            guard let self = self, on, !self.isUpdatingFXRouting, self.mixerState.configuration == nil else { return }
             self.isUpdatingFXRouting = true
             if self.synth1State.compOn { self.synth1State.compOn = false }
             if self.synth2State.compOn { self.synth2State.compOn = false }
@@ -392,7 +395,7 @@ public final class VUMeterState: ObservableObject {
         }.store(in: &cancellables)
         
         tr909State.$compOn.dropFirst().sink { [weak self] on in
-            guard let self = self, on, !self.isUpdatingFXRouting else { return }
+            guard let self = self, on, !self.isUpdatingFXRouting, self.mixerState.configuration == nil else { return }
             self.isUpdatingFXRouting = true
             if self.synth1State.compOn { self.synth1State.compOn = false }
             if self.synth2State.compOn { self.synth2State.compOn = false }
@@ -402,7 +405,7 @@ public final class VUMeterState: ObservableObject {
         }.store(in: &cancellables)
         
         fxState.$masterCompOn.dropFirst().sink { [weak self] on in
-            guard let self = self, on, !self.isUpdatingFXRouting else { return }
+            guard let self = self, on, !self.isUpdatingFXRouting, self.mixerState.configuration == nil else { return }
             self.isUpdatingFXRouting = true
             if self.synth1State.compOn { self.synth1State.compOn = false }
             if self.synth2State.compOn { self.synth2State.compOn = false }
@@ -620,7 +623,7 @@ public final class VUMeterState: ObservableObject {
         controller.onLiveOverflow = { [weak self] in self?.stopPlayback() }
         adapter = AudioBufferAdapter(kernel: replacement, maximumFrames: 1024)
         preparationError = nil
-        cancellables.removeAll(); bindStates(); setupFXRoutingMutualExclusion(); publishPatterns()
+        cancellables.removeAll(); bindMixer(); bindStates(); setupFXRoutingMutualExclusion(); publishPatterns()
         // Replacement replays validated state; only a real settings edit may
         // clamp stored controls. bindStates reinstalls future-edit limits.
         if let profile = appliedSettings { publishUnitTrims(profile, replacingOwner: true) }
@@ -634,6 +637,7 @@ public final class VUMeterState: ObservableObject {
         adapter = nil
     }
     public func loadRBSSong(_ song: RBSSong) {
+        restoreMixer(nil)
         soloState.reset()
         synth1State.synthPatch = SynthPatch(); synth2State.synthPatch = SynthPatch()
         documentURL = nil; documentTitle = song.title

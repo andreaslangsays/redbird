@@ -102,6 +102,19 @@ final class CxxDirectAdapter {
     private(set) var pcfMask: UInt64 = 0
     private(set) var compMask: UInt64 = 0
     
+    var channelMixerEnabled: Bool { redbird_engine_get_parameter(engine,0x7400)>0.5 }
+    func configureMixer(_ command: RTCommand) {
+        if command.value>0.5 {
+            withUnsafeBytes(of:command.mixer) { bytes in
+                let values=bytes.bindMemory(to:Float.self)
+                for unit in 0..<4 { for effect in 0..<3 {
+                    let value=values[unit*3+effect]
+                    if value.isFinite { redbird_engine_set_parameter(engine,UInt32(0x7410+unit*16+effect),max(0,min(1,value))) }
+                } }
+            }
+        }
+        redbird_engine_set_parameter(engine,0x7400,command.value>0.5 ? 1:0)
+    }
     func setParameter(_ id: ParameterID, value: Float) {
         if let address = id.globalSoundAddress { redbird_engine_set_parameter(engine, address, value); return }
         if id == .s1Engine || id == .s2Engine {
@@ -128,11 +141,11 @@ final class CxxDirectAdapter {
         case .d8PcfOn: if value > 0.5 { pcfMask |= 4 } else { pcfMask &= ~4 }
         case .d9PcfOn: if value > 0.5 { pcfMask |= 8 } else { pcfMask &= ~8 }
         
-        case .s1CompOn: if value > 0.5 { compMask = (compMask & ~0x1F) | 1 } else { compMask &= ~1 }
-        case .s2CompOn: if value > 0.5 { compMask = (compMask & ~0x1F) | 2 } else { compMask &= ~2 }
-        case .d8CompOn: if value > 0.5 { compMask = (compMask & ~0x1F) | 4 } else { compMask &= ~4 }
-        case .d9CompOn: if value > 0.5 { compMask = (compMask & ~0x1F) | 8 } else { compMask &= ~8 }
-        case .fxMasterCompOn: if value > 0.5 { compMask = (compMask & ~0x1F) | 16 } else { compMask &= ~16 }
+        case .s1CompOn: if value > 0.5 { compMask = (channelMixerEnabled ? compMask : (compMask & ~0x1F)) | 1 } else { compMask &= ~1 }
+        case .s2CompOn: if value > 0.5 { compMask = (channelMixerEnabled ? compMask : (compMask & ~0x1F)) | 2 } else { compMask &= ~2 }
+        case .d8CompOn: if value > 0.5 { compMask = (channelMixerEnabled ? compMask : (compMask & ~0x1F)) | 4 } else { compMask &= ~4 }
+        case .d9CompOn: if value > 0.5 { compMask = (channelMixerEnabled ? compMask : (compMask & ~0x1F)) | 8 } else { compMask &= ~8 }
+        case .fxMasterCompOn: if value > 0.5 { compMask = (channelMixerEnabled ? compMask : (compMask & ~0x1F)) | 16 } else { compMask &= ~16 }
         default: break
         }
     }

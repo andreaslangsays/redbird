@@ -238,11 +238,11 @@ uint64_t rt_callback_count(const RTMailbox *m) {return atomic_load_explicit(&m->
 void rt_set_gate(RTPattern *p,uint32_t step,uint8_t gate) { if(step<64) p->steps[step].reserved=gate; }
 
 void rt_callback_open(RTMailbox *m) { atomic_store_explicit(&m->callbackGate,0,memory_order_release); }
-struct RTAUControls { _Atomic uint64_t values[256]; _Atomic uint32_t route; _Atomic uint32_t soloMask; };
+struct RTAUControls { _Atomic uint64_t values[256]; _Atomic uint32_t route; _Atomic uint32_t soloMask; _Atomic uint64_t mixerSequence; _Atomic uint32_t mixerValues[12]; _Atomic uint32_t mixerEnabled; _Atomic uint32_t mixerAutomation; _Atomic uint64_t mixerDerivedState[12]; _Atomic uint32_t mixerDerivedValues[12]; };
 RTAUControls *rt_au_controls_create(void) {
     RTAUControls *p=calloc(1,sizeof(*p)); if(!p) return NULL;
     for(int i=0;i<256;i++) atomic_init(&p->values[i],0);
-    atomic_init(&p->route,0); atomic_init(&p->soloMask,0); return p;
+    atomic_init(&p->route,0); atomic_init(&p->soloMask,0); atomic_init(&p->mixerSequence,0); atomic_init(&p->mixerEnabled,0); atomic_init(&p->mixerAutomation,0); for(int i=0;i<12;i++) { atomic_init(&p->mixerValues[i],0); atomic_init(&p->mixerDerivedValues[i],0); atomic_init(&p->mixerDerivedState[i],0); } return p;
 }
 void rt_au_controls_destroy(RTAUControls *p) { free(p); }
 void rt_au_store(RTAUControls *p,uint32_t i,float v,bool dirty) {
@@ -281,3 +281,52 @@ void rt_set_pcf_pattern(RTRackSnapshot *r,const float *values,uint32_t length) {
 }
 const float *rt_pcf_values(const RTRackSnapshot *r) { return r ? r->pcf.values : NULL; }
 uint32_t rt_pcf_length(const RTRackSnapshot *r) { return r ? r->pcf.length : 0; }
+
+/* Single non-render writer, externally serialized by the AU host lock. */
+void rt_au_mixer_publish(RTAUControls *p,const float *values,uint32_t enabled) {
+    atomic_fetch_add_explicit(&p->mixerSequence,1,memory_order_seq_cst);
+    for(int i=0;i<12;i++) {
+        atomic_fetch_add_explicit(&p->mixerDerivedState[i],2,memory_order_seq_cst);
+        atomic_fetch_and_explicit(&p->mixerDerivedState[i],~1ULL,memory_order_seq_cst);
+    }
+    for(int i=0;i<12;i++) { uint32_t bits; memcpy(&bits,&values[i],4); atomic_store_explicit(&p->mixerValues[i],bits,memory_order_seq_cst); }
+    atomic_store_explicit(&p->mixerEnabled,enabled!=0,memory_order_seq_cst);
+    atomic_fetch_add_explicit(&p->mixerSequence,1,memory_order_seq_cst);
+}
+bool rt_au_mixer_take(const RTAUControls *p,float *values,uint32_t *enabled,uint64_t *revision) {
+    uint64_t before=atomic_load_explicit(&p->mixerSequence,memory_order_seq_cst);
+    if((before&1) || before==*revision) return false;
+    for(int i=0;i<12;i++) { uint32_t bits=atomic_load_explicit(&p->mixerValues[i],memory_order_seq_cst); memcpy(&values[i],&bits,4); }
+    *enabled=atomic_load_explicit(&p->mixerEnabled,memory_order_seq_cst);
+    if(before!=atomic_load_explicit(&p->mixerSequence,memory_order_seq_cst)) return false;
+    *revision=before; return true;
+}
+void rt_au_mixer_automate(RTAUControls *p,uint32_t index,bool legacyUpgrade) {
+    if(index>12) return;
+    atomic_fetch_or_explicit(&p->mixerAutomation,(1u<<index)|(legacyUpgrade?(1u<<16):0),memory_order_seq_cst);
+    if(index<12) {
+        atomic_fetch_add_explicit(&p->mixerDerivedState[index],2,memory_order_seq_cst);
+        atomic_fetch_and_explicit(&p->mixerDerivedState[index],~1ULL,memory_order_seq_cst);
+    }
+}
+uint32_t rt_au_mixer_pending(const RTAUControls *p) { return atomic_load_explicit(&p->mixerAutomation,memory_order_seq_cst); }
+uint32_t rt_au_mixer_take_automation(RTAUControls *p) { return atomic_exchange_explicit(&p->mixerAutomation,0,memory_order_seq_cst); }
+/* Derived legacy amounts never overwrite producer-owned scalar controls. A versioned
+   overlay makes one render CAS sufficient: any intervening producer invalidates it. */
+bool rt_au_mixer_derive(RTAUControls *p,uint32_t index,float value,uint64_t revision) {
+    if(index>=12 || !revision || (revision&1)) return false;
+    uint64_t old=atomic_load_explicit(&p->mixerDerivedState[index],memory_order_seq_cst);
+    if(atomic_load_explicit(&p->mixerAutomation,memory_order_seq_cst)&(1u<<index)) return false;
+    if(atomic_load_explicit(&p->mixerSequence,memory_order_seq_cst)!=revision) return false;
+    uint32_t bits; memcpy(&bits,&value,4);
+    atomic_store_explicit(&p->mixerDerivedValues[index],bits,memory_order_seq_cst);
+    return atomic_compare_exchange_strong_explicit(&p->mixerDerivedState[index],&old,old|1ULL,memory_order_seq_cst,memory_order_seq_cst);
+}
+bool rt_au_mixer_derived(const RTAUControls *p,uint32_t index,float *value) {
+    if(index>=12) return false;
+    uint64_t before=atomic_load_explicit(&p->mixerDerivedState[index],memory_order_seq_cst);
+    if(!(before&1ULL)) return false;
+    uint32_t bits=atomic_load_explicit(&p->mixerDerivedValues[index],memory_order_seq_cst);
+    if(before!=atomic_load_explicit(&p->mixerDerivedState[index],memory_order_seq_cst)) return false;
+    memcpy(value,&bits,4);return true;
+}

@@ -174,7 +174,7 @@ public final class RenderKernel {
                 acceptedRevision = max(acceptedRevision, command.revision)
             case 11:
                 setSoloMask(UInt32(truncatingIfNeeded: command.integer))
-            case 2, 3, 4, 6, 7, 8, 9, 10:
+            case 2, 3, 4, 6, 7, 8, 9, 10, 12:
                 consumeTransport(command, currentGeneration: rt_generation(handle))
             default: break
             }
@@ -197,6 +197,7 @@ public final class RenderKernel {
         if generation != currentGeneration { stopVoices(); generation = currentGeneration }
         if !isPlaying { cxxAdapter?.syncStoppedSynthEngines(rack: UnsafePointer(rack)) }
         switch command.kind {
+        case 12: cxxAdapter?.configureMixer(command)
         case 11:
             setSoloMask(UInt32(truncatingIfNeeded: command.integer))
         case 10:
@@ -291,7 +292,7 @@ public final class RenderKernel {
         case .s1IsMixOn: synth1State.isMixOn = v != 0
         case .s1DistOn: if synth1State.distOn != (v != 0) { distortion1.reset() }; synth1State.distOn = v != 0; synth1.distEnabled = v != 0
         case .s1PcfOn: synth1State.pcfOn = v != 0; synth1.pcfEnabled = v != 0
-        case .s1CompOn: if v != 0 { clearCompressorRouting() }; synth1State.compOn = v != 0; synth1.compEnabled = v != 0
+        case .s1CompOn: if v != 0 && cxxAdapter?.channelMixerEnabled != true { clearCompressorRouting() }; synth1State.compOn = v != 0; synth1.compEnabled = v != 0
         case .s2Tune: synth2.tune = v
         case .s2Cutoff: synth2.cutoff = v
         case .s2Resonance: synth2.resonance = v
@@ -305,7 +306,7 @@ public final class RenderKernel {
         case .s2IsMixOn: synth2State.isMixOn = v != 0
         case .s2DistOn: if synth2State.distOn != (v != 0) { distortion2.reset() }; synth2State.distOn = v != 0; synth2.distEnabled = v != 0
         case .s2PcfOn: synth2State.pcfOn = v != 0; synth2.pcfEnabled = v != 0
-        case .s2CompOn: if v != 0 { clearCompressorRouting() }; synth2State.compOn = v != 0; synth2.compEnabled = v != 0
+        case .s2CompOn: if v != 0 && cxxAdapter?.channelMixerEnabled != true { clearCompressorRouting() }; synth2State.compOn = v != 0; synth2.compEnabled = v != 0
         case .d8LtIsConga: tr808.ltIsConga = v != 0
         case .d8MtIsConga: tr808.mtIsConga = v != 0
         case .d8HtIsConga: tr808.htIsConga = v != 0
@@ -339,7 +340,7 @@ public final class RenderKernel {
         case .d8IsMixOn: tr808.isMuted = !(v != 0)
         case .d8DistOn: if tr808State.distOn != (v != 0) { distortion808.reset() }; tr808State.distOn = v != 0
         case .d8PcfOn: tr808State.pcfOn = v != 0
-        case .d8CompOn: if v != 0 { clearCompressorRouting() }; tr808State.compOn = v != 0
+        case .d8CompOn: if v != 0 && cxxAdapter?.channelMixerEnabled != true { clearCompressorRouting() }; tr808State.compOn = v != 0
         case .d9AccentLevel: tr909.accentLevel = v
         case .d9FlamTime: tr909.flamTime = v
         case .d9Bdtune: tr909.bdTune = v
@@ -374,9 +375,9 @@ public final class RenderKernel {
         case .d9IsMixOn: tr909.isMuted = !(v != 0)
         case .d9DistOn: if tr909State.distOn != (v != 0) { distortion909.reset() }; tr909State.distOn = v != 0
         case .d9PcfOn: tr909State.pcfOn = v != 0
-        case .d9CompOn: if v != 0 { clearCompressorRouting() }; tr909State.compOn = v != 0
+        case .d9CompOn: if v != 0 && cxxAdapter?.channelMixerEnabled != true { clearCompressorRouting() }; tr909State.compOn = v != 0
         case .fxMasterVolume: fxState.masterVolume = v
-        case .fxMasterCompOn: if v != 0 { clearCompressorRouting() }; fxState.masterCompOn = v != 0
+        case .fxMasterCompOn: if v != 0 && cxxAdapter?.channelMixerEnabled != true { clearCompressorRouting() }; fxState.masterCompOn = v != 0
         case .fxPcfOn: fxState.pcfOn = v != 0
         case .fxPcfPattern: fxState.pcfPattern = Int(v)
         case .fxPcfIsBP: fxState.pcfIsBP = v != 0
@@ -402,7 +403,8 @@ public final class RenderKernel {
         case .trim303One, .trim303Two, .trim808, .trim909,
              .trimEngine303, .trimEngineMini3, .trimEngineJunoDCO, .trimEngineSupersaw, .trimEngineFM2, .trimEngineWavetable,
              .s1Engine, .s1Attack, .s1Release, .s1Sustain, .s1Shape, .s1Spread, .s1Motion,
-             .s2Engine, .s2Attack, .s2Release, .s2Sustain, .s2Shape, .s2Spread, .s2Motion: break
+             .s2Engine, .s2Attack, .s2Release, .s2Sustain, .s2Shape, .s2Spread, .s2Motion,
+             .mixerEnabled,.s1DistMix,.s1PcfMix,.s1CompMix,.s2DistMix,.s2PcfMix,.s2CompMix,.d8DistMix,.d8PcfMix,.d8CompMix,.d9DistMix,.d9PcfMix,.d9CompMix: break
         }
         alternative?.setParameter(id,value:id == .tempo ? Float(bpm) : v)
         cxxAdapter?.setParameter(id, value: id == .tempo ? Float(bpm) : v)

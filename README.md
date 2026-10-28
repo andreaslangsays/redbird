@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Swift-5.9-orange?style=flat&logo=swift" alt="Swift 5.9">
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20%7C%20Intel-blue?style=flat" alt="Universal Binary">
   <img src="https://img.shields.io/badge/Plugin-AUv3-green?style=flat" alt="AUv3">
-  <img src="https://img.shields.io/badge/Version-1.0.2-crimson?style=flat" alt="v1.0.2">
+  <img src="https://img.shields.io/badge/Version-1.1.0-crimson?style=flat" alt="v1.1.0">
   <img src="https://img.shields.io/badge/License-Proprietary-lightgrey?style=flat" alt="License">
 </p>
 
@@ -64,6 +64,22 @@ editable and save as normal Redbird songs.
 | Afterhours Keys | House | 124 | Mini-3 + Juno DCO |
 | Echo Harbour | Dub | 92 | Acid Bass + Wavetable |
 | Glass Skyline | Melodic | 108 | Supersaw + FM 2 |
+
+## Mixer and quantization (1.1.0)
+
+The expandable **Mixer** panel offers four channel strips and a master strip in
+both the standalone app and AUv3. Adjust volume, pan, delay send and independent
+PCF, distortion and compressor wet amounts per channel. Existing effect buttons
+remain bypass switches, and global effect controls shape the shared effect sound.
+Multiple solos work together; **Alle Stumm aufheben** and **Alle Solo aufheben**
+clear only their respective states. Effect amounts support MIDI learn and AU automation.
+Older songs keep their original effect path until an effect amount is edited.
+Save as a Redbird song or rack preset to retain the new mixer configuration.
+
+Both synth piano rolls offer **Quantisieren** from 1/1 through 1/64, following
+the pattern's straight or triplet timing. Quantize the selected note or the whole
+pattern, with optional note-length quantization. Onsets alone preserve note lengths
+and velocities. Undo is available until the next pattern edit.
 
 ## Mixer levels
 

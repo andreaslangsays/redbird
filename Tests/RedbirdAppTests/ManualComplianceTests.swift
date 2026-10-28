@@ -105,8 +105,10 @@ import XCTest
     
     }
     func testManualRule7() {
-    // 7. Multiple PCF sources; compressor routing remains exclusive.
+    // 7. Legacy songs keep multiple PCF sources and exclusive compressor routing.
     let engine = AudioEngine(startDevice: false, startPolling: false)
+    engine.restoreMixer(nil)
+    defer { engine.shutdown() }
     engine.synth1State.pcfOn = true
     XCTAssert(engine.synth1State.pcfOn && !engine.synth2State.pcfOn && !engine.tr808State.pcfOn && !engine.tr909State.pcfOn)
     engine.tr808State.pcfOn = true

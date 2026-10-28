@@ -27,7 +27,8 @@ import RedbirdCore
         let instruments = try (0..<4).map { try instrumentPreset(unit: $0, name: ["TB-303 1", "TB-303 2", "TR-808", "TR-909"][$0]) }
         let ids = Set(PresetParameterSchema.mixerEffectsIDs)
         let mixer = parameterBindings().filter { ids.contains($0.id) }.map { StoredParameter(address: UInt32($0.id.nativeParameter!.rawValue), value: $0.read()) }
-        let preset = RackSoundPreset(metadata: .init(name: name), instruments: instruments, mixerEffects: mixer)
+        var preset = RackSoundPreset(metadata: .init(name: name), instruments: instruments, mixerEffects: mixer)
+        preset.mixerConfiguration=mixerState.configuration
         try preset.validate(); return preset
     }
     /// Full validation and compatibility checks precede any model/transport change.
@@ -52,6 +53,7 @@ import RedbirdCore
             throw RackDocumentError.invalid("Drum-Kit-Pakete sind vorbereitet. Der Sample-Import/Editor folgt im nächsten Schritt.")
         }
         if document.kind == .rack || (unit ?? 0) >= 2 { try restoreBuiltinKits(kitIDs, unit: document.kind == .rack ? nil : unit) }
+        if document.kind == .rack { restoreMixer(document.rack?.mixerConfiguration) }
         let synthUnits = document.kind == .rack ? [0, 1] : (unit.map { $0 < 2 ? [$0] : [] } ?? [])
         withSynthControlRestore(units: synthUnits) {
             if document.kind == .instrument, let unit, unit < 2, let preset = document.instrument {

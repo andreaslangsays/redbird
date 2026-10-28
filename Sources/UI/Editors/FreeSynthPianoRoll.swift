@@ -82,9 +82,11 @@ private func freeBlackKey(_ midi: Int) -> Bool {
     let columnWidth: CGFloat
     let editorHeight: CGFloat
     let onClose: (() -> Void)?
+    @StateObject private var quantization: SynthQuantizationActions
     @StateObject private var observer: FreeEditorStateObserver
 
     init(engine: AudioEngine, state: TB303State, playback: PlaybackIndicator, columnWidth: CGFloat = 62, editorHeight: CGFloat = RackDesignLayout.pianoHeight, onClose: (() -> Void)? = nil) {
+        _quantization = StateObject(wrappedValue: SynthQuantizationActions(state: state))
         self.engine = engine
         self.state = state
         self.playback = playback
@@ -114,7 +116,8 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                 columnWidth: columnWidth,
                 bpm: engine.clock.bpm,
                 editorHeight: editorHeight,
-                onClose: onClose
+                onClose: onClose,
+                quantization: quantization
             )
         } else {
             FreeSynthPianoRoll(
@@ -126,7 +129,8 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                 bpm: engine.clock.bpm,
                 isRecording: engine.isRecording,
                 editorHeight: editorHeight,
-                onClose: onClose
+                onClose: onClose,
+                quantization: quantization
             )
         }
         }
@@ -152,6 +156,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
     let editorHeight: CGFloat
     let onClose: (() -> Void)?
 
+    @StateObject private var quantization: SynthQuantizationActions
     @StateObject private var observer: FreeEditorStateObserver
     @State private var zoom: CGFloat = 1
     @State private var editor = FreeSynthRollEditorState()
@@ -174,8 +179,10 @@ private func freeBlackKey(_ midi: Int) -> Bool {
         bpm: Double = 120,
         isRecording: Bool = false,
         editorHeight: CGFloat = RackDesignLayout.pianoHeight,
-        onClose: (() -> Void)? = nil
+        onClose: (() -> Void)? = nil,
+        quantization: SynthQuantizationActions? = nil
     ) {
+        _quantization = StateObject(wrappedValue: quantization ?? SynthQuantizationActions(state: state))
         self.state = state
         self.playback = playback
         self.audition = audition
@@ -405,6 +412,7 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                 .frame(minWidth: 60, idealWidth: 110, maxWidth: 140)
                 .accessibilityLabel(selectedNote == nil ? "Velocity neuer Noten" : "Velocity der Auswahl")
             Spacer(minLength: 0)
+            SynthQuantizationControls(state: state, actions: quantization, selectedNoteID: selectedNote?.id)
             Button("Accent") {
                 if let id = selectedNote?.id { _ = state.toggleFreeNoteAccent(id: id) }
             }

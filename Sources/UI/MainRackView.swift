@@ -6,6 +6,7 @@ import AppKit
     @StateObject private var audioEngine = AudioEngine(backend: .cxxDirect, settings: .shared)
     @State private var drumEditorTarget: Int? = 2
     @State private var showAudioError = false
+    @AppStorage("rackMixerExpanded") private var mixerExpanded = false
     @State private var canvasHeight: CGFloat = 1140
     @State private var isFullScreen = false
     @State private var hasRestoredProject = false
@@ -57,6 +58,7 @@ import AppKit
     private var designCanvas: some View {
         VStack(spacing: 0) {
             RackReferenceHeader(engine: audioEngine, zoomMode: $zoomMode).zIndex(10)
+            RackMixerPanel(engine:audioEngine)
             HStack(alignment: .top, spacing: 6) {
                 ScrollView(.vertical) {
                     VStack(spacing: 4) {
@@ -89,7 +91,7 @@ import AppKit
                         WoodCheekView(width: 20, isLeft: false)
                     }.allowsHitTesting(false)
                 }
-        }.frame(height: 1140, alignment: .top)
+        }.frame(height: 1140 + (mixerExpanded ? RackMixerPanel.expandedHeight : RackMixerPanel.collapsedHeight), alignment: .top)
             .background(GeometryReader { content in Color.clear.preference(key: RackHeightPreference.self, value: content.size.height) })
             .onPreferenceChange(RackHeightPreference.self) { if abs(canvasHeight - $0) > 0.5 { canvasHeight = $0 } }
     }

@@ -5,6 +5,8 @@ import RedbirdCore
 @MainActor public final class EngineController {
     public let mailbox: EngineMailbox
     var rackSink: ((inout RackPatternSnapshot) -> Bool)?
+    var mixerSink: ((MixerConfiguration?) -> Bool)?
+    private var pendingMixer: (command:RenderCommand,configuration:MixerConfiguration?)?
     var parameterSink: ((ParameterID, Float) -> Void)?
     var onLiveOverflow: (() -> Void)?
     public var parameterLimits: [ParameterID: NormalizedControlRange] = [:]
@@ -20,6 +22,7 @@ import RedbirdCore
     @discardableResult public func setParameter(_ id: ParameterID, value: Float) -> UInt64? {
         guard var value = id.validated(value) else { return nil }
         if let range = parameterLimits[id] { value = range.clamp(value) }
+        guard flushMixer() else { pendingParameters[id]=value;return nil }
         if let parameterSink { parameterSink(id, value); return 0 }
         if !pendingParameters.isEmpty { pendingParameters[id] = value; return nil }
         let next = revision &+ 1
@@ -80,9 +83,20 @@ import RedbirdCore
         let command = RenderCommand.play(generation: mailbox.transportGeneration)
         submitTransport(command)
     }
+    public func setMixerConfiguration(_ configuration:MixerConfiguration?) {
+        guard configuration?.isValid != false else { return }
+        pendingMixer=(RenderCommand.mixerConfiguration(configuration),configuration)
+        _=flushMixer()
+    }
+    @discardableResult private func flushMixer()->Bool {
+        guard let pendingMixer else { return true }
+        let accepted=mixerSink?(pendingMixer.configuration) ?? mailbox.trySubmit(pendingMixer.command)
+        if accepted { self.pendingMixer=nil }
+        return accepted
+    }
     private func submitTransport(_ command: RenderCommand) {
         // Only the UI owns this retry list; discrete operations preserve FIFO order.
-        if !pendingTransport.isEmpty || !mailbox.trySubmit(command) { pendingTransport.append(command) }
+        if !flushMixer() || !pendingTransport.isEmpty || !mailbox.trySubmit(command) { pendingTransport.append(command) }
     }
     public func stop() {
         pendingTransport.removeAll(keepingCapacity: true)
@@ -114,6 +128,7 @@ import RedbirdCore
         submitTransport(command)
     }
     public func flushPending() {
+        guard flushMixer() else { return }
         if let mask = pendingSoloMask { setSoloMask(mask) }
         // Fixed maximum number of distinct IDs; allocations here belong to UI only.
         for id in pendingParameters.keys.sorted(by: { $0.rawValue < $1.rawValue }) {

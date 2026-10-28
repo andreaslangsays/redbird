@@ -42,6 +42,11 @@ import RedbirdCore
         unit?.setParameter(id, value: value)
     }
     
+    engine.controller.mixerSink = { [weak engine, weak unit] configuration in
+        guard engine?.suppressAUParameterFeedback == false else { return true }
+        return unit?.setMixerConfiguration(configuration) ?? false
+    }
+
     // When host restores fullState, update engine asynchronously on main thread without deadlocks
     unit.stateRestored = { [weak engine] document in
         DispatchQueue.main.async { [weak engine] in
@@ -92,6 +97,12 @@ extension AudioEngine {
         guard let au = audioUnitHost else { return }
         suppressAUParameterFeedback = true
         defer { suppressAUParameterFeedback = false }
+        if au.parameterValue(.mixerEnabled)<0.5 { restoreMixer(nil) }
+        else {
+            var mixer=MixerConfiguration()
+            for id in ParameterID.mixerMixIDs { mixer.setParameter(id,value:au.parameterValue(id)) }
+            restoreMixer(mixer)
+        }
         for binding in parameterBindings() {
             let value = au.parameterValue(binding.id)
             if abs(binding.read() - value) > 0.00001 { binding.write(value) }
@@ -116,6 +127,7 @@ extension AudioEngine {
     @StateObject private var learn = RackMIDILearnSession()
     @State private var drumEditorTarget: Int? = 2
     @State private var target = 0
+    @AppStorage("rackMixerExpanded") private var mixerExpanded = false
     @State private var canvasHeight: CGFloat = 1140
     @AppStorage("rackReferenceZoomMode") private var zoomMode: String = "fit"
     
@@ -143,7 +155,7 @@ extension AudioEngine {
         VStack(spacing: 0) {
             // AU Control bar
             HStack(spacing: 12) {
-                Text("AUv3 · v1.0.2").font(.system(size: 10, weight: .bold, design: .monospaced))
+                Text("AUv3 · v1.1.0").font(.system(size: 10, weight: .bold, design: .monospaced))
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(RackDesign.cyan.opacity(0.2))
                     .foregroundColor(RackDesign.cyan)
@@ -169,6 +181,7 @@ extension AudioEngine {
             .background(Color(white: 0.12))
             
             RackReferenceHeader(engine: engine, zoomMode: $zoomMode).zIndex(10)
+            RackMixerPanel(engine:engine)
             
             HStack(alignment: .top, spacing: 6) {
                 ScrollView(.vertical) {
@@ -204,7 +217,7 @@ extension AudioEngine {
                 }.allowsHitTesting(false)
             }
         }
-        .frame(height: 1140, alignment: .top)
+        .frame(height: 1140 + (mixerExpanded ? RackMixerPanel.expandedHeight : RackMixerPanel.collapsedHeight), alignment: .top)
         .background(GeometryReader { content in Color.clear.preference(key: AURackHeightPreference.self, value: content.size.height) })
         .onPreferenceChange(AURackHeightPreference.self) { if abs(canvasHeight - $0) > 0.5 { canvasHeight = $0 } }
     }

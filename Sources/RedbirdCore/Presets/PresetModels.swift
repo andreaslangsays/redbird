@@ -74,18 +74,20 @@ public struct RackSoundPreset: Codable, Equatable {
     /// Fixed order: TB-303 1, TB-303 2, TR-808, TR-909.
     public var instruments: [InstrumentSoundPreset]
     public var mixerEffects: [StoredParameter]
+    public var mixerConfiguration: MixerConfiguration?
     public init(metadata: PresetMetadata, instruments: [InstrumentSoundPreset], mixerEffects: [StoredParameter]) {
         self.metadata = metadata; self.instruments = instruments; self.mixerEffects = mixerEffects
     }
     public func validate() throws {
         try metadata.validate()
+        if let mixerConfiguration, !mixerConfiguration.isValid { throw RackDocumentError.invalid("Ungültige Kanal-Mischung.") }
         guard effectsEngine.isValid else { throw RackDocumentError.invalid("Ungültige Effekt-Engine.") }
         guard instruments.map(\.family) == [.tb303, .tb303, .tr808, .tr909] else { throw RackDocumentError.invalid("Ungültige Rack-Instrumente.") }
         for instrument in instruments { try instrument.validate() }
         try PresetParameterSchema.validate(mixerEffects, expected: PresetParameterSchema.mixerEffectsIDs)
         let values = Dictionary(uniqueKeysWithValues: mixerEffects.map { ($0.address, $0.value) })
         for group: [UInt32] in [[0x100d, 0x200d, 0x3021, 0x4022, 0x5001]] {
-            guard group.filter({ values[$0] == 1 }).count <= 1 else { throw RackDocumentError.invalid("Mehrere exklusive Effektziele im Rack-Preset.") }
+            guard mixerConfiguration != nil || group.filter({ values[$0] == 1 }).count <= 1 else { throw RackDocumentError.invalid("Mehrere exklusive Effektziele im Rack-Preset.") }
         }
     }
 }
@@ -101,11 +103,12 @@ public struct PresetDocument: Codable, Equatable {
     private init(kind: PresetKind) { self.kind = kind }
     public static func instrument(_ value: InstrumentSoundPreset) -> Self { var d = Self(kind: .instrument); d.instrument = value; return d }
     public static func kit(_ value: DrumKitManifest) -> Self { var d = Self(kind: .kit); d.format = "Redbird.kit"; d.kit = value; return d }
-    public static func rack(_ value: RackSoundPreset) -> Self { var d = Self(kind: .rack); d.rack = value; return d }
+    public static func rack(_ value: RackSoundPreset) -> Self { var d = Self(kind: .rack); d.rack = value; if value.mixerConfiguration != nil { d.version=2 }; return d }
     public var kits: [DrumKitManifest] { [kit].compactMap { $0 } + [instrument?.kit].compactMap { $0 } + (rack?.instruments.compactMap(\.kit) ?? []) }
     public func validate() throws {
-        guard ["Redbird.preset", "Redbird.kit", "Redbird338.preset"].contains(format), (format != "Redbird.kit" || kind == .kit), version == 1,
+        guard ["Redbird.preset", "Redbird.kit", "Redbird338.preset"].contains(format), (format != "Redbird.kit" || kind == .kit), (version == 1 || (version == 2 && kind == .rack)),
               [instrument != nil, kit != nil, rack != nil].filter({ $0 }).count == 1 else { throw RackDocumentError.invalid("Unbekanntes oder mehrdeutiges Presetformat.") }
+        if rack?.mixerConfiguration != nil, version<2 { throw RackDocumentError.invalid("Kanal-Mischung benötigt Presetversion2.") }
         switch kind {
         case .instrument: guard let instrument else { throw RackDocumentError.invalid("Instrument-Preset fehlt.") }; try instrument.validate()
         case .kit: guard let kit else { throw RackDocumentError.invalid("Kit fehlt.") }; try kit.validate()

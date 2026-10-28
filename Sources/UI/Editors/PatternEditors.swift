@@ -102,6 +102,7 @@ struct CompactStepPagePicker: View {
     let bpm: Double
     let editorHeight: CGFloat
     let onClose: (() -> Void)?
+    @StateObject private var quantization: SynthQuantizationActions
     @StateObject private var observer:PatternEditorObserver
     @State private var zoom:CGFloat=1
     @State private var followPlayhead: Bool = true
@@ -110,16 +111,17 @@ struct CompactStepPagePicker: View {
     @State private var noteHeight: CGFloat = 10
     @ObservedObject private var clipboard=PatternEditorClipboard.shared
     @State private var editor = StepPianoRollEditorState()
-    init(state:TB303State,playback:PlaybackIndicator,audition:@escaping(Int)->Void,columnWidth:CGFloat=45,bpm:Double=120,editorHeight:CGFloat=RackDesignLayout.pianoHeight,onClose:(()->Void)?=nil){
+    init(state:TB303State,playback:PlaybackIndicator,audition:@escaping(Int)->Void,columnWidth:CGFloat=45,bpm:Double=120,editorHeight:CGFloat=RackDesignLayout.pianoHeight,onClose:(()->Void)?=nil,quantization:SynthQuantizationActions?=nil){
+        _quantization=StateObject(wrappedValue:quantization ?? SynthQuantizationActions(state:state))
         self.state=state;self.playback=playback;self.audition=audition
         self.columnWidth=columnWidth
         self.bpm=bpm
         self.editorHeight=editorHeight
         self.onClose=onClose
-        _observer=StateObject(wrappedValue:PatternEditorObserver([patternChanges(state.$patterns),patternChanges(state.$selectedBank),patternChanges(state.$selectedPatternInBank)]))
+        _observer=StateObject(wrappedValue:PatternEditorObserver([patternChanges(state.$patterns),patternChanges(state.$selectedBank),patternChanges(state.$selectedPatternInBank),patternChanges(state.$snap)]))
     }
     private var col:CGFloat{columnWidth*zoom}
-    private var gridViewportHeight: CGFloat { max(100, editorHeight - 86) }
+    private var gridViewportHeight: CGFloat { max(100, editorHeight - 114) }
     private var totalCanvasHeight: CGFloat { 37.0 * noteHeight }
     var body:some View {
         let _=observer
@@ -156,6 +158,14 @@ struct CompactStepPagePicker: View {
                 Text("⌘⌫ Löschen").font(.system(size: 10))
                 if let onClose {Button(action:onClose){Image(systemName:"chevron.up")}.accessibilityLabel("Piano Roll schließen")}
             }.buttonStyle(RackButtonStyle(compact:true)).font(.system(size:11)).padding(.horizontal,10).frame(height:28).background(RackDesign.graphite)
+            HStack {
+                SynthQuantizationControls(state: state, actions: quantization, selectedNoteID: editor.selectedStep.flatMap { index in
+                    state.currentPattern.steps[index].isRest ? nil : UInt32(index + 1)
+                }, showsGrid: true)
+                Spacer()
+            }
+            .buttonStyle(RackButtonStyle(compact: true)).font(.system(size: 11))
+            .padding(.horizontal, 10).frame(height: 28).background(RackDesign.graphite)
             ScrollViewReader { horizProxy in
                 ScrollView(.horizontal){
                     VStack(spacing:2){

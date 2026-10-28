@@ -7,7 +7,7 @@
 #define RT_QUEUE_CAPACITY 1024
 #define RT_SNAPSHOT_SLOTS 8
 
-typedef struct { uint32_t kind, parameter, unit, reserved; float value; uint32_t padding; uint64_t integer, generation, revision; } RTCommand;
+typedef struct { uint32_t kind, parameter, unit, reserved; float value; uint32_t padding; uint64_t integer, generation, revision; float mixer[12]; } RTCommand;
 typedef struct { int16_t note; uint8_t flags; uint8_t hits[12]; uint8_t reserved; } RTStep;
 typedef struct { uint64_t revision; uint32_t length, triplet; RTStep steps[64]; uint32_t synthEngine, freeMode; double durationBeats; } RTPattern;
 /* IDs identify notes within a pattern; 0 means no legato predecessor.
@@ -120,4 +120,12 @@ const float *rt_pcf_values(const RTRackSnapshot *);
 uint32_t rt_pcf_length(const RTRackSnapshot *);
 RTRackSnapshot *rt_rack_create(void);
 void rt_rack_destroy(RTRackSnapshot *);
+/* Coherent fixed-size AU mixer publication; render attempts once and never spins. */
+void rt_au_mixer_publish(RTAUControls *, const float values[12], uint32_t enabled);
+bool rt_au_mixer_take(const RTAUControls *, float values[12], uint32_t *enabled, uint64_t *revision);
+void rt_au_mixer_automate(RTAUControls *, uint32_t index, bool legacyUpgrade);
+uint32_t rt_au_mixer_pending(const RTAUControls *);
+uint32_t rt_au_mixer_take_automation(RTAUControls *);
+bool rt_au_mixer_derive(RTAUControls *, uint32_t index, float value, uint64_t revision);
+bool rt_au_mixer_derived(const RTAUControls *, uint32_t index, float *value);
 #endif

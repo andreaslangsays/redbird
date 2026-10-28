@@ -90,6 +90,7 @@ public struct MIDIConfiguration: Codable, Equatable {
         patternTriggerBaseNote = try c.decodeIfPresent(UInt8.self, forKey: .patternTriggerBaseNote) ?? 36
     }
     public static func parameterUnit(_ address: UInt32) -> Int? {
+        if (0x7410...0x7442).contains(address) { let offset=address-0x7410; if offset%16<3 { return Int(offset/16) } }
         if (0x7100...0x7106).contains(address) { return 0 }; if (0x7200...0x7206).contains(address) { return 1 }
         let group = address >> 12
         return (1...4).contains(group) ? Int(group - 1) : nil

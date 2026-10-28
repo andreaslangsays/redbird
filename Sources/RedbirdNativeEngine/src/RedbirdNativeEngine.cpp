@@ -826,6 +826,22 @@ struct RedbirdNativeEngine {
     float engine_trim_gain[6]{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
     float engine_trim_target[6]{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
 
+    // Appended, fixed-size channel topology. The old processors above retain
+    // their state and arithmetic for legacy documents and transition renders.
+    bool mixer_enabled = false;
+    float mixer_topology = 0, mixer_topology_step = 1;
+    struct ChannelEffects {
+        float target[3]{1,1,1}, wet[3]{};
+        redbird::WarmDistortion distortion;
+        redbird::PatternFilter left, right;
+        redbird::StereoCompressor compressor;
+        void reset() { distortion.reset();left.reset();right.reset();compressor.reset(); }
+    } channel_fx[4];
+    redbird::StereoCompressor channel_master_compressor;
+    float channel_master_wet = 0;
+    redbird::TempoDelay channel_delay;
+
+
 
 };
 
@@ -861,6 +877,15 @@ RedbirdNativeEngine* redbird_engine_create(double sample_rate, int max_frames) {
     engine->pcf_l.prepare(sample_rate,engine->pcf_coefficients);
     engine->pcf_r.prepare(sample_rate,engine->pcf_coefficients);
 
+    engine->mixer_topology_step = float(1 / (sample_rate * .005));
+    for(auto& fx:engine->channel_fx) {
+        fx.distortion.prepare(sample_rate);
+        fx.left.prepare(sample_rate,engine->pcf_coefficients);
+        fx.right.prepare(sample_rate,engine->pcf_coefficients);
+        fx.compressor.init(sample_rate);
+    }
+    engine->channel_master_compressor.init(sample_rate);
+    engine->channel_delay.init(sample_rate);
     return engine;
 }
 
@@ -904,11 +929,32 @@ void redbird_engine_reset(RedbirdNativeEngine* engine) {
     engine->output_gain = 1.0f;
     engine->peak_protection.reset();
     engine->sample_clock = 0;
+    engine->mixer_topology = engine->mixer_enabled ? 1.f : 0.f;
+    for(auto& fx:engine->channel_fx) { fx.reset();for(float& wet:fx.wet)wet=0; }
+    engine->channel_master_compressor.reset();
+    engine->channel_master_wet = 0;
+    engine->channel_delay.reset();
 }
 
 void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id, float value) {
     if (!engine || !std::isfinite(value)) return;
 
+    if (param_id == 0x7400) {
+        const bool enabled=value>.5f;
+        if(enabled && !engine->mixer_enabled && engine->mixer_topology==0) {
+            for(auto& fx:engine->channel_fx)fx.reset();
+            engine->channel_master_compressor.reset();engine->channel_delay.reset();
+        }
+        engine->mixer_enabled=enabled;return;
+    }
+    if(param_id>=0x7410 && param_id<=0x7442) {
+        const uint32_t offset=param_id-0x7410,unit=offset/16,effect=offset%16;
+        if(unit<4 && effect<3) {
+            engine->channel_fx[unit].target[effect]=std::clamp(value,0.f,1.f);
+            if(!engine->mixer_enabled)redbird_engine_set_parameter(engine,0x7400,1);
+        }
+        return;
+    }
     if (param_id >= 0x7300 && param_id <= 0x7307) {
         auto& p=engine->custom_pcf; float v=std::clamp(value,0.f,1.f);
         switch(param_id-0x7300) {
@@ -1084,7 +1130,7 @@ void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id
         case 0x5006: engine->pcf_q = cl01(); break;
         case 0x5007: engine->pcf_amt = cl01(); break;
         case 0x5008: engine->pcf_dec = cl01(); break;
-        case 0x5009: if (engine->delay_enabled != bval()) engine->delay.reset(); engine->delay_enabled = bval(); break;
+        case 0x5009: if (engine->delay_enabled != bval()) { engine->delay.reset(); engine->channel_delay.reset(); } engine->delay_enabled = bval(); break;
         case 0x500a: engine->delay_steps = std::max(1, std::min(16, static_cast<int>(std::round(value)))); break;
         case 0x500b: engine->delay_is_triplet = bval(); break;
         case 0x500c: engine->delay_feedback = cl01(); break;
@@ -1108,6 +1154,11 @@ float redbird_engine_get_parameter(RedbirdNativeEngine* engine, uint32_t param_i
     if (engine && param_id >= 0x7000 && param_id <= 0x7003) return engine->units[param_id - 0x7000].trim_db;
     if (engine && param_id >= 0x7010 && param_id <= 0x7015) return engine->engine_trim_db[param_id - 0x7010];
     if (!engine) return 0.0f;
+    if(param_id==0x7400)return engine->mixer_enabled?1.f:0.f;
+    if(param_id>=0x7410 && param_id<=0x7442) {
+        const uint32_t offset=param_id-0x7410,unit=offset/16,effect=offset%16;
+        return unit<4 && effect<3 ? engine->channel_fx[unit].target[effect] : 0.f;
+    }
     if (param_id >= 0x7300 && param_id <= 0x7307) {
         const auto& p=engine->custom_pcf;
         const float values[8]={p.enabled?1.f:0.f,p.frequency,p.resonance,p.amount,p.smoothing,p.maximum_opening,p.maximum_resonance,p.bandpass?1.f:0.f};
@@ -1421,6 +1472,12 @@ static inline void process_sample_multibus(
     raw_l[2] = raw_r[2] = drum_groups_808[0] + drum_groups_808[1] + drum_groups_808[2] + drum_groups_808[3];
     raw_l[3] = raw_r[3] = drum_groups_909[0] + drum_groups_909[1] + drum_groups_909[2] + drum_groups_909[3];
 
+    if(engine->sample_clock==0)engine->mixer_topology=engine->mixer_enabled?1.f:0.f;
+    else if(engine->mixer_enabled)engine->mixer_topology=std::min(1.f,engine->mixer_topology+engine->mixer_topology_step);
+    else engine->mixer_topology=std::max(0.f,engine->mixer_topology-engine->mixer_topology_step);
+    const bool legacy_active=engine->mixer_topology<1;
+    const bool channel_active=engine->mixer_topology>0;
+
     float mix_l = 0.0f;
     float mix_r = 0.0f;
     float delay_send_l = 0.0f;
@@ -1446,19 +1503,19 @@ static inline void process_sample_multibus(
 
     for (int u = 0; u < 4; ++u) {
         float val = raw_l[u], val_r = raw_r[u];
-        engine->dist_filter[u].process(val, val_r, engine->dist_enabled && engine->units[u].dist_on,
+        if(legacy_active)engine->dist_filter[u].process(val, val_r, engine->dist_enabled && engine->units[u].dist_on,
                                        engine->dist_amount, engine->dist_shape, engine->distortion);
         float pan = engine->units[u].pan;
         const float gain = 0.35f;
         float left_ch = val * gain * std::min(1.0f, 2.0f * (1.0f - pan));
         float right_ch = val_r * gain * std::min(1.0f, 2.0f * pan);
 
-        if (pcf_route[u] && !shared_pcf) {
+        if (legacy_active && pcf_route[u] && !shared_pcf) {
             left_ch = engine->pcf_l.process(left_ch, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
             right_ch = engine->pcf_r.process(right_ch, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
         }
 
-        if (engine->comp_enabled && engine->units[u].comp_on) {
+        if (legacy_active && engine->comp_enabled && engine->units[u].comp_on) {
             engine->compressor.process(left_ch, right_ch, engine->comp_thres, engine->comp_ratio);
         }
 
@@ -1560,12 +1617,12 @@ static inline void process_sample_multibus(
     // retain individual source levels pre-PCF. AU Full Mix/stem outputs remain
     // dry in this mode; only their non-diverted residual enters the master PCF
     // return, preventing duplicated routed source audio in the master.
-    if (shared_pcf) {
+    if (legacy_active && shared_pcf) {
         mix_l += engine->pcf_l.process(pcf_bus_l, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
         mix_r += engine->pcf_r.process(pcf_bus_r, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
     }
 
-    if (engine->pcf_enabled && pcf_route_count == 0) {
+    if (legacy_active && engine->pcf_enabled && pcf_route_count == 0) {
         // Drain silently while muted instead of freezing stored ringing until
         // the next audible source is routed back through the shared filter.
         engine->pcf_l.process(0.0f, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
@@ -1573,7 +1630,7 @@ static inline void process_sample_multibus(
     }
 
     // Master Delay
-    if (engine->delay_enabled) {
+    if (legacy_active && engine->delay_enabled) {
         float dl = 0.0f, dr = 0.0f;
         engine->delay.process(
             delay_send_l, delay_send_r, dl, dr,
@@ -1585,8 +1642,86 @@ static inline void process_sample_multibus(
     }
 
     // Master Compressor
-    if (engine->comp_enabled && engine->master_comp_on) {
+    if (legacy_active && engine->comp_enabled && engine->master_comp_on) {
         engine->compressor.process(mix_l, mix_r, engine->comp_thres, engine->comp_ratio);
+    }
+
+    if(channel_active) {
+        float channel_bus_l[REDBIRD_AU_BUS_COUNT]{},channel_bus_r[REDBIRD_AU_BUS_COUNT]{};
+        float channel_mix_l=0,channel_mix_r=0,send_l=0,send_r=0;
+        constexpr int full_bus[4]{1,2,3,8};
+        for(int u=0;u<4;++u) {
+            auto& fx=engine->channel_fx[u];const auto& unit=engine->units[u];
+            float left=raw_l[u],right=raw_r[u];
+            const int bus=full_bus[u];
+            if(u>=2) {
+                const float* groups=u==2?drum_groups_808:drum_groups_909;
+                const int first=u==2?4:9;
+                // Full Mix means the complete channel when explicitly active.
+                // Otherwise remove active dry group sources BEFORE nonlinear FX.
+                float residual=0;
+                for(int g=0;g<4;++g) {
+                    channel_bus_l[first+g]=groups[g]*dry_gain_l[u];
+                    channel_bus_r[first+g]=groups[g]*dry_gain_r[u];
+                    if(!(active_sub_bus_mask&(1u<<(first+g))))residual+=groups[g];
+                }
+                if(!(active_sub_bus_mask&(1u<<bus)))left=right=residual;
+            }
+            const float effective[3]{engine->dist_enabled&&unit.dist_on?fx.target[0]:0,
+                engine->pcf_enabled&&unit.pcf_on?fx.target[1]:0,
+                engine->comp_enabled&&unit.comp_on?fx.target[2]:0};
+            for(int i=0;i<3;++i) {
+                if(engine->sample_clock==0)fx.wet[i]=effective[i];
+                else fx.wet[i]+=(effective[i]-fx.wet[i])*engine->trim_smoothing;
+                if(std::abs(effective[i]-fx.wet[i])<1e-6f)fx.wet[i]=effective[i];
+            }
+            float wet_l=left,wet_r=right;
+            fx.distortion.process(wet_l,wet_r,true,engine->dist_amount,engine->dist_shape,engine->distortion);
+            left+=(wet_l-left)*fx.wet[0];right+=(wet_r-right)*fx.wet[0];
+            // Preserve original distortion-before-preamp, PCF/COMP-after-pan positions.
+            const float pan=unit.pan;
+            left*=.35f*std::min(1.f,2*(1-pan));right*=.35f*std::min(1.f,2*pan);
+            fx.left.set_smoothing(custom.enabled?custom.slew_seconds():.003);
+            fx.right.set_smoothing(custom.enabled?custom.slew_seconds():.003);
+            wet_l=fx.left.process(left,current_pcf_cutoff,current_pcf_q,current_pcf_bp,current_pcf_maximum);
+            wet_r=fx.right.process(right,current_pcf_cutoff,current_pcf_q,current_pcf_bp,current_pcf_maximum);
+            left+=(wet_l-left)*fx.wet[1];right+=(wet_r-right)*fx.wet[1];
+            wet_l=left;wet_r=right;
+            fx.compressor.process(wet_l,wet_r,engine->comp_thres,engine->comp_ratio);
+            left+=(wet_l-left)*fx.wet[2];right+=(wet_r-right)*fx.wet[2];
+            const float engine_trim=u<2?engine->engine_trim_gain[std::clamp(engine->synth[u].mode,0,5)]:1.f;
+            const float fader=unit.trim_gain*engine_trim*unit.volume_gain*(unit.mix_on?1.f:0.f);
+            left*=fader;right*=fader;
+            channel_bus_l[bus]=left;channel_bus_r[bus]=right;
+            if(!(active_sub_bus_mask&(1u<<bus))) {channel_mix_l+=left;channel_mix_r+=right;}
+            send_l+=left*unit.delay_send_gain;send_r+=right*unit.delay_send_gain;
+        }
+        if(engine->delay_enabled) {
+            float dl=0,dr=0;
+            engine->channel_delay.process(send_l,send_r,dl,dr,engine->delay_steps,engine->delay_is_triplet,
+                engine->delay_feedback,engine->delay_pan,engine->bpm);
+            channel_mix_l+=dl;channel_mix_r+=dr;
+        }
+        const float master_target=engine->comp_enabled&&engine->master_comp_on?1.f:0.f;
+        if(engine->sample_clock==0)engine->channel_master_wet=master_target;
+        else engine->channel_master_wet+=(master_target-engine->channel_master_wet)*engine->trim_smoothing;
+        float wet_l=channel_mix_l,wet_r=channel_mix_r;
+        engine->channel_master_compressor.process(wet_l,wet_r,engine->comp_thres,engine->comp_ratio);
+        channel_mix_l+=(wet_l-channel_mix_l)*engine->channel_master_wet;
+        channel_mix_r+=(wet_r-channel_mix_r)*engine->channel_master_wet;
+        const float blend=engine->mixer_topology;
+        if(blend==1) {
+            mix_l=channel_mix_l;mix_r=channel_mix_r;
+            for(int b=1;b<REDBIRD_AU_BUS_COUNT;++b) {
+                out_bus_l[b]=channel_bus_l[b];out_bus_r[b]=channel_bus_r[b];
+            }
+        } else {
+            mix_l+=(channel_mix_l-mix_l)*blend;mix_r+=(channel_mix_r-mix_r)*blend;
+            for(int b=1;b<REDBIRD_AU_BUS_COUNT;++b) {
+                out_bus_l[b]+=(channel_bus_l[b]-out_bus_l[b])*blend;
+                out_bus_r[b]+=(channel_bus_r[b]-out_bus_r[b])*blend;
+            }
+        }
     }
 
     float master = engine->master_gain;

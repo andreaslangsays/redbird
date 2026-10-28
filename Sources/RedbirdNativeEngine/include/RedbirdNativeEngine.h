@@ -38,7 +38,16 @@ int redbird_engine_latency_frames(const RedbirdNativeEngine* engine);
 void redbird_engine_destroy(RedbirdNativeEngine* engine);
 void redbird_engine_reset(RedbirdNativeEngine* engine);
 
-/* Parameter controls (using DSPParameter IDs matching Redbird 0x1000..0x6001) */
+/* Parameter controls (using DSPParameter IDs matching Redbird 0x1000..0x6001).
+ * Extended channel mixer: 0x7400 selects legacy (0, default) or independent
+ * channel FX (1). 0x7410 + unit*0x10 + effect stores a normalized amount,
+ * unit=0..3 (Synth1/Synth2/808/909), effect=0 DIST, 1 PCF, 2 COMP.
+ * Amount defaults are 1; getters return targets, independent of power/bypass.
+ * Writing any amount activates channel FX for host automation. To restore an
+ * entire configuration atomically, the sole render-state owner writes all 12
+ * amounts followed by the final mode before processing another audio sample.
+ * These setters are owner-thread operations; use the app's existing lock-free
+ * command queue for communication with the render owner. */
 void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id, float value);
 float redbird_engine_get_parameter(RedbirdNativeEngine* engine, uint32_t param_id);
 

@@ -24,6 +24,8 @@ final class AudioUnitRenderer {
     var pedal: UInt16 = 0
     var route: UInt32 = 0
     private var soloMask: UInt32 = 0
+    private var mixerRevision: UInt64 = 0
+    private var renderedMixer = RenderCommand(kind: 12)
     var maximumFrames = 512
     var sampleRate = 44100.0
     var expectedSampleTime: Double?
@@ -49,6 +51,8 @@ final class AudioUnitRenderer {
             addresses[Int(id.audioUnitAddress)] = Int32(id.rawValue)
             rt_au_store(controls, id.rawValue, id.auDefault, true)
         }
+        _ = ParameterID.mixerMixIDs.count
+        _ = ParameterID.compressorRouteIDs.count
         rt_callback_close(kernel.mailbox.handle)
     }
     deinit {
@@ -71,23 +75,117 @@ final class AudioUnitRenderer {
     func command(kind: UInt32, unit: UInt32 = 0, note: Int = 0, value: Float = 0) {
         kernel.applyHostEvent(.init(kind: kind, unit: unit, value: value, integer: UInt64(note), generation: kernel.mailbox.transportGeneration))
     }
-    func storeParameter(_ id: ParameterID, value: Float, dirty: Bool) {
-        if value >= 0.5 {
-            switch id {
-            case .s1CompOn, .s2CompOn, .d8CompOn, .d9CompOn, .fxMasterCompOn:
-                for candidate in 0..<5 {
-                    let other: ParameterID = candidate == 0 ? .s1CompOn : candidate == 1 ? .s2CompOn : candidate == 2 ? .d8CompOn : candidate == 3 ? .d9CompOn : .fxMasterCompOn
-                    if other != id { rt_au_store(controls, other.rawValue, 0, dirty) }
-                }
-            default: break
+    private func legacyMixValue(_ index: Int) -> Float {
+        let id: ParameterID
+        switch index {
+        case 0: id = .s1DistOn; case 1: id = .s1PcfOn; case 2: id = .s1CompOn
+        case 3: id = .s2DistOn; case 4: id = .s2PcfOn; case 5: id = .s2CompOn
+        case 6: id = .d8DistOn; case 7: id = .d8PcfOn; case 8: id = .d8CompOn
+        case 9: id = .d9DistOn; case 10: id = .d9PcfOn; default: id = .d9CompOn
+        }
+        return rt_au_load(controls, id.rawValue) >= 0.5 ? 1 : 0
+    }
+    func controlValue(_ id: ParameterID) -> Float {
+        if let location = id.mixerLocation {
+            let index = location.unit * 3 + location.effect.rawValue
+            let pending = rt_au_mixer_pending(controls)
+            if pending & (1 << 16) != 0 && pending & (1 << index) == 0 { return legacyMixValue(index) }
+            var derived: Float = 0
+            if rt_au_mixer_derived(controls, UInt32(index), &derived) { return derived }
+        }
+        return rt_au_load(controls, id.rawValue)
+    }
+    private func normalizeLegacyCompressors(dirty: Bool) {
+        var found = false
+        for id in ParameterID.compressorRouteIDs {
+            if rt_au_load(controls, id.rawValue) >= 0.5 {
+                if found { rt_au_store(controls, id.rawValue, 0, dirty) }
+                else { found = true }
             }
+        }
+    }
+    /// Non-render only; the AU serializes complete publications with its host lock.
+    func publishMixer(_ configuration: MixerConfiguration?) {
+        let command = RenderCommand.mixerConfiguration(configuration)
+        _ = rt_au_mixer_take_automation(controls)
+        for id in ParameterID.mixerMixIDs { rt_au_store(controls, id.rawValue, configuration?.parameterValue(id) ?? 1, false) }
+        rt_au_store(controls, ParameterID.mixerEnabled.rawValue, configuration == nil ? 0 : 1, false)
+        if configuration == nil { normalizeLegacyCompressors(dirty: true) }
+        withUnsafeBytes(of: command.storage.mixer) { bytes in
+            rt_au_mixer_publish(controls, bytes.bindMemory(to: Float.self).baseAddress!, configuration == nil ? 0 : 1)
+        }
+    }
+    func resetMixerReader() { mixerRevision = 0; renderedMixer = RenderCommand(kind: 12) }
+    func storeParameter(_ id: ParameterID, value: Float, dirty: Bool) {
+        if let location = id.mixerLocation {
+            let upgrade = rt_au_load(controls, ParameterID.mixerEnabled.rawValue) < 0.5
+            rt_au_store(controls, id.rawValue, value, true)
+            rt_au_store(controls, ParameterID.mixerEnabled.rawValue, 1, false)
+            rt_au_mixer_automate(controls, UInt32(location.unit * 3 + location.effect.rawValue), upgrade)
+            return
+        }
+        if id == .mixerEnabled {
+            let upgrade = value >= 0.5 && rt_au_load(controls, id.rawValue) < 0.5
+            rt_au_store(controls, id.rawValue, value, false)
+            if value < 0.5 { normalizeLegacyCompressors(dirty: true) }
+            rt_au_mixer_automate(controls, 12, upgrade)
+            return
+        }
+        if value >= 0.5 && id.isExclusiveRoute && rt_au_load(controls, ParameterID.mixerEnabled.rawValue) < 0.5 {
+            for other in ParameterID.compressorRouteIDs where other != id { rt_au_store(controls, other.rawValue, 0, dirty) }
         }
         rt_au_store(controls, id.rawValue, value, dirty)
     }
+    private func applyMixerCommand(_ command: RenderCommand) {
+        kernel.applyHostEvent(command)
+        if command.storage.value < 0.5 {
+            // Mode automation also restores the chosen legacy route at this exact event offset.
+            for id in ParameterID.compressorRouteIDs {
+                kernel.applyHostEvent(.init(kind: 1, parameter: id.rawValue, value: rt_au_load(controls, id.rawValue)))
+            }
+        }
+        renderedMixer = command
+    }
+    /// Render owner only. One coherent batch is accepted before any dependent route parameter.
+    private func applyMixerChanges() {
+        var command = RenderCommand(kind: 12)
+        var enabled: UInt32 = 0
+        let accepted = withUnsafeMutableBytes(of: &command.storage.mixer) { bytes in
+            rt_au_mixer_take(controls, bytes.bindMemory(to: Float.self).baseAddress!, &enabled, &mixerRevision)
+        }
+        if accepted {
+            command.storage.value = enabled == 0 ? 0 : 1
+            applyMixerCommand(command)
+        }
+        let pending = rt_au_mixer_take_automation(controls)
+        guard pending != 0 else { return }
+        command = renderedMixer
+        let requestedMode = rt_au_load(controls, ParameterID.mixerEnabled.rawValue)
+        let upgrading = command.storage.value < 0.5 && (pending & 0x0fff != 0 || (pending & (1 << 12) != 0 && requestedMode >= 0.5))
+        if pending & (1 << 12) != 0 { command.storage.value = requestedMode }
+        else if pending & 0x0fff != 0 { command.storage.value = 1 }
+        withUnsafeMutableBytes(of: &command.storage.mixer) { bytes in
+            let values = bytes.bindMemory(to: Float.self)
+            for index in 0..<12 {
+                let id = ParameterID.mixerMixIDs[index]
+                if pending & (1 << index) != 0 {
+                    var value: Float = 0
+                    _ = rt_au_take(controls, id.rawValue, &value)
+                    values[index] = value
+                } else if upgrading {
+                    values[index] = legacyMixValue(index)
+                    _ = rt_au_mixer_derive(controls, UInt32(index), values[index], mixerRevision)
+                }
+            }
+        }
+        applyMixerCommand(command)
+    }
     func parameter(address: UInt64, value: Float) {
         guard address < 0x8000, let id = ParameterID(rawValue: UInt32(bitPattern: addresses[Int(address)])), let v = id.auValidated(value) else { return }
+        applyMixerChanges()
         storeParameter(id, value: v, dirty: false)
-        kernel.applyHostEvent(.init(kind: 1, parameter: id.rawValue, value: v))
+        if id.mixerLocation != nil || id == .mixerEnabled { applyMixerChanges() }
+        else { kernel.applyHostEvent(.init(kind: 1, parameter: id.rawValue, value: v)) }
     }
     func release(_ pitch: Int, unit: Int) {
         command(kind: 7, unit: UInt32(unit), note: pitch)
@@ -199,7 +297,9 @@ final class AudioUnitRenderer {
             }
             let newRoute = rt_au_route_load(controls)
             if newRoute != route { resetNotes(); route = newRoute }
+            applyMixerChanges()
             for i in 0..<parameterCount {
+                if let id = ParameterID(rawValue: UInt32(i)), id == .mixerEnabled || id.mixerLocation != nil { continue }
                 var value: Float = 0
                 if rt_au_take(controls, UInt32(i), &value) { kernel.applyHostEvent(.init(kind: 1, parameter: UInt32(i), value: value)) }
             }

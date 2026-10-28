@@ -19,6 +19,7 @@ import RedbirdCore
     func testRoutingDoesNotInvalidateAlreadyDisabledUnits() {
         let host = AudioEngine(startDevice: false, startPolling: false)
         defer { host.shutdown() }
+        host.restoreMixer(nil) // Legacy compressor routing remains exclusive.
         var bass2Updates = 0, d8Updates = 0, d9Updates = 0
         let a = host.synth2State.objectWillChange.sink { bass2Updates += 1 }
         let b = host.tr808State.objectWillChange.sink { d8Updates += 1 }

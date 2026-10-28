@@ -69,9 +69,12 @@ import RealtimeSupport
         }
         parameterTree?.implementorValueProvider = { p in
             guard p.address < 0x8000, let id = ParameterID(rawValue: UInt32(bitPattern: context.addresses[Int(p.address)])) else { return 0 }
-            return rt_au_load(context.controls, id.rawValue)
+            return context.controlValue(id)
         }
-        for id in ParameterID.allCases { parameterTree?.parameter(withAddress: id.audioUnitAddress)?.value = id.auDefault }
+        for id in ParameterID.allCases where id != .mixerEnabled && id.mixerLocation == nil {
+            parameterTree?.parameter(withAddress: id.audioUnitAddress)?.value = id.auDefault
+        }
+        renderer.publishMixer(song.mixerConfiguration)
 
     }
     public override var outputBusses: AUAudioUnitBusArray { buses }
@@ -79,10 +82,32 @@ import RealtimeSupport
     public override var latency: TimeInterval { 0 }
     public override var canProcessInPlace: Bool { false }
     public override var virtualMIDICableCount: Int { 1 }
-    public func parameterValue(_ id: ParameterID) -> Float { rt_au_load(renderer.controls, id.rawValue) }
+    public func parameterValue(_ id: ParameterID) -> Float { renderer.controlValue(id) }
     public func setParameter(_ id: ParameterID, value: Float) {
         guard let v = id.auValidated(value) else { return }
         parameterTree?.parameter(withAddress: id.audioUnitAddress)?.value = v
+    }
+    /// One bounded, coherent batch; never submitted as thirteen independent render changes.
+    @discardableResult public func setMixerConfiguration(_ configuration: MixerConfiguration?) -> Bool {
+        guard configuration?.isValid != false else { return false }
+        hostLock.lock(); defer { hostLock.unlock() }
+        renderer.publishMixer(configuration)
+        song.mixerConfiguration = configuration
+        if configuration != nil { song.version = max(5, song.version) }
+        // Non-render notifications keep host parameter observers and automation displays in sync.
+        if let configuration {
+            for id in ParameterID.mixerMixIDs {
+                parameterTree?.parameter(withAddress: id.audioUnitAddress)?.value = configuration.parameterValue(id) ?? 1
+            }
+        }
+        parameterTree?.parameter(withAddress: ParameterID.mixerEnabled.audioUnitAddress)?.value = configuration == nil ? 0 : 1
+        return true
+    }
+    private func capturedMixerConfiguration() -> MixerConfiguration? {
+        guard parameterValue(.mixerEnabled) >= 0.5 else { return nil }
+        var configuration = MixerConfiguration()
+        for id in ParameterID.mixerMixIDs { configuration.setParameter(id, value: parameterValue(id)) }
+        return configuration
     }
     /// Temporary monitor state survives editor closure, but is never serialized.
     public func setSoloMask(_ mask: UInt32) { rt_au_solo_store(renderer.controls, mask) }
@@ -103,7 +128,10 @@ import RealtimeSupport
         hostLock.lock(); defer { hostLock.unlock() }
         let mainBus = outputBussesArray[0]
         guard mainBus.format.channelCount == 2, !mainBus.format.isInterleaved, mainBus.format.commonFormat == .pcmFormatFloat32, maximumFramesToRender <= 4096 else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(kAudioUnitErr_FormatNotSupported)) }
+        let mixer = capturedMixerConfiguration()
         renderer.close()
+        renderer.resetMixerReader()
+        renderer.publishMixer(mixer)
         let samples = try prepareSamples(urls: resolvedSampleURLs(for: song))
         try kernel.prepare(configuration: .init(sampleRate: mainBus.format.sampleRate, maxFrames: Int(maximumFramesToRender)), samples: samples)
         preparedSamples = samples
@@ -112,7 +140,7 @@ import RealtimeSupport
         renderer.expectedSampleTime = nil; renderer.hostPlaying = false
         updateActiveSubBusses()
         try publish(song)
-        for id in ParameterID.allCases { rt_au_store(renderer.controls, id.rawValue, parameterValue(id), true) }
+        for id in ParameterID.allCases where id != .mixerEnabled && id.mixerLocation == nil { rt_au_store(renderer.controls, id.rawValue, parameterValue(id), true) }
         try super.allocateRenderResources()
         rt_callback_open(kernel.mailbox.handle)
     }
@@ -145,7 +173,9 @@ import RealtimeSupport
             }
             var pcf = current.pcfConfiguration ?? PCFConfiguration()
             for id in ParameterID.customPCFIDs { pcf.setParameter(id, value: parameterValue(id)) }
-            if pcf != PCFConfiguration() || current.pcfConfiguration != nil { current.pcfConfiguration = pcf; current.version = 4 }
+            if pcf != PCFConfiguration() || current.pcfConfiguration != nil { current.pcfConfiguration = pcf; current.version = max(4, current.version) }
+            current.mixerConfiguration = capturedMixerConfiguration()
+            if current.mixerConfiguration != nil { current.version = max(5, current.version) }
             current.synthPatches = patches
             song = current
             var result = super.fullState ?? [:]
@@ -160,7 +190,7 @@ import RealtimeSupport
                 let restored = try RackDocumentCodec.decodeSong(data)
                 try restore(restored, values: state["auParameters"] as? [String: Float])
                 midiTarget = state["midiTarget"] as? Int ?? 0; midiChannel = state["midiChannel"] as? Int ?? 0
-                stateRestored?(restored)
+                stateRestored?(currentSong())
                 stateError = nil
             } catch { stateError = error.localizedDescription }
         }
@@ -183,13 +213,16 @@ import RealtimeSupport
     }
     public func replaceSamples(_ samples: PreparedSampleLibrary) throws {
         hostLock.lock(); defer { hostLock.unlock() }
+        let mixer = capturedMixerConfiguration()
         renderer.close()
+        renderer.resetMixerReader()
+        renderer.publishMixer(mixer)
         defer { if renderResourcesAllocated { rt_callback_open(kernel.mailbox.handle) } }
         let mainFormat = outputBussesArray[0].format
         try kernel.prepare(configuration: .init(sampleRate: mainFormat.sampleRate, maxFrames: Int(maximumFramesToRender)), samples: samples)
         preparedSamples = samples
         renderer.hostPlaying = false; renderer.expectedSampleTime = nil
-        for id in ParameterID.allCases { rt_au_store(renderer.controls, id.rawValue, parameterValue(id), true) }
+        for id in ParameterID.allCases where id != .mixerEnabled && id.mixerLocation == nil { rt_au_store(renderer.controls, id.rawValue, parameterValue(id), true) }
     }
     private func restore(_ document: RackSongDocument, values: [String: Float]?) throws {
         // Validate/decode all data before touching the playing instance.
@@ -204,13 +237,7 @@ import RealtimeSupport
             setSoloMask(0)
             song = document
             try? publish(document)
-            for id in ParameterID.allCases {
-                let stored = document.parameters.first { UInt64($0.address) == id.audioUnitAddress }?.value
-                let v = values?[String(id.audioUnitAddress)] ?? (ParameterID.customPCFIDs.contains(id) ? (document.pcfConfiguration ?? PCFConfiguration()).parameterValue(id) : stored) ?? id.auDefault
-                guard let value = id.auValidated(v) else { continue }
-                parameterTree?.parameter(withAddress: id.audioUnitAddress)?.value = value
-                renderer.storeParameter(id, value: value, dirty: true)
-            }
+            restoreParameters(document, values: values)
             return
         }
         let samples = try prepareSamples(urls: resolvedSampleURLs(for: document))
@@ -223,14 +250,32 @@ import RealtimeSupport
         renderer.hostPlaying = false; renderer.expectedSampleTime = nil
         renderer.resetNotes(); _ = kernel.mailbox.requestStop()
         try publish(document)
-        for id in ParameterID.allCases {
+        renderer.resetMixerReader()
+        restoreParameters(document, values: values)
+    }
+    private func restoreParameters(_ document: RackSongDocument, values: [String: Float]?) {
+        var configuration = document.mixerConfiguration
+        if let mode = values?[String(ParameterID.mixerEnabled.audioUnitAddress)] {
+            if mode < 0.5 { configuration = nil }
+            else if configuration == nil { configuration = MixerConfiguration() }
+        }
+        if configuration != nil {
+            for id in ParameterID.mixerMixIDs {
+                if let value = values?[String(id.audioUnitAddress)] { configuration?.setParameter(id, value: value) }
+            }
+        }
+        renderer.publishMixer(configuration)
+        song.mixerConfiguration = configuration
+        if configuration != nil { song.version = max(5, song.version) }
+        for id in ParameterID.allCases where id != .mixerEnabled && id.mixerLocation == nil {
             let stored = document.parameters.first { UInt64($0.address) == id.audioUnitAddress }?.value
             let v = values?[String(id.audioUnitAddress)] ?? (ParameterID.customPCFIDs.contains(id) ? (document.pcfConfiguration ?? PCFConfiguration()).parameterValue(id) : stored) ?? id.auDefault
             guard let value = id.auValidated(v) else { continue }
             parameterTree?.parameter(withAddress: id.audioUnitAddress)?.value = value
-            rt_au_store(renderer.controls, id.rawValue, value, true)
+            renderer.storeParameter(id, value: value, dirty: true)
         }
     }
+
     private func resolvedSampleURLs(for document: RackSongDocument) throws -> [Int: URL] {
         var fallback = sampleURLs
         if fallback.isEmpty, let url = Bundle.main.url(forResource: "Redbird_Redbird", withExtension: "bundle"), let bundle = Bundle(url: url) {
@@ -246,9 +291,12 @@ import RealtimeSupport
         return result
     }
     private static func emptySong() -> RackSongDocument {
-        .init(title: "Untitled song", patterns303One: Array(repeating: .empty(), count: 32), patterns303Two: Array(repeating: .empty(), count: 32),
+        var document = RackSongDocument(title: "Untitled song", patterns303One: Array(repeating: .empty(), count: 32), patterns303Two: Array(repeating: .empty(), count: 32),
             patterns808: Array(repeating: TR808Pattern(), count: 32), patterns909: Array(repeating: TR909Pattern(), count: 32), selections: [0,0,0,0],
             parameters: ParameterID.allCases.compactMap { id in id.nativeParameter.map { StoredParameter(address: UInt32($0.rawValue), value: $0.defaultValue) } })
+        document.mixerConfiguration = MixerConfiguration()
+        document.version = 5
+        return document
     }
     private var publicationRevision: UInt64 = 0
     private func publish(_ document: RackSongDocument) throws {

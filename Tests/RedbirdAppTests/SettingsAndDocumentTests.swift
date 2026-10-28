@@ -7,6 +7,7 @@ import RedbirdCore
         let a = AudioEngine(startDevice: false, startPolling: false)
         let b = AudioEngine(startDevice: false, startPolling: false)
         defer { a.shutdown(); b.shutdown() }
+        a.restoreMixer(nil) // Exercise the legacy document contract explicitly.
         var configuration = PCFConfiguration(); configuration.mode = .custom
         configuration.resize(to: 64); configuration.steps[12] = 0.93
         configuration.maximumResonance = 0.4
@@ -25,6 +26,7 @@ import RedbirdCore
         let host = AudioEngine(startDevice: false, startPolling: false)
         let target = AudioEngine(startDevice: false, startPolling: false)
         defer { host.shutdown(); target.shutdown() }
+        host.restoreMixer(nil) // Exercise the legacy document contract explicitly.
         host.synth1State.currentPattern.freeNotes = [.init(id: 4, midiNote: 72, startBeat: 0.137, durationBeats: 0.611)]
         host.synth1State.currentPattern.engineOverride = .supersaw
         host.synth2State.currentPattern.freeNotes = []
@@ -57,6 +59,7 @@ import RedbirdCore
         let source = AudioEngine(startDevice: false, startPolling: false)
         let target = AudioEngine(startDevice: false, startPolling: false)
         defer { source.shutdown(); target.shutdown() }
+        target.restoreMixer(nil) // Exercise the legacy document contract explicitly.
         let before = target.songDocument(title: "Pattern engine")
         var songJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: RackDocumentCodec.encode(before)) as? [String: Any])
         var bank = try XCTUnwrap(songJSON["patterns303One"] as? [[String: Any]])
@@ -320,6 +323,7 @@ import RedbirdCore
     func testUnknownVersionDuplicateParametersAndExclusiveRoutesAreRejected() throws {
         let engine = AudioEngine(startDevice: false, startPolling: false)
         defer { engine.shutdown() }
+        engine.restoreMixer(nil) // Exercise the legacy document contract explicitly.
         let before = engine.songDocument(title: "Test")
         var bad = before
         bad.version = 99

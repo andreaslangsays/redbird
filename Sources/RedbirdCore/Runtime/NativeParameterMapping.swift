@@ -3,6 +3,7 @@ import RedbirdReferenceDSP
 extension ParameterID {
     public var nativeParameter: DSPParameter? {
         switch self {
+        case .mixerEnabled,.s1DistMix,.s1PcfMix,.s1CompMix,.s2DistMix,.s2PcfMix,.s2CompMix,.d8DistMix,.d8PcfMix,.d8CompMix,.d9DistMix,.d9PcfMix,.d9CompMix: return nil
         case .pcfMode, .customPcfFrequency, .customPcfResonance, .customPcfAmount, .customPcfSmoothing, .customPcfMaxOpening, .customPcfMaxResonance, .customPcfBandpass, .peakProtection, .slopeEngine303, .slopeEngineMini3, .slopeEngineJunoDCO, .slopeEngineSupersaw, .slopeEngineFM2, .slopeEngineWavetable,
              .resonanceEngine303, .resonanceEngineMini3, .resonanceEngineJunoDCO, .resonanceEngineSupersaw, .resonanceEngineFM2, .resonanceEngineWavetable: return nil
         case .s1Engine, .s1Attack, .s1Release, .s1Sustain, .s1Shape, .s1Spread, .s1Motion, .s2Engine, .s2Attack, .s2Release, .s2Sustain, .s2Shape, .s2Spread, .s2Motion: return nil

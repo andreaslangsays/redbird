@@ -28,6 +28,7 @@ extension ParameterID {
     }
     var auDefault: Float {
         if let p = nativeParameter { return p.defaultValue }
+        if mixerLocation != nil { return 1 }
         if Self.filterSlopeIDs.contains(self) { return 24 }
         if Self.resonanceScaleIDs.contains(self) { return 1 }
         if self == .peakProtection { return 0.5 }

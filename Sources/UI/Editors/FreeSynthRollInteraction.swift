@@ -2,42 +2,7 @@ import Foundation
 import CoreGraphics
 import RedbirdCore
 
-public enum SynthSnap: String, CaseIterable, Equatable, Identifiable {
-    case off
-    case whole
-    case half
-    case quarter
-    case eighth
-    case sixteenth
-    case thirtySecond
-
-    public var id: String { rawValue }
-
-    public var title: String {
-        switch self {
-        case .off: return "Aus"
-        case .whole: return "1/1"
-        case .half: return "1/2"
-        case .quarter: return "1/4"
-        case .eighth: return "1/8"
-        case .sixteenth: return "1/16"
-        case .thirtySecond: return "1/32"
-        }
-    }
-
-    public func stepBeats(triplet: Bool) -> Double? {
-        let factor = triplet ? (2.0 / 3.0) : 1.0
-        switch self {
-        case .off: return nil
-        case .whole: return 4.0 * factor
-        case .half: return 2.0 * factor
-        case .quarter: return 1.0 * factor
-        case .eighth: return 0.5 * factor
-        case .sixteenth: return 0.25 * factor
-        case .thirtySecond: return 0.125 * factor
-        }
-    }
-}
+public typealias SynthSnap = RedbirdCore.SynthQuantizationGrid
 
 /// Musical note lengths stay straight even when the positioning grid uses triplets.
 enum FreeSynthNoteLength: String, CaseIterable, Identifiable {

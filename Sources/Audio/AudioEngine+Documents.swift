@@ -148,6 +148,8 @@ extension AudioEngine {
         if configuration != PCFConfiguration() {
             document.pcfConfiguration = configuration; document.version = 4
         }
+        document.mixerConfiguration=mixerState.configuration
+        if document.mixerConfiguration != nil { document.version=max(document.version,5) }
         return document
     }
     func restoreSong(_ document: RackSongDocument, preservingHostTransport: Bool = false) throws {
@@ -159,6 +161,7 @@ extension AudioEngine {
         let bindings = parameterBindings()
         let values = Dictionary(uniqueKeysWithValues: document.parameters.map { ($0.address, $0.value) })
         if !preservingHostTransport { stopPlayback() }
+        restoreMixer(document.mixerConfiguration)
         synth1State.patterns = document.patterns303One; synth2State.patterns = document.patterns303Two
         tr808State.patterns = document.patterns808; tr909State.patterns = document.patterns909
         synth1State.selectedBank = document.selections[0] / 8; synth1State.selectedPatternInBank = document.selections[0] % 8
