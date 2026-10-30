@@ -159,6 +159,11 @@ struct CompactStepPagePicker: View {
                 if let onClose {Button(action:onClose){Image(systemName:"chevron.up")}.accessibilityLabel("Piano Roll schließen")}
             }.buttonStyle(RackButtonStyle(compact:true)).font(.system(size:11)).padding(.horizontal,10).frame(height:28).background(RackDesign.graphite)
             HStack {
+                PatternShiftControls { steps in
+                    let success = state.shiftCurrentPattern(steps: steps)
+                    if success { editor.reset() }
+                    return success
+                }
                 SynthQuantizationControls(state: state, actions: quantization, selectedNoteID: editor.selectedStep.flatMap { index in
                     state.currentPattern.steps[index].isRest ? nil : UInt32(index + 1)
                 }, showsGrid: true)
@@ -316,6 +321,10 @@ struct CompactStepPagePicker: View {
                 RackPopupMenu("Zoom", width:85, items:[CGFloat(1),1.5,2].map { level in RackPopupItem("\(Int(level*100)) %") { zoom=level } })
                 Button("Kopieren"){if let s=state808{clipboard.drum808=s.currentPattern}else{clipboard.drum909=state909?.currentPattern}}
                 Button("Einfügen"){if let p=clipboard.drum808{state808?.currentPattern=p};if let p=clipboard.drum909{state909?.currentPattern=p}}.disabled(state808 != nil ? clipboard.drum808 == nil : clipboard.drum909 == nil)
+                PatternShiftControls { steps in
+                    paint = nil
+                    return state808?.shiftCurrentPattern(steps: steps) ?? state909?.shiftCurrentPattern(steps: steps) ?? false
+                }
                 Button("Leeren"){state808?.clearCurrentPattern();state909?.clearCurrentPattern()}
                 if state909 != nil {
                     HStack(spacing:2){ForEach(UInt8(1)...UInt8(3),id:\.self){kind in

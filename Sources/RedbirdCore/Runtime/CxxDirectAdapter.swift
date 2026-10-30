@@ -405,7 +405,19 @@ final class CxxDirectAdapter {
             let previousEngine = activeEngine(unit: unit)
             latchSynthEngine(unit: unit, pattern: cursor.pattern)
             let sameLoop = synthCursors[unit].initialized && synthCursors[unit].patternID == cursor.id && previousEngine == activeEngine(unit: unit)
-            if !sameLoop { synthScheduler.clearTokens(unit: unit) }
+            if !sameLoop {
+                // A seam continuation may still own a held voice. A new source
+                // cannot inherit that identity, and must release it before reset.
+                if synthCursors[unit].free {
+                    synthScheduler.releaseTokens(unit: unit) { token in
+                        redbird_engine_note_off_synth(engine, Int32(unit), token)
+                    }
+                } else { synthScheduler.clearTokens(unit: unit) }
+                if synthCursors[unit].free && previousEngine == .tb303 && !hasLiveVoice(unit: unit) {
+                    redbird_engine_note_off_bass(engine, Int32(unit), 0)
+                    if unit == 0 { free303One = 0 } else { free303Two = 0 }
+                }
+            }
             let payload = rt_synth_pattern(rack, UInt32(unit), cursor.id)!
             // A retained modern payload must not suppress the 303 step sequencer.
             let isFree = (activeEngine(unit: unit) != .tb303 || cursor.pattern.pointee.freeMode != 0) && payload.pointee.hasFreeNotes != 0
@@ -441,6 +453,7 @@ final class CxxDirectAdapter {
             guard let event = synthScheduler.popNextEvent(unit: unit) else { break }
             switch event.kind {
             case .noteOff:
+                if event.continuesAtEnd { continue }
                 let boundToken = synthScheduler.takeToken(unit: unit, noteID: event.noteID)
                 if activeEngine(unit: unit) == .tb303 {
                     if (unit == 0 ? free303One : free303Two) == event.noteID {
@@ -657,6 +670,7 @@ final class CxxDirectAdapter {
                         synthCursors[unit].startBeat = start
                         synthScheduler.beginPattern(unit: unit, pattern: rt_synth_pattern(rack, UInt32(unit), state.pattern)!, startBeat: start, durationBeats: songCursors[unit].duration)
                     case .noteOff:
+                        if event.continuesAtEnd { continue }
                         let token = synthScheduler.takeToken(unit: unit, noteID: event.noteID) ?? 0
                         if activeEngine(unit: unit) != .tb303 { redbird_engine_note_off_synth(engine, Int32(unit), token) }
                         else if !hasLiveVoice(unit: unit) && (unit == 0 ? free303One : free303Two) == event.noteID {

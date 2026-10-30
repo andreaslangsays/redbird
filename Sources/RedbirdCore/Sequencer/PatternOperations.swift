@@ -75,9 +75,11 @@ public enum PatternOperations {
     }
     
     /// Shifts TB-303 pattern steps left or right by N steps.
-    public static func shiftTB303(pattern: inout TB303Pattern, steps: Int) {
+    @discardableResult
+    public static func shiftTB303(pattern: inout TB303Pattern, steps: Int) -> Bool {
         let count = pattern.stepCount
-        guard pattern.steps.count == TB303Pattern.stepCapacity, (1...TB303Pattern.stepCapacity).contains(count) else { return }
+        guard (try? FreeSynthPatternEditing.validate(pattern)) != nil,
+              var result = SynthPatternShift.shifted(pattern, steps: steps) else { return false }
         let offset = ((steps % count) + count) % count
         var shifted = pattern.steps
         for i in 0..<count {
@@ -86,7 +88,10 @@ public enum PatternOperations {
             step.stepIndex = i
             shifted[i] = step
         }
-        pattern.steps = shifted
+        result.steps = shifted
+        guard (try? FreeSynthPatternEditing.validate(result)) != nil else { return false }
+        pattern = result
+        return true
     }
     
     // MARK: - TR-808 Pattern Operations

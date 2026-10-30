@@ -64,16 +64,22 @@ static bool rt_valid_synth_pattern(const RTSynthPattern *p,const RTPattern *step
     bool endsSeen[RT_SYNTH_NOTE_CAPACITY]={false};
     for (uint32_t i=0;i<count;i++) {
         const RTSynthNote *n=&p->notes[i];
-        if (!n->noteID || n->note>127 || n->flags>3 || n->reserved ||
+        if (!n->noteID || n->note>127 || n->flags>7 || n->reserved ||
             !isfinite(n->startBeat) || n->startBeat<0 || n->startBeat>=end || !isfinite(n->durationBeats) || n->durationBeats<=0 ||
             n->startBeat+n->durationBeats>end || !isfinite(n->velocity) || n->velocity<=0 || n->velocity>1) return false;
         if (i && (n->startBeat<p->notes[i-1].startBeat ||
             (n->startBeat==p->notes[i-1].startBeat && n->noteID<p->notes[i-1].noteID))) return false;
         int16_t predecessor=-1;
+        bool transfers=false;
         for (uint32_t j=0;j<count;j++) {
             if (i!=j && n->noteID==p->notes[j].noteID) return false;
             if (n->legatoFromID==p->notes[j].noteID) predecessor=(int16_t)j;
+            const RTSynthNote *arrival=&p->notes[j];
+            if (arrival->legatoFromID==n->noteID &&
+                ((arrival->flags&2) ? arrival->startBeat==0 && n->startBeat+n->durationBeats==end :
+                                     arrival->startBeat==n->startBeat+n->durationBeats)) transfers=true;
         }
+        if ((n->flags&4) && !transfers) return false;
         if (n->legatoFromID && predecessor<0) return false;
         if (n->flags&2) {
             if (predecessor<0 || n->startBeat!=0 || p->notes[predecessor].startBeat+p->notes[predecessor].durationBeats!=end) return false;

@@ -17,7 +17,7 @@ typedef struct { uint64_t revision; uint32_t length, triplet; RTStep steps[64]; 
 typedef struct {
     uint32_t noteID, legatoFromID;
     float startBeat, durationBeats, velocity;
-    uint8_t note, flags;
+    uint8_t note, flags; /* 1 accent, 2 preceding-loop legato, 4 transfer at end */
     uint16_t reserved;
 } RTSynthNote;
 typedef struct RTNoteStorage RTNoteStorage;

@@ -81,6 +81,15 @@ public enum FreeSynthPatternEditing {
                 throw RackDocumentError.invalid("Ungültige Free-Patternlänge.")
             }
         }
+        if let source = pattern.shiftSource {
+            var original = pattern
+            original.freeNotes = source.notes
+            guard source.durationBeats == pattern.durationBeats,
+                  let projected = SynthPatternShift.project(source), projected == pattern.freeNotes else {
+                throw RackDocumentError.invalid("Ungültige Pattern-Verschiebungsreferenz.")
+            }
+            try validate(original)
+        }
         guard let notes = pattern.freeNotes else { return }
         guard notes.count <= capacity else { throw RackDocumentError.invalid("Höchstens \(capacity) freie Noten pro Pattern.") }
         let contentEnd = pattern.storedDurationBeats

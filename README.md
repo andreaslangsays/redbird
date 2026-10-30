@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Swift-5.9-orange?style=flat&logo=swift" alt="Swift 5.9">
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20%7C%20Intel-blue?style=flat" alt="Universal Binary">
   <img src="https://img.shields.io/badge/Plugin-AUv3-green?style=flat" alt="AUv3">
-  <img src="https://img.shields.io/badge/Version-1.2.0-crimson?style=flat" alt="v1.2.0">
+  <img src="https://img.shields.io/badge/Version-1.2.1-crimson?style=flat" alt="v1.2.1">
   <img src="https://img.shields.io/badge/License-Proprietary-lightgrey?style=flat" alt="License">
 </p>
 
@@ -64,6 +64,10 @@ editable and save as normal Redbird songs.
 | Afterhours Keys | House | 124 | Mini-3 + Juno DCO |
 | Echo Harbour | Dub | 92 | Acid Bass + Wavetable |
 | Glass Skyline | Melodic | 108 | Supersaw + FM 2 |
+
+## Cyclic pattern shift (1.2.1)
+
+The left/right arrow buttons in the step piano, poly/free roll and drum grid rotate the whole active pattern by one sequencer step. Content wraps at the active loop boundary; hidden storage stays protected. Free notes crossing the boundary keep their audible duration with a connected continuation. Repeated rotations retain the original notes without accumulating fragments; editing a fragment starts a new rotation reference. If a shift would exceed the note limit, the pattern remains unchanged.
 
 ## Song arrangement (1.2.0)
 

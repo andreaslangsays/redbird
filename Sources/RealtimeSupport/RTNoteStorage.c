@@ -15,16 +15,22 @@ static bool validate(const RTSynthNote *notes,const uint32_t *order,uint32_t cou
     bool valid=true;
     for(uint32_t i=0;i<count;i++) {
         const RTSynthNote *n=&notes[i]; ids[i]=(IDIndex){n->noteID,i}; pred[i]=-1;
-        if(!n->noteID || n->note>127 || n->flags>3 || n->reserved || !isfinite(n->startBeat) || n->startBeat<0 || !isfinite(n->durationBeats) || n->durationBeats<=0 || n->startBeat+n->durationBeats>3600 || !isfinite(n->velocity) || n->velocity<=0 || n->velocity>1) valid=false;
+        if(!n->noteID || n->note>127 || n->flags>7 || n->reserved || !isfinite(n->startBeat) || n->startBeat<0 || !isfinite(n->durationBeats) || n->durationBeats<=0 || n->startBeat+n->durationBeats>3600 || !isfinite(n->velocity) || n->velocity<=0 || n->velocity>1) valid=false;
         if(i && (n->startBeat<notes[i-1].startBeat || (n->startBeat==notes[i-1].startBeat && n->noteID<notes[i-1].noteID)))valid=false;
         uint32_t e=order[i]; if(e>=count || (e<count && seen[e]))valid=false;else seen[e]=1;
         if(i && e<count && order[i-1]<count){const RTSynthNote *a=&notes[order[i-1]],*b=&notes[e];float ae=a->startBeat+a->durationBeats,be=b->startBeat+b->durationBeats;if(be<ae || (be==ae && b->noteID<a->noteID))valid=false;}
     }
     qsort(ids,count,sizeof(*ids),compareID);
     for(uint32_t i=0;i<count;i++) { if(i && ids[i].id==ids[i-1].id)valid=false;
-        const RTSynthNote *n=&notes[i]; if(n->legatoFromID){ IDIndex key={n->legatoFromID,0};IDIndex *found=bsearch(&key,ids,count,sizeof(*ids),compareID);if(!found)valid=false;else if(!(n->flags&2))pred[i]=(int32_t)found->index; }
+        const RTSynthNote *n=&notes[i]; if(n->legatoFromID){ IDIndex key={n->legatoFromID,0};IDIndex *found=bsearch(&key,ids,count,sizeof(*ids),compareID);if(!found)valid=false;else {
+            const RTSynthNote *previous=&notes[found->index];
+            if((n->flags&2) ? n->startBeat==0 : n->startBeat==previous->startBeat+previous->durationBeats)colors[found->index]=1;
+            if(!(n->flags&2))pred[i]=(int32_t)found->index;
+        } }
         if((n->flags&2) && (!n->legatoFromID || n->startBeat!=0))valid=false;
     }
+    for(uint32_t i=0;i<count;i++)if((notes[i].flags&4) && !colors[i])valid=false;
+    memset(colors,0,count);
     for(uint32_t i=0;i<count && valid;i++) { int32_t j=(int32_t)i;while(j>=0 && colors[j]==0){colors[j]=1;j=pred[j];}if(j>=0 && colors[j]==1)valid=false;j=(int32_t)i;while(j>=0 && colors[j]==1){colors[j]=2;j=pred[j];} }
     free(ids);free(pred);free(colors);free(seen);return valid;
 }
@@ -40,7 +46,8 @@ RTNoteStorage *rt_notes_create(const RTSynthNote *notes,const uint32_t *order,ui
 void rt_notes_retain(const RTNoteStorage *p){if(p)atomic_fetch_add_explicit(&((RTNoteStorage *)p)->references,1,memory_order_relaxed);}
 void rt_notes_release(const RTNoteStorage *p){if(p)atomic_fetch_sub_explicit(&((RTNoteStorage *)p)->references,1,memory_order_release);}
 void rt_notes_collect(void){pthread_mutex_lock(&hostLock);RTNoteStorage **link=&allNotes;while(*link){RTNoteStorage *p=*link;if(atomic_load_explicit(&p->references,memory_order_acquire)==0){*link=p->next;free(p->notes);free(p->order);free(p->ids);free(p);}else link=&p->next;}pthread_mutex_unlock(&hostLock);}
-bool rt_notes_valid_for(const RTNoteStorage *p,uint32_t count,double end){if(!p || p->count!=count)return false;for(uint32_t i=0;i<count;i++){const RTSynthNote *n=&p->notes[i];if(n->startBeat>=(float)end || n->startBeat+n->durationBeats>(float)end)return false;}return true;}
+bool rt_notes_valid_for(const RTNoteStorage *p,uint32_t count,double end){if(!p || p->count!=count)return false;for(uint32_t i=0;i<count;i++){const RTSynthNote *n=&p->notes[i];if(n->startBeat>=(float)end || n->startBeat+n->durationBeats>(float)end)return false;
+        if(n->flags&2){IDIndex key={n->legatoFromID,0};IDIndex *found=bsearch(&key,p->ids,count,sizeof(IDIndex),compareID);if(!found)return false;const RTSynthNote *previous=&p->notes[found->index];if(previous->startBeat+previous->durationBeats!=(float)end)return false;}}return true;}
 RTSynthNote rt_synth_note(const RTSynthPattern *p,uint32_t i){if(!p || i>=p->noteCount)return (RTSynthNote){0};return p->extended ? p->extended->notes[i] : p->notes[i];}
 uint32_t rt_synth_end_index(const RTSynthPattern *p,uint32_t i){if(!p || i>=p->noteCount)return 0;return p->extended ? p->extended->order[i] : p->endOrder[i];}
 

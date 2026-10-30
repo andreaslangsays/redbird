@@ -158,7 +158,7 @@ final class FreeSynthPatternTests: XCTestCase {
         XCTAssertEqual(selfWrap.freeNotes?.first?.legatoFromPreviousLoop, true)
         XCTAssertNoThrow(try FreeSynthPatternEditing.validate(selfWrap))
         let fixed = try FixedSynthPattern(pattern: selfWrap)
-        XCTAssertEqual(fixed.storage.notes.0.flags, 2)
+        XCTAssertEqual(fixed.storage.notes.0.flags, 6) // prior-loop link + seamless transfer
         for mutation in 0..<4 {
             var invalid = materialized
             switch mutation {

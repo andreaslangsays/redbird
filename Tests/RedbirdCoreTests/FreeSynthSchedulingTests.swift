@@ -174,3 +174,56 @@ extension FreeSynthSchedulingTests {
         XCTAssertEqual(l[0],0);XCTAssertEqual(r[0],0)
     }
 }
+
+extension FreeSynthSchedulingTests {
+    func testShiftedSeamSustainsWithoutReattackAgainstUnsplitNativeNote() throws {
+        let samples = try RenderKernelTests.samples()
+        for songMode in [false, true] {
+            for changesPattern in [false, true] {
+                for engineKind in SynthEngineKind.allCases where engineKind != .tb303 {
+                    let adapter = try CxxDirectAdapter(sampleRate: 48000, maxFrames: 512, samples: samples)
+                    let native = try XCTUnwrap(redbird_engine_create(48000, 512))
+                    defer { redbird_engine_destroy(native) }
+                    for parameter in DSPParameter.allCases { redbird_engine_set_parameter(native, UInt32(parameter.rawValue), parameter.defaultValue) }
+                    adapter.setParameter(.s1Engine, value: Float(engineKind.rawValue))
+                    redbird_engine_set_parameter(native, 0x7100, Float(engineKind.rawValue))
+                    var pattern = TB303Pattern(engineOverride: engineKind, freeNotes: [.init(id: 7, midiNote: 60, startBeat: 3.5, durationBeats: 0.5, velocity: 0.7)])
+                    PatternOperations.shiftTB303(pattern: &pattern, steps: 1)
+                    var rack = RackPatternSnapshot()
+                    var fixed = FixedPattern(length: 16); fixed.engineOverride = engineKind
+                    rack.setPattern(fixed, unit: .tb303One, id: PatternID(bank: 0, slot: 0)!)
+                    rack.setSynthPattern(try FixedSynthPattern(pattern: pattern), unit: .tb303One, id: PatternID(bank: 0, slot: 0)!)
+                    rack.setPattern(fixed, unit: .tb303One, id: PatternID(bank: 0, slot: 1)!)
+                    rack.setSynthPattern(try FixedSynthPattern(pattern: TB303Pattern(freeNotes: [])), unit: .tb303One, id: PatternID(bank: 0, slot: 1)!)
+                    // Match the native reference's reset state before enabling
+                    // Song mode (start there intentionally preserves FX/voice tails).
+                    adapter.stop()
+                    if songMode {
+                        let blocks: [SongBlock] = changesPattern
+                            ? [.init(id: 1, pattern: 0, startBeat: 0, durationBeats: 4), .init(id: 2, pattern: 1, startBeat: 4, durationBeats: 4)]
+                            : [.init(id: 1, pattern: 0, startBeat: 0, durationBeats: 8)]
+                        rack.setSongArrangement(.init(tracks: [blocks, [], [], []], mode: .song))
+                        adapter.setSongRack(rack: rack.storagePointer)
+                    }
+                    adapter.start(); redbird_engine_reset(native)
+                    var token: UInt64 = 0
+                    var left = [Float](repeating: 0, count: 512), right = left, expected = left, expectedRight = left
+                    for offset in stride(from: 0, to: 108000, by: 512) {
+                        if changesPattern && offset >= 91000 { rack.select(unit: .tb303One, id: PatternID(bank: 0, slot: 1)!) }
+                        let count = min(512, 108000 - offset)
+                        _ = adapter.render(frameCount: count, left: &left, right: &right, rack: &rack.storage, playing: true, bpm: 120, shuffle: 0)
+                        for frame in 0..<count {
+                            let sample = offset + frame
+                            if sample == 6000 || sample == (changesPattern ? 96000 : 102000) { redbird_engine_note_off_synth(native, 0, token) }
+                            if sample == 0 || sample == 90000 { token = redbird_engine_note_on_synth(native, 0, 60, 0.7, false, 0) }
+                            redbird_engine_render(native, 1, &expected[frame], &expectedRight[frame])
+                        }
+                        if !left.prefix(count).elementsEqual(expected.prefix(count)) || !right.prefix(count).elementsEqual(expectedRight.prefix(count)) {
+                            XCTFail("Seam reattack in \(engineKind), buffer at \(offset), switching \(changesPattern), song \(songMode)"); break
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

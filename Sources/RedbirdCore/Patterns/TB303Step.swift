@@ -124,16 +124,17 @@ public struct TB303Pattern: Codable, Equatable {
     public var stepCount: Int {
         didSet {
             if (1...Self.stepCapacity).contains(oldValue), stepCount != oldValue {
+                shiftSource = nil
                 retainDuration(Double(oldValue) * stepDurationBeats)
             }
         }
     }
     public var isTriplet: Bool {
-        didSet { if isTriplet != oldValue { retainDuration(Double(stepCount) * (oldValue ? 1.0 / 6 : 1.0 / 4)) } }
+        didSet { if isTriplet != oldValue { shiftSource = nil; retainDuration(Double(stepCount) * (oldValue ? 1.0 / 6 : 1.0 / 4)) } }
     }
     public var mode: SynthPatternMode = .pattern {
         didSet {
-            guard mode != oldValue else { return }
+            guard mode != oldValue else { return }; shiftSource = nil
             if oldValue == .free { retainDuration(freeLengthBeats ?? normalDurationBeats) }
             else { retainDuration(normalDurationBeats) }
         }
@@ -141,7 +142,7 @@ public struct TB303Pattern: Codable, Equatable {
     public var freeLengthBeats: Double? {
         didSet {
             let previous = oldValue ?? normalDurationBeats
-            if (freeLengthBeats ?? normalDurationBeats) != previous { retainDuration(previous) }
+            if (freeLengthBeats ?? normalDurationBeats) != previous { shiftSource = nil; retainDuration(previous) }
         }
     }
     /// Original content extent, retained when a length or mode change hides notes.
@@ -149,7 +150,10 @@ public struct TB303Pattern: Codable, Equatable {
     public var retainedDurationBeats: Double?
     public var engineOverride: SynthEngineKind?
     /// nil uses the legacy step path; [] explicitly represents no authored notes.
-    public var freeNotes: [SynthNoteEvent]?
+    public var freeNotes: [SynthNoteEvent]? {
+        didSet { shiftSource = nil }
+    }
+    public var shiftSource: SynthPatternShiftSource?
     public var stepDurationBeats: Double { isTriplet ? 1.0 / 6 : 1.0 / 4 }
     public var normalDurationBeats: Double { Double(stepCount) * stepDurationBeats }
     public var durationBeats: Double { mode == .free ? (freeLengthBeats ?? normalDurationBeats) : normalDurationBeats }
@@ -181,7 +185,7 @@ public struct TB303Pattern: Codable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case steps, stepCount, isTriplet, engineOverride, freeNotes, mode, freeLengthBeats, retainedDurationBeats
+        case steps, stepCount, isTriplet, engineOverride, freeNotes, mode, freeLengthBeats, retainedDurationBeats, shiftSource
     }
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -192,6 +196,7 @@ public struct TB303Pattern: Codable, Equatable {
         mode = try container.decodeIfPresent(SynthPatternMode.self, forKey: .mode) ?? .pattern
         freeLengthBeats = try container.decodeIfPresent(Double.self, forKey: .freeLengthBeats)
         retainedDurationBeats = try container.decodeIfPresent(Double.self, forKey: .retainedDurationBeats)
+        shiftSource = try container.decodeIfPresent(SynthPatternShiftSource.self, forKey: .shiftSource)
         if let raw = try container.decodeIfPresent(Int.self, forKey: .engineOverride) {
             guard let engine = SynthEngineKind(rawValue: raw) else {
                 throw RackDocumentError.invalid("Unbekannte Pattern-Engine-ID \(raw).")

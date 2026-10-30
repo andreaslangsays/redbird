@@ -393,6 +393,11 @@ private func freeBlackKey(_ midi: Int) -> Bool {
 
     private var toolbarNoteTools: some View {
         HStack(spacing: 6) {
+            PatternShiftControls { steps in
+                let success = state.shiftCurrentPattern(steps: steps)
+                if success { editor.resetForPatternChange() }
+                return success
+            }
             RackPopupMenu("Länge: \(String(format: "%g", editor.insertionDurationBeats)) B", width: 120, items: FreeSynthNoteLength.allCases.map { length in
                 RackPopupItem(length.rawValue) { editor.noteLength = length }
             })

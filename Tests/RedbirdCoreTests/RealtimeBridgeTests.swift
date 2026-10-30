@@ -64,7 +64,7 @@ final class RealtimeBridgeTests: XCTestCase {
             XCTAssertNoThrow(try FreeSynthPatternEditing.validate(free), "length \(length)")
             let fixed = try FixedSynthPattern(pattern: free)
             XCTAssertEqual(fixed.storage.notes.0.legatoFromID, UInt32(length))
-            XCTAssertEqual(fixed.storage.notes.0.flags, 2)
+            XCTAssertEqual(fixed.storage.notes.0.flags & 3, 2) // accent/previous-loop bits retained
             var steps = FixedPattern(length: length, triplet: true)
             for i in 0..<length {
                 steps.setStep(i, midiNote: 36, accent: false, slide: p.steps[i].isSlide, rest: false, gate: p.steps[i].gateFraction)

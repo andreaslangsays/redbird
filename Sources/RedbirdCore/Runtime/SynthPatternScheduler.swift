@@ -7,6 +7,7 @@ struct SynthScheduledEvent {
     var noteID: UInt32 = 0
     var note: UInt8 = 0
     var velocity: Float = 0
+    var continuesAtEnd: Bool = false
     var accent: Bool = false
     var legatoFromID: UInt32? = nil
     var legatoFromPreviousLoop: Bool = false
@@ -100,7 +101,7 @@ final class SynthPatternScheduler {
             let n = endNote(unit: unit, index: c.off)
             // Match the host's Float end-order arithmetic, then clamp rounding at the edge.
             let beat = c.start + min(c.duration, Double(n.startBeat + n.durationBeats))
-            if beat <= event.beat { event = SynthScheduledEvent(beat: beat, kind: .noteOff, noteID: n.noteID) }
+            if beat <= event.beat { event = SynthScheduledEvent(beat: beat, kind: .noteOff, noteID: n.noteID, continuesAtEnd: n.flags & 4 != 0) }
         }
         return event
     }

@@ -160,3 +160,31 @@ extension TR909State {
         currentPattern = pattern
     }
 }
+
+extension TB303State {
+    @discardableResult
+    func shiftCurrentPattern(steps: Int) -> Bool {
+        var pattern = currentPattern
+        guard PatternOperations.shiftTB303(pattern: &pattern, steps: steps) else { return false }
+        if pattern != currentPattern { currentPattern = pattern }
+        return true
+    }
+}
+extension TR808State {
+    @discardableResult
+    func shiftCurrentPattern(steps: Int) -> Bool {
+        var pattern = currentPattern
+        PatternOperations.shiftTR808(pattern: &pattern, steps: steps)
+        if pattern != currentPattern { currentPattern = pattern }
+        return true
+    }
+}
+extension TR909State {
+    @discardableResult
+    func shiftCurrentPattern(steps: Int) -> Bool {
+        var pattern = currentPattern
+        PatternOperations.shiftTR909(pattern: &pattern, steps: steps)
+        if pattern != currentPattern { currentPattern = pattern }
+        return true
+    }
+}
