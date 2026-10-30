@@ -5,6 +5,8 @@ import RedbirdCore
 @MainActor public final class EngineController {
     public let mailbox: EngineMailbox
     var rackSink: ((inout RackPatternSnapshot) -> Bool)?
+    var songSink: ((SongArrangement?) -> Bool)?
+    private var songRevision: UInt64 = 0
     var mixerSink: ((MixerConfiguration?) -> Bool)?
     private var pendingMixer: (command:RenderCommand,configuration:MixerConfiguration?)?
     var parameterSink: ((ParameterID, Float) -> Void)?
@@ -32,6 +34,7 @@ import RedbirdCore
     }
     public func publishRack(_ value: RackPatternSnapshot) {
         rack = value
+        songRevision &+= 1; rack.storage.song.revision = songRevision
         publishCurrentRack()
     }
     /// Apply a multi-unit selection as one coherent audio snapshot.
@@ -49,6 +52,17 @@ import RedbirdCore
         rack.revision = next
         if rackSink?(&rack) ?? (mailbox.publishPatternSnapshot(&rack) != nil) { revision = next; hasPendingRack = false }
         else { hasPendingRack = true }
+    }
+    public func publishSongArrangement(_ arrangement: SongArrangement?) {
+        guard arrangement?.isValid != false else { return }
+        rack.setSongArrangement(arrangement)
+        songRevision &+= 1; rack.storage.song.revision = songRevision
+        _ = songSink?(arrangement)
+        publishCurrentRack()
+    }
+    public func seekSong(to beat: Double) {
+        guard beat.isFinite, (0...65536).contains(beat) else { return }
+        submitTransport(.init(kind: 13, integer: beat.bitPattern, generation: mailbox.transportGeneration))
     }
     public func publishPCF(_ configuration: PCFConfiguration) {
         guard configuration.isValid else { return }

@@ -15,6 +15,8 @@ import RedbirdCore
                 RackRecordButton(engine: engine)
             }.buttonStyle(RackButtonStyle())
             
+            SongModeControl(state: engine.songState)
+
             // BPM Potentiometer Control
             HStack(spacing: 6) {
                 RackPotentiometer(

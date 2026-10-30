@@ -15,6 +15,14 @@ final class PatternPlayback {
     func freePosition(unit: UInt32, beat: Double, stepBeats: Double) {
         cursors[Int(unit)].lastStep = max(0, min(21600, Int(beat / stepBeats)))
     }
+    /// Song clips own source selection and phase independently of manual launch.
+    func songPosition(unit: UInt32, pattern: UInt32, step: Int) {
+        let index = Int(unit)
+        cursors[index].previousStep = cursors[index].lastStep
+        cursors[index].previousID = cursors[index].id
+        cursors[index].id = pattern; cursors[index].lastStep = max(0, step)
+        cursors[index].initialized = true
+    }
     @inline(__always) func beginStep(rack: UnsafePointer<RTRackSnapshot>, unit: UInt32) -> (pattern: UnsafePointer<RTPattern>, step: Int, id: UInt32) {
         let index = Int(unit)
         cursors[index].previousStep=cursors[index].lastStep;cursors[index].previousID=cursors[index].id

@@ -42,6 +42,15 @@ final class SynthPatternScheduler {
     func clearTokens(unit: Int) {
         for i in unit*128..<(unit+1)*128 { bindings[i] = SynthTokenBinding(); previous[i] = SynthTokenBinding() }
     }
+    /// Release only sequencer ownership. Live MIDI tokens belong to the adapter.
+    func releaseTokens(unit: Int, release: (UInt64) -> Void) {
+        for i in unit*128..<(unit+1)*128 {
+            if bindings[i].token != 0 { release(bindings[i].token) }
+            if previous[i].token != 0 && previous[i].token != bindings[i].token { release(previous[i].token) }
+            bindings[i] = SynthTokenBinding(); previous[i] = SynthTokenBinding()
+        }
+        cursors[unit] = SynthScheduleCursor()
+    }
     func reset() { for u in 0..<2 { cursors[u] = SynthScheduleCursor(); clearTokens(unit: u) } }
     func beginPattern(unit: Int, pattern: UnsafePointer<RTSynthPattern>, startBeat: Double, durationBeats: Double) {
         for i in unit*128..<(unit+1)*128 { previous[i] = bindings[i]; bindings[i] = SynthTokenBinding() }

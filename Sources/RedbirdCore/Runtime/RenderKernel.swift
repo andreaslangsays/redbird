@@ -136,6 +136,7 @@ public final class RenderKernel {
         return copied
     }
 
+    public var songModeEnabled: Bool { cxxAdapter?.songModeEnabled == true }
     public var outputLatency: TimeInterval { cxxAdapter.map { Double($0.latencyFrames) / sampleRate } ?? 0 }
     public var preparedSampleRate: Double { sampleRate }
     public var telemetry: EngineTelemetry? {
@@ -160,6 +161,7 @@ public final class RenderKernel {
         if let source = rt_claim_snapshot(handle, &token) {
             rt_copy_rack(rack, source); acceptedRackRevision = rack.pointee.revision
             cxxAdapter?.setPCFSteps(rack: UnsafePointer(rack))
+            cxxAdapter?.setSongRack(rack: UnsafePointer(rack))
             rt_release_snapshot(handle, token)
         }
         if !isPlaying { cxxAdapter?.syncStoppedSynthEngines(rack: UnsafePointer(rack)) }
@@ -174,7 +176,7 @@ public final class RenderKernel {
                 acceptedRevision = max(acceptedRevision, command.revision)
             case 11:
                 setSoloMask(UInt32(truncatingIfNeeded: command.integer))
-            case 2, 3, 4, 6, 7, 8, 9, 10, 12:
+            case 2, 3, 4, 6, 7, 8, 9, 10, 12, 13:
                 consumeTransport(command, currentGeneration: rt_generation(handle))
             default: break
             }
@@ -198,6 +200,9 @@ public final class RenderKernel {
         if !isPlaying { cxxAdapter?.syncStoppedSynthEngines(rack: UnsafePointer(rack)) }
         switch command.kind {
         case 12: cxxAdapter?.configureMixer(command)
+        case 13:
+            let beat = Double(bitPattern: command.integer)
+            if beat.isFinite && beat >= 0 { cxxAdapter?.seekSong(to: beat) }
         case 11:
             setSoloMask(UInt32(truncatingIfNeeded: command.integer))
         case 10:
@@ -423,6 +428,7 @@ public final class RenderKernel {
         if let cxxAdapter {
             let peak = cxxAdapter.renderMultiBus(frameCount: frameCount, leftBusses: leftBusses, rightBusses: rightBusses, baseOffset: baseOffset, activeSubBusMask: activeSubBusMask, rack: UnsafePointer(rack), playing: isPlaying, bpm: bpm, shuffle: shuffle)
             if let offset = cxxAdapter.lastTickOffset { lastTickClock = sampleClock + UInt64(offset) }
+            if cxxAdapter.songReachedEnd { isPlaying = false }
             hasTriggered = cxxAdapter.hasTriggered; previousWasPlaying = cxxAdapter.previousWasPlaying
             lastStep = cxxAdapter.lastStep; sampleClock &+= UInt64(frameCount)
             publishTelemetry(peakL: peak.0, peakR: peak.1)
@@ -680,6 +686,8 @@ public final class RenderKernel {
     private func publishTelemetry(peakL:Float,peakR:Float) {
         var t = RTTelemetry()
         t.pcfPhase = cxxAdapter?.pcfPhase ?? 0
+        t.songPositionBeat = cxxAdapter?.songPositionBeat ?? 0
+        t.songModeEnabled = songModeEnabled ? 1 : 0
         t.synthBeatOne = cxxAdapter?.activeSynthBeat(unit: 0) ?? alternative?.activeSynthBeat(unit: 0) ?? (isPlaying ? Double(patternPlayback.position(unit: 0).step) * 0.25 : 0)
         t.synthBeatTwo = cxxAdapter?.activeSynthBeat(unit: 1) ?? alternative?.activeSynthBeat(unit: 1) ?? (isPlaying ? Double(patternPlayback.position(unit: 1).step) * 0.25 : 0)
         t.synthLoopDurationOne = cxxAdapter?.activeSynthLoopDuration(unit: 0) ?? 0

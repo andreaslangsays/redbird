@@ -1,0 +1,302 @@
+import AppKit
+import Combine
+import RedbirdCore
+import SwiftUI
+
+@MainActor struct SongModeControl: View {
+    let state: SongState
+    @State private var mode: SongPlaybackMode
+    init(state: SongState) { self.state = state; _mode = State(initialValue: state.arrangement.mode) }
+    var body: some View {
+        HStack(spacing: 2) {
+            Button("PATTERN") { state.setMode(.pattern) }
+                .buttonStyle(RackButtonStyle(selected: mode == .pattern, compact: true, height: 26))
+            Button("SONG") { state.setMode(.song) }
+                .buttonStyle(RackButtonStyle(selected: mode == .song, compact: true, height: 26))
+        }
+        .accessibilityLabel("Wiedergabemodus")
+        .onReceive(state.$arrangement.map(\.mode).removeDuplicates()) { mode = $0 }
+    }
+}
+
+@MainActor struct SongArrangementPanel: View {
+    static let collapsedHeight: CGFloat = 44
+    static let expandedHeight: CGFloat = 390
+    let engine: AudioEngine
+    @AppStorage("rackSongExpanded") private var expanded = true
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                Button { expanded.toggle() } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        Text("Song Arrangement")
+                    }.font(.system(size: 14, weight: .bold, design: .monospaced))
+                }.buttonStyle(.plain)
+                    .accessibilityValue(expanded ? "aufgeklappt" : "eingeklappt")
+                SongModeControl(state: engine.songState)
+                Spacer()
+                Text("Pattern-Verweise · Doppelklick öffnet Quelle · Löschen: ⌘⌫")
+                    .font(.system(size: 10)).foregroundStyle(Color.gray)
+            }.padding(.horizontal, 24).frame(height: Self.collapsedHeight)
+            if expanded { SongArrangementEditor(engine: engine).frame(height: Self.expandedHeight - Self.collapsedHeight) }
+        }
+        .frame(width: RackDesignLayout.width)
+        .foregroundStyle(Color(white: 0.86))
+        .modifier(RackPanelSurface())
+    }
+}
+
+@MainActor private struct SongArrangementEditor: View {
+    let engine: AudioEngine
+    @State private var arrangement: SongArrangement
+    @State private var selected: UInt32?
+    @State private var error: String?
+    @State private var patterns = [0, 0, 0, 0]
+    @State private var lengths: [[Double]]
+    @State private var pointsPerBeat: Double = 32
+    @State private var raster: Double = 4
+    private let names = ["Synth 1", "Synth 2", "TR-808", "TR-909"]
+    private var state: SongState { engine.songState }
+    private var timelineWidth: CGFloat { max(1228, CGFloat((arrangement.durationBeats + 8) * pointsPerBeat)) }
+    init(engine: AudioEngine) {
+        self.engine = engine
+        _arrangement = State(initialValue: engine.songState.arrangement)
+        _selected = State(initialValue: engine.songState.selectedBlockID)
+        _error = State(initialValue: engine.songState.error)
+        _lengths = State(initialValue: [engine.synth1State.patterns.map(\.durationBeats), engine.synth2State.patterns.map(\.durationBeats),
+            engine.tr808State.patterns.map { Double($0.stepCount) * ($0.isTriplet ? 1.0 / 6 : 0.25) },
+            engine.tr909State.patterns.map { Double($0.stepCount) * ($0.isTriplet ? 1.0 / 6 : 0.25) }])
+    }
+    var body: some View {
+        VStack(spacing: 8) {
+            controls
+            HStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    Text("QUELLPATTERN").font(.system(size: 9, design: .monospaced)).frame(height: 24)
+                    ForEach(0..<4, id: \.self) { unit in
+                        HStack(spacing: 5) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(names[unit]).font(.system(size: 11, weight: .bold, design: .monospaced))
+                                Picker("\(names[unit]) Quellpattern", selection: $patterns[unit]) {
+                                    ForEach(0..<32, id: \.self) { Text(songPatternName($0)).tag($0) }
+                                }.labelsHidden().frame(width: 76)
+                            }
+                            Button { add(unit: unit, beat: arrangement.tracks[unit].last?.endBeat ?? 0) } label: {
+                                Image(systemName: "plus")
+                            }.buttonStyle(RackButtonStyle(compact: true, height: 25))
+                                .accessibilityLabel("\(names[unit]) Block hinzufügen")
+                        }.frame(width: 160, height: 52)
+                    }
+                }.background(RackDesign.graphite)
+                ScrollView(.horizontal) {
+                    ZStack(alignment: .topLeading) {
+                        VStack(spacing: 0) {
+                            SongRuler(width: timelineWidth, pointsPerBeat: pointsPerBeat)
+                            ForEach(0..<4, id: \.self) { unit in
+                                lane(unit: unit)
+                            }
+                        }
+                        SongPlayhead(state: state, pointsPerBeat: pointsPerBeat)
+                    }.frame(width: timelineWidth, height: 232, alignment: .topLeading)
+                }.frame(height: 248)
+            }
+            inspector
+            Text(error ?? "Leere Spur anklicken zum Einsetzen · rechte Blockkante ziehen zum Wiederholen · ⌘Z / ⇧⌘Z")
+                .font(.system(size: 10)).foregroundStyle(error == nil ? Color.gray : RackDesign.red)
+                .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 24).padding(.bottom, 12)
+        .background(SongEditorKeyboardSurface(state: state))
+        .onReceive(state.$arrangement) { arrangement = $0 }
+        .onReceive(state.$selectedBlockID) { selected = $0 }
+        .onReceive(state.$error) { error = $0 }
+        .onReceive(engine.synth1State.$patterns.map { $0.map(\.durationBeats) }.removeDuplicates()) { lengths[0] = $0 }
+        .onReceive(engine.synth2State.$patterns.map { $0.map(\.durationBeats) }.removeDuplicates()) { lengths[1] = $0 }
+        .onReceive(engine.tr808State.$patterns.map { $0.map { Double($0.stepCount) * ($0.isTriplet ? 1.0 / 6 : 0.25) } }.removeDuplicates()) { lengths[2] = $0 }
+        .onReceive(engine.tr909State.$patterns.map { $0.map { Double($0.stepCount) * ($0.isTriplet ? 1.0 / 6 : 0.25) } }.removeDuplicates()) { lengths[3] = $0 }
+    }
+    private var controls: some View {
+        HStack(spacing: 12) {
+            Button("Aus aktuellen Patterns starten") {
+                state.seed(patterns: [engine.synth1State.activePatternIndex, engine.synth2State.activePatternIndex,
+                                      engine.tr808State.activePatternIndex, engine.tr909State.activePatternIndex],
+                           lengths: [engine.synth1State.currentPattern.durationBeats, engine.synth2State.currentPattern.durationBeats,
+                                     Double(engine.tr808State.currentPattern.stepCount) * (engine.tr808State.currentPattern.isTriplet ? 1.0 / 6 : 0.25),
+                                     Double(engine.tr909State.currentPattern.stepCount) * (engine.tr909State.currentPattern.isTriplet ? 1.0 / 6 : 0.25)])
+            }.buttonStyle(RackButtonStyle(compact: true, height: 25))
+            Toggle("Song loopen", isOn: Binding(get: { arrangement.loop }, set: { state.setLoop($0) }))
+                .toggleStyle(.checkbox).font(.system(size: 10))
+            Button("Undo") { state.undo() }.disabled(!state.canUndo)
+            Button("Redo") { state.redo() }.disabled(!state.canRedo)
+            Spacer()
+            Picker("Raster", selection: $raster) {
+                Text("Takt").tag(4.0); Text("Beat").tag(1.0); Text("1/16").tag(0.25); Text("Triole").tag(1.0 / 6)
+            }.frame(width: 150)
+            Text("Zoom").font(.system(size: 10))
+            Slider(value: $pointsPerBeat, in: 12...96).frame(width: 110)
+        }.frame(height: 28).buttonStyle(RackButtonStyle(compact: true, height: 25))
+    }
+    private func lane(unit: Int) -> some View {
+        ZStack(alignment: .leading) {
+            RackDesign.darkChassisDeep
+                .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1) }
+                .contentShape(Rectangle())
+                .gesture(SpatialTapGesture().onEnded { add(unit: unit, beat: snap(Double($0.location.x) / pointsPerBeat)) })
+            ForEach(arrangement.tracks[unit]) { block in
+                SongBlockView(block: block, siblings: arrangement.tracks[unit], selected: selected == block.id,
+                              patternLength: patternLength(unit: unit, slot: block.pattern), pointsPerBeat: pointsPerBeat,
+                              raster: raster, state: state, open: { engine.openSongPattern(unit: unit, pattern: block.pattern) })
+            }
+        }.frame(width: timelineWidth, height: 52)
+    }
+    @ViewBuilder private var inspector: some View {
+        HStack(spacing: 12) {
+            if let selected, let source = state.block(id: selected) {
+                Text("\(names[source.unit]) · \(songPatternName(source.block.pattern))")
+                Picker("Pattern", selection: Binding(get: { source.block.pattern }, set: { state.setPattern(id: selected, pattern: $0) })) {
+                    ForEach(0..<32, id: \.self) { Text(songPatternName($0)).tag($0) }
+                }.frame(width: 130)
+                Text("Start \(source.block.startBeat, specifier: "%.2f") · Länge \(source.block.durationBeats, specifier: "%.2f") Beats")
+                Button("Duplizieren") { state.duplicate(id: selected) }
+                Button("Wiederholung +1") {
+                    let length = patternLength(unit: source.unit, slot: source.block.pattern)
+                    state.repeatBlock(id: selected, patternLength: length,
+                                      count: max(1, Int((source.block.durationBeats / length).rounded(.down))) + 1)
+                }
+                Button("Quelle öffnen") { engine.openSongPattern(unit: source.unit, pattern: source.block.pattern) }
+            } else { Text("Block auswählen; Pattern-Änderungen gelten für alle Verweise.").foregroundStyle(Color.gray) }
+            Spacer()
+        }.font(.system(size: 10, design: .monospaced)).frame(height: 24)
+            .buttonStyle(RackButtonStyle(compact: true, height: 24))
+    }
+    private func patternLength(unit: Int, slot: Int) -> Double {
+        guard lengths.indices.contains(unit), lengths[unit].indices.contains(slot) else { return 4 }
+        return max(1.0 / 64, lengths[unit][slot])
+    }
+    private func snap(_ beat: Double) -> Double { max(0, (beat / raster).rounded() * raster) }
+    private func add(unit: Int, beat: Double) {
+        state.insert(unit: unit, pattern: patterns[unit], startBeat: beat, durationBeats: patternLength(unit: unit, slot: patterns[unit]))
+    }
+}
+
+private func songPatternName(_ slot: Int) -> String { "\(String(UnicodeScalar(65 + slot / 8)!))\(slot % 8 + 1)" }
+
+private struct SongRuler: View {
+    let width: CGFloat
+    let pointsPerBeat: Double
+    var body: some View {
+        Canvas { context, size in
+            let bars = Int(Double(size.width) / (4 * pointsPerBeat)) + 1
+            for bar in 0..<bars {
+                let x = CGFloat(Double(bar * 4) * pointsPerBeat)
+                context.draw(Text("\(bar + 1)").font(.system(size: 9, design: .monospaced)).foregroundColor(.gray), at: CGPoint(x: x + 10, y: 9))
+                var path = Path(); path.move(to: CGPoint(x: x, y: 18)); path.addLine(to: CGPoint(x: x, y: 24))
+                context.stroke(path, with: .color(.gray), lineWidth: 1)
+            }
+        }.frame(width: width, height: 24).background(RackDesign.graphite).accessibilityLabel("Taktlineal in 4/4")
+    }
+}
+
+@MainActor private struct SongPlayhead: View {
+    let state: SongState
+    let pointsPerBeat: Double
+    @State private var beat: Double = 0
+    var body: some View {
+        Rectangle().fill(RackDesign.red).frame(width: 1, height: 232)
+            .offset(x: CGFloat(max(0, beat.isFinite ? beat : 0) * pointsPerBeat))
+            .allowsHitTesting(false).accessibilityHidden(true)
+            .onReceive(state.$playheadBeat.removeDuplicates()) { beat = $0 }
+    }
+}
+
+@MainActor private struct SongBlockView: View {
+    let block: SongBlock
+    let siblings: [SongBlock]
+    let selected: Bool
+    let patternLength: Double
+    let pointsPerBeat: Double
+    let raster: Double
+    let state: SongState
+    let open: () -> Void
+    @State private var previewStart: Double?
+    @State private var previewDuration: Double?
+    private var start: Double { previewStart ?? block.startBeat }
+    private var duration: Double { previewDuration ?? block.durationBeats }
+    private var valid: Bool {
+        start >= 0 && duration > 0 && start + duration <= 65536 && !siblings.contains {
+            $0.id != block.id && start < $0.endBeat && start + duration > $0.startBeat
+        }
+    }
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(songPatternName(block.pattern)).font(.system(size: 11, weight: .bold, design: .monospaced))
+                Text("×\(duration / patternLength, specifier: "%.2g")").font(.system(size: 9, design: .monospaced))
+            }.padding(.leading, 6).frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { state.select(id: block.id); open() }
+                .onTapGesture { state.select(id: block.id) }
+                .gesture(DragGesture(minimumDistance: 3).onChanged {
+                    state.select(id: block.id)
+                    previewStart = max(0, ((block.startBeat + Double($0.translation.width) / pointsPerBeat) / raster).rounded() * raster)
+                }.onEnded { _ in
+                    if let previewStart { state.move(id: block.id, startBeat: previewStart) }; previewStart = nil
+                })
+            Rectangle().fill(Color.white.opacity(0.3)).frame(width: 7)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 1).onChanged {
+                    state.select(id: block.id)
+                    previewDuration = max(raster, ((block.durationBeats + Double($0.translation.width) / pointsPerBeat) / raster).rounded() * raster)
+                }.onEnded { _ in
+                    if let previewDuration { state.resize(id: block.id, durationBeats: previewDuration) }; previewDuration = nil
+                })
+                .accessibilityLabel("Blocklänge ändern")
+        }
+        .foregroundStyle(Color.black).frame(width: max(10, CGFloat(duration * pointsPerBeat)), height: 42)
+        .background(valid ? RackDesign.amber.opacity(selected ? 1 : 0.68) : RackDesign.red)
+        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .overlay(RoundedRectangle(cornerRadius: 3).stroke(selected ? Color.white : Color.black, lineWidth: selected ? 2 : 1))
+        .offset(x: CGFloat(start * pointsPerBeat))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Pattern \(songPatternName(block.pattern)), Start \(start), Länge \(duration) Beats")
+        .accessibilityAction(named: "Quelle öffnen", open)
+    }
+}
+
+/// Keyboard shortcuts apply only after a click in this editor and never while a text field owns focus.
+@MainActor private struct SongEditorKeyboardSurface: NSViewRepresentable {
+    let state: SongState
+    func makeNSView(context: Context) -> SongEditorKeyboardView { SongEditorKeyboardView(state: state) }
+    func updateNSView(_ view: SongEditorKeyboardView, context: Context) { view.state = state }
+    static func dismantleNSView(_ view: SongEditorKeyboardView, coordinator: ()) { view.stop() }
+}
+
+@MainActor private final class SongEditorKeyboardView: NSView {
+    var state: SongState
+    private var monitor: Any?
+    private var active = false
+    init(state: SongState) { self.state = state; super.init(frame: .zero); install() }
+    required init?(coder: NSCoder) { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    func stop() { if let monitor { NSEvent.removeMonitor(monitor) }; monitor = nil }
+    private func install() {
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak self] event in
+            guard let self, let window = self.window, event.window === window else { return event }
+            if event.type == .leftMouseDown {
+                self.active = self.bounds.contains(self.convert(event.locationInWindow, from: nil)); return event
+            }
+            let modifiers = event.modifierFlags.intersection([.command, .shift, .control, .option])
+            guard self.active, !(window.firstResponder is NSTextView),
+                  modifiers == .command || modifiers == [.command, .shift] else { return event }
+            if event.keyCode == 51 && !event.modifierFlags.contains(.shift) {
+                return self.state.deleteSelected() ? nil : event
+            }
+            if event.charactersIgnoringModifiers?.lowercased() == "z" {
+                if event.modifierFlags.contains(.shift) { self.state.redo() } else { self.state.undo() }
+                return nil
+            }
+            return event
+        }
+    }
+}

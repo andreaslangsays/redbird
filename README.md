@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Swift-5.9-orange?style=flat&logo=swift" alt="Swift 5.9">
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20%7C%20Intel-blue?style=flat" alt="Universal Binary">
   <img src="https://img.shields.io/badge/Plugin-AUv3-green?style=flat" alt="AUv3">
-  <img src="https://img.shields.io/badge/Version-1.1.0-crimson?style=flat" alt="v1.1.0">
+  <img src="https://img.shields.io/badge/Version-1.2.0-crimson?style=flat" alt="v1.2.0">
   <img src="https://img.shields.io/badge/License-Proprietary-lightgrey?style=flat" alt="License">
 </p>
 
@@ -64,6 +64,20 @@ editable and save as normal Redbird songs.
 | Afterhours Keys | House | 124 | Mini-3 + Juno DCO |
 | Echo Harbour | Dub | 92 | Acid Bass + Wavetable |
 | Glass Skyline | Melodic | 108 | Supersaw + FM 2 |
+
+## Song arrangement (1.2.0)
+
+Select **SONG** beside the transport to play four independent block tracks.
+Blocks reference the selected instrument’s A1–D8 patterns, so source edits are
+audible everywhere that pattern appears. Click an empty lane to add its selected
+pattern, drag blocks to move them, and drag the right edge to repeat or crop them.
+Double-click opens the source editor. Duplicate and Undo/Redo are available;
+**Command–Backspace** is the protected delete shortcut. Gaps pause only that
+track’s sequencer; effect tails and live MIDI remain audible. **Song loopen**
+repeats the arrangement; **Aus aktuellen Patterns starten** creates four explicit
+start blocks. Arrangements save in songs, autosave and AU state. Old songs retain
+Pattern mode. The rack uses one outer scroll area, keeping expanded Mixer and
+Song panels and instrument editors reachable.
 
 ## Mixer and quantization (1.1.0)
 

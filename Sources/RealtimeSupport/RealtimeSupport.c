@@ -11,7 +11,7 @@ static void release_notes(const RTRackSnapshot *r) { for (int i=0;i<64;i++) rt_n
 typedef struct { _Atomic uint32_t state; _Atomic uint64_t ticket; RTRackSnapshot rack; } RTSlot;
 struct RTMailbox {
     _Atomic uint64_t head, tail, generation, pending, telemetryVersion, callbackGate;
-    _Atomic uint64_t telemetry[46];
+    _Atomic uint64_t telemetry[48];
     RTCommand commands[RT_QUEUE_CAPACITY];
     RTSlot slots[RT_SNAPSHOT_SLOTS];
     uint64_t nextTicket; /* producer only */
@@ -21,7 +21,7 @@ RTMailbox *rt_mailbox_create(void) {
     if (!m) return NULL;
     atomic_init(&m->head, 0); atomic_init(&m->tail, 0); atomic_init(&m->generation, 1);
     atomic_init(&m->pending, 0); atomic_init(&m->telemetryVersion, 0); atomic_init(&m->callbackGate, 0);
-    for (size_t i=0;i<46;i++) atomic_init(&m->telemetry[i], 0);
+    for (size_t i=0;i<48;i++) atomic_init(&m->telemetry[i], 0);
     for (size_t i=0;i<RT_SNAPSHOT_SLOTS;i++) { atomic_init(&m->slots[i].state, 0); atomic_init(&m->slots[i].ticket, 0); }
     return m;
 }
@@ -99,9 +99,69 @@ static bool rt_valid_synth_pattern(const RTSynthPattern *p,const RTPattern *step
     }
     return true;
 }
+/* Producer-only bounded song validation. No pointers enter the payload. */
+static bool rt_valid_song_block(const RTSongBlock *b) {
+    const double end=b->startBeat+b->durationBeats;
+    return b->id && b->pattern<32 && isfinite(b->startBeat) && b->startBeat>=0 &&
+        isfinite(b->durationBeats) && b->durationBeats>0 && isfinite(end) && end>b->startBeat && end<=65536;
+}
+static bool rt_valid_song(const RTSongArrangement *song) {
+    if(song->enabled>1 || song->loop>1 || !isfinite(song->durationBeats) || song->durationBeats<0 || song->durationBeats>65536) return false;
+    double duration=0;
+    for(uint32_t u=0;u<RT_SONG_TRACK_COUNT;u++) if(song->counts[u]>RT_SONG_BLOCK_CAPACITY) return false;
+    for(uint32_t u=0;u<RT_SONG_TRACK_COUNT;u++) {
+        double previousEnd=0;
+        for(uint32_t i=0;i<song->counts[u];i++) {
+            const RTSongBlock *b=&song->blocks[u][i];
+            if(!rt_valid_song_block(b) || b->startBeat<previousEnd) return false;
+            previousEnd=b->startBeat+b->durationBeats;
+            if(previousEnd>duration) duration=previousEnd;
+            for(uint32_t v=0;v<=u;v++) {
+                const uint32_t count=v==u ? i : song->counts[v];
+                for(uint32_t j=0;j<count;j++) if(song->blocks[v][j].id==b->id) return false;
+            }
+        }
+    }
+    return song->durationBeats==duration;
+}
+void rt_song_clear(RTRackSnapshot *rack) {
+    if(!rack) return;
+    const uint64_t revision=rack->song.revision;
+    memset(&rack->song,0,sizeof(rack->song));
+    rack->song.revision=revision;
+}
+bool rt_song_set_block(RTRackSnapshot *rack,uint32_t unit,uint32_t index,uint32_t id,uint32_t pattern,double startBeat,double durationBeats) {
+    if(!rack || unit>=RT_SONG_TRACK_COUNT || index>=RT_SONG_BLOCK_CAPACITY) return false;
+    RTSongArrangement *song=&rack->song;
+    if(song->counts[unit]>RT_SONG_BLOCK_CAPACITY || index>song->counts[unit]) return false;
+    const RTSongBlock block={id,pattern,startBeat,durationBeats};
+    if(!rt_valid_song_block(&block)) return false;
+    if(index && startBeat<song->blocks[unit][index-1].startBeat+song->blocks[unit][index-1].durationBeats) return false;
+    if(index+1<song->counts[unit] && startBeat+durationBeats>song->blocks[unit][index+1].startBeat) return false;
+    for(uint32_t u=0;u<RT_SONG_TRACK_COUNT;u++) {
+        if(song->counts[u]>RT_SONG_BLOCK_CAPACITY) return false;
+        for(uint32_t i=0;i<song->counts[u];i++) if((u!=unit || i!=index) && song->blocks[u][i].id==id) return false;
+    }
+    song->blocks[unit][index]=block;
+    if(index==song->counts[unit]) song->counts[unit]++;
+    return true;
+}
+RTSongBlock rt_song_block(const RTRackSnapshot *rack,uint32_t unit,uint32_t index) {
+    if(rack && unit<RT_SONG_TRACK_COUNT && index<RT_SONG_BLOCK_CAPACITY && index<rack->song.counts[unit]) return rack->song.blocks[unit][index];
+    return (RTSongBlock){0};
+}
+uint32_t rt_song_count(const RTRackSnapshot *rack,uint32_t unit) {
+    return rack && unit<RT_SONG_TRACK_COUNT ? rack->song.counts[unit] : 0;
+}
+void rt_song_configure(RTRackSnapshot *rack,uint32_t enabled,uint32_t loop,double durationBeats) {
+    if(!rack || enabled>1 || loop>1 || !isfinite(durationBeats) || durationBeats<0 || durationBeats>65536) return;
+    rack->song.enabled=enabled;
+    rack->song.loop=loop;
+    rack->song.durationBeats=durationBeats;
+}
 uint64_t rt_publish_snapshot(RTMailbox *m,const RTRackSnapshot *rack) {
     /* Validate on producer, before any slot is made visible to the callback. */
-    if (!rack || (rack->pcf.length != 16 && rack->pcf.length != 32 && rack->pcf.length != 64)) return 0;
+    if (!rack || !rt_valid_song(&rack->song) || (rack->pcf.length != 16 && rack->pcf.length != 32 && rack->pcf.length != 64)) return 0;
     for (uint32_t i=0;i<rack->pcf.length;i++) if (!isfinite(rack->pcf.values[i]) || rack->pcf.values[i]<0 || rack->pcf.values[i]>1) return 0;
     for (size_t u=0;u<4;u++) if (rack->selected[u]>=32) return 0;
     for (size_t p=0;p<128;p++) {
@@ -194,7 +254,7 @@ void rt_set_unit_telemetry(RTTelemetry *t,uint32_t u,uint64_t s,uint64_t p,uint6
 uint64_t rt_unit_step(const RTTelemetry *t,uint32_t u,bool previous) { return u<4 ? (previous?t->previousSteps[u]:t->unitSteps[u]) : 0; }
 uint64_t rt_unit_pattern(const RTTelemetry *t,uint32_t u,bool previous) { return u<4 ? (previous?t->previousPatterns[u]:t->activePatterns[u]) : 0; }
 void rt_write_telemetry(RTMailbox *m,const RTTelemetry *t) {
-    uint64_t fields[46]={t->revision,t->generation,t->sampleClock,t->step,t->playing,t->queueDepth,t->errors,0,0,t->rackRevision,0,t->pcfMask,t->compMask};
+    uint64_t fields[48]={t->revision,t->generation,t->sampleClock,t->step,t->playing,t->queueDepth,t->errors,0,0,t->rackRevision,0,t->pcfMask,t->compMask};
     memcpy(&fields[10],&t->samplesPerStep,8);
     uint32_t l,r; memcpy(&l,&t->peakL,4); memcpy(&r,&t->peakR,4); fields[7]=l; fields[8]=r;
     for(size_t u=0;u<4;u++) { fields[13+u]=t->unitSteps[u];fields[17+u]=t->activePatterns[u];fields[21+u]=t->previousSteps[u];fields[25+u]=t->previousPatterns[u]; }
@@ -205,15 +265,16 @@ void rt_write_telemetry(RTMailbox *m,const RTTelemetry *t) {
     memcpy(&fields[39],&t->synthLoopStartOne,8);memcpy(&fields[40],&t->synthLoopStartTwo,8);
     memcpy(&fields[41],&t->synthLoopDurationOne,8);memcpy(&fields[42],&t->synthLoopDurationTwo,8);
     memcpy(&fields[43],&t->recordingSeconds,8);fields[44]=t->recordingLimitReached;memcpy(&fields[45],&t->pcfPhase,8);
+    memcpy(&fields[46],&t->songPositionBeat,8); fields[47]=t->songModeEnabled;
     /* SC keeps fields and version totally ordered, including weakly ordered ARM. */
     atomic_fetch_add_explicit(&m->telemetryVersion,1,memory_order_seq_cst);
-    for(size_t i=0;i<46;i++) atomic_store_explicit(&m->telemetry[i],fields[i],memory_order_seq_cst);
+    for(size_t i=0;i<48;i++) atomic_store_explicit(&m->telemetry[i],fields[i],memory_order_seq_cst);
     atomic_fetch_add_explicit(&m->telemetryVersion,1,memory_order_seq_cst);
 }
 bool rt_read_telemetry(const RTMailbox *m,RTTelemetry *t) {
-    uint64_t before=atomic_load_explicit(&m->telemetryVersion,memory_order_seq_cst), fields[46];
+    uint64_t before=atomic_load_explicit(&m->telemetryVersion,memory_order_seq_cst), fields[48];
     if(before&1) return false;
-    for(size_t i=0;i<46;i++) fields[i]=atomic_load_explicit(&m->telemetry[i],memory_order_seq_cst);
+    for(size_t i=0;i<48;i++) fields[i]=atomic_load_explicit(&m->telemetry[i],memory_order_seq_cst);
     if(before!=atomic_load_explicit(&m->telemetryVersion,memory_order_seq_cst)) return false;
     *t=(RTTelemetry){.revision=fields[0],.generation=fields[1],.sampleClock=fields[2],.step=fields[3],.playing=fields[4],.queueDepth=fields[5],.errors=fields[6]};
     uint32_t l=(uint32_t)fields[7],r=(uint32_t)fields[8]; memcpy(&t->peakL,&l,4);memcpy(&t->peakR,&r,4); t->rackRevision=fields[9]; memcpy(&t->samplesPerStep,&fields[10],8); t->pcfMask=fields[11]; t->compMask=fields[12];
@@ -222,6 +283,7 @@ bool rt_read_telemetry(const RTMailbox *m,RTTelemetry *t) {
     memcpy(&t->recordingSeconds,&fields[43],8);t->recordingLimitReached=fields[44];memcpy(&t->pcfPhase,&fields[45],8);
     memcpy(&t->sampleRate,&fields[32],8);t->previousWasPlaying=fields[33];t->hasTriggered=fields[34];
     t->synthEngineOne=fields[35];t->synthEngineTwo=fields[36];
+    memcpy(&t->songPositionBeat,&fields[46],8);t->songModeEnabled=fields[47];
     memcpy(&t->synthBeatOne,&fields[37],8);memcpy(&t->synthBeatTwo,&fields[38],8);
     memcpy(&t->synthLoopStartOne,&fields[39],8);memcpy(&t->synthLoopStartTwo,&fields[40],8);
     memcpy(&t->synthLoopDurationOne,&fields[41],8);memcpy(&t->synthLoopDurationTwo,&fields[42],8);return true;

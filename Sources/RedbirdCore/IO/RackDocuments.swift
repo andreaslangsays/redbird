@@ -24,15 +24,18 @@ public struct RackSongDocument: Codable, Equatable {
     public var mixerConfiguration: MixerConfiguration?
     public var pcfConfiguration: PCFConfiguration?
     public var synthPatches: [SynthPatch]?
+    /// Song-only timeline; absent from older documents and rack presets.
+    public var arrangement: SongArrangement?
     public init(title: String, patterns303One: [TB303Pattern], patterns303Two: [TB303Pattern], patterns808: [TR808Pattern], patterns909: [TR909Pattern], selections: [Int], parameters: [StoredParameter]) {
         self.title = title; self.patterns303One = patterns303One; self.patterns303Two = patterns303Two
         self.patterns808 = patterns808; self.patterns909 = patterns909; self.selections = selections; self.parameters = parameters
         self.version = (patterns303One + patterns303Two).contains { $0.requiresExtendedFormat } || (patterns808.map(\.stepCount) + patterns909.map(\.stepCount)).contains(where: { $0 > 16 }) ? 3 : ((patterns303One + patterns303Two).contains { $0.freeNotes != nil } ? 2 : 1)
     }
     public func validate() throws {
-        guard ["Redbird.song", "Redbird338.song"].contains(format), (1...5).contains(version) else { throw RackDocumentError.invalid("Unbekanntes Songformat oder Version.") }
+        guard ["Redbird.song", "Redbird338.song"].contains(format), (1...6).contains(version) else { throw RackDocumentError.invalid("Unbekanntes Songformat oder Version.") }
         guard patterns303One.count == 32, patterns303Two.count == 32, patterns808.count == 32, patterns909.count == 32,
               selections.count == 4, selections.allSatisfy({ (0..<32).contains($0) }) else { throw RackDocumentError.invalid("Ungültige Patternbank oder Auswahl.") }
+        if let arrangement { guard version >= 6, arrangement.isValid else { throw RackDocumentError.invalid("Ungültiges Song-Arrangement oder Dokumentversion.") } }
         if let mixerConfiguration { guard version>=5,mixerConfiguration.isValid else { throw RackDocumentError.invalid("Ungültige Kanal-Mischung oder Dokumentversion.") } }
         if let pcfConfiguration {
             guard version >= 4, pcfConfiguration.isValid else { throw RackDocumentError.invalid("Ungültige Custom-PCF oder Dokumentversion.") }

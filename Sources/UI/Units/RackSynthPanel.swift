@@ -8,6 +8,7 @@ import RedbirdCore
     let state: TB303State
     let playback: PlaybackIndicator
     @StateObject private var presentation: RackPresentationObserver
+    @State private var lastSourceRequestID: UInt64?
     @State private var expanded: Bool
     @State private var stepPage = 0
     @AppStorage("rackSynth1EditorHeight") private var synth1EditorHeight: Double = Double(RackDesignLayout.pianoHeight)
@@ -43,6 +44,7 @@ import RedbirdCore
                     VStack(spacing: 0) {
                         SynthPatternEditorHost(engine: engine, state: state, playback: playback, columnWidth: 62, editorHeight: currentEditorHeight - 10, onClose: { expanded = false })
                             .frame(height: currentEditorHeight - 10)
+                            .id(SongSourceEditorRequest.anchorID(for: unit))
                         EditorResizeHandle(height: editorHeightBinding)
                     }
                 } else {
@@ -121,6 +123,11 @@ import RedbirdCore
         }
         .frame(width: RackDesignLayout.instrumentsWidth, height: RackDesignLayout.synthPanelHeight(expanded: expanded, editorHeight: currentEditorHeight))
         .modifier(RackPanelSurface())
+        .onReceive(engine.songState.$sourceEditorRequest.compactMap { $0 }.filter { $0.unit == unit }) { request in
+            guard lastSourceRequestID != request.requestID else { return }
+            lastSourceRequestID = request.requestID
+            expanded = true
+        }
     }
     private var header: some View {
         let kind = state.effectiveEngineKind

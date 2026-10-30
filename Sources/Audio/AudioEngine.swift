@@ -57,6 +57,7 @@ public final class VUMeterState: ObservableObject {
     private let playbackTimeline = PlaybackTimeline()
     private var pollCount=0
     let mixerState = MixerState()
+    let songState = SongState()
     public let synth1State = TB303State(unitId: 1), synth2State = TB303State(unitId: 2)
     public let tr808State = TR808State(), tr909State = TR909State()
     public let fxState = MasterFXState()
@@ -87,6 +88,8 @@ public final class VUMeterState: ObservableObject {
             controller.parameterSink = { _, _ in }
             controller.mixerSink = { _ in true }
             mixerState.configuration=audioUnit.currentSong().mixerConfiguration
+            songState.load(audioUnit.currentSong().arrangement ?? SongArrangement())
+            controller.songSink = { _ in true }
             controller.rackSink = { [weak audioUnit] rack in audioUnit?.publishEditorRack(&rack) ?? false }
         }
         controller.onLiveOverflow = { [weak self] in self?.stopPlayback() }
@@ -102,7 +105,7 @@ public final class VUMeterState: ObservableObject {
         } catch { preparationError = error.localizedDescription } }
         outputSampleRate = initialKernel.preparedSampleRate
         synth2State.waveform = .square; synth2State.cutoff = 0.42; synth2State.resonance = 0.65
-        bindMixer(); bindStates(); setupFXRoutingMutualExclusion(); if audioUnit == nil { publishPatterns() }
+        bindMixer(); bindSong(); bindStates(); setupFXRoutingMutualExclusion(); if audioUnit == nil { publishPatterns() }
         if let settings {
             settingsSubscription = settings.$profile.filter(\.isValid).sink { [weak self] in self?.applySettings($0) }
         }
@@ -488,6 +491,7 @@ public final class VUMeterState: ObservableObject {
             if let id = PatternID(bank: bank, slot: slot) { rack.select(unit: unit, id: id) }
         }
         rack.setPCF(fxState.pcfConfiguration)
+        rack.setSongArrangement(persistedSongArrangement)
         controller.publishRack(rack)
     }
     public func updateTimingParameters() { controller.setParameter(.tempo, value: Float(clock.bpm)) }
@@ -534,13 +538,14 @@ public final class VUMeterState: ObservableObject {
             let hostTempo = t.sampleRate * 60 / (t.samplesPerStep * 4)
             if hostTempo.isFinite, abs(clock.bpm - hostTempo) > 0.001 { clock.bpm = hostTempo }
         }
-        if audioUnitHost != nil, clock.isPlaying != t.isPlaying { clock.isPlaying = t.isPlaying }
+        if (audioUnitHost != nil || t.songModeEnabled), clock.isPlaying != t.isPlaying { clock.isPlaying = t.isPlaying }
         synth1State.updateSynthPlayback(engine: t.synthEngineOne, pattern: t.isPlaying ? t.unitPositions[0].pattern : nil)
         synth2State.updateSynthPlayback(engine: t.synthEngineTwo, pattern: t.isPlaying ? t.unitPositions[1].pattern : nil)
         let phase = Float(t.pcfPhase)
         if fxState.pcfPlayhead != phase { fxState.pcfPlayhead = phase }
         clock.stepIndex = t.step
-        let currentBar = (t.step / 16) + 1
+        if songState.playheadBeat != t.songPositionBeat { songState.playheadBeat = t.songPositionBeat }
+        let currentBar = t.songModeEnabled ? Int(t.songPositionBeat / 4) + 1 : (t.step / 16) + 1
         if clock.songBar != currentBar { clock.songBar = currentBar }
         let frame=playbackTimeline.update(t,now:mach_absolute_time(),ticksPerSecond:HostClock.ticksPerSecond,
             outputLatency:presentationLatency + kernel.outputLatency,transportPlaying:clock.isPlaying)
@@ -623,7 +628,7 @@ public final class VUMeterState: ObservableObject {
         controller.onLiveOverflow = { [weak self] in self?.stopPlayback() }
         adapter = AudioBufferAdapter(kernel: replacement, maximumFrames: 1024)
         preparationError = nil
-        cancellables.removeAll(); bindMixer(); bindStates(); setupFXRoutingMutualExclusion(); publishPatterns()
+        cancellables.removeAll(); bindMixer(); bindSong(); bindStates(); setupFXRoutingMutualExclusion(); publishPatterns()
         // Replacement replays validated state; only a real settings edit may
         // clamp stored controls. bindStates reinstalls future-edit limits.
         if let profile = appliedSettings { publishUnitTrims(profile, replacingOwner: true) }
@@ -638,6 +643,7 @@ public final class VUMeterState: ObservableObject {
     }
     public func loadRBSSong(_ song: RBSSong) {
         restoreMixer(nil)
+        songState.load(SongArrangement())
         soloState.reset()
         synth1State.synthPatch = SynthPatch(); synth2State.synthPatch = SynthPatch()
         documentURL = nil; documentTitle = song.title

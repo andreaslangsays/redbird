@@ -10,6 +10,14 @@ private struct CxxSynthCursor {
     var revision: UInt64 = 0
 }
 
+private struct CxxSongCursor {
+    var id: UInt32 = 0, pattern: UInt32 = 0
+    var revision: UInt64 = 0
+    var blockStart: Double = 0, blockEnd: Double = 0
+    var loopStart: Double = 0, duration: Double = 4, nextBeat: Double = 0, stepBeats: Double = 0.25
+    var nextStep: Int = 0
+}
+
 private struct CxxPendingFlam {
     var remaining: Int = 0
     var instrument: UInt8 = 0
@@ -20,6 +28,16 @@ private struct CxxPendingFlam {
 /// once; notes, gates, previews and flams are applied before their exact output sample.
 /// Original assets/data are distinguished from modern DSP approximations in the handover.
 final class CxxDirectAdapter {
+    private let songTimeline: OpaquePointer
+    private let songCursors: UnsafeMutablePointer<CxxSongCursor>
+    private var songRevision: UInt64? = nil
+    private var songDiscontinuity = true
+    private var songNaturalWrap = false
+    private var appliedEngine1: SynthEngineKind = .tb303, appliedEngine2: SynthEngineKind = .tb303
+    var songModeEnabled: Bool { redbird_song_enabled(songTimeline) }
+    var songPositionBeat: Double { redbird_song_position(songTimeline) }
+    var songReachedEnd: Bool { songModeEnabled && redbird_song_ended(songTimeline) }
+
     private let engine: OpaquePointer
     var latencyFrames: Int { Int(redbird_engine_latency_frames(engine)) }
     private let sampleRate: Double
@@ -57,6 +75,9 @@ final class CxxDirectAdapter {
     private(set) var lastTickOffset: Int?
     
     init(sampleRate: Double, maxFrames: Int, samples: PreparedSampleLibrary, recordingLimitSeconds: Double = 900) throws {
+        guard let timeline = redbird_song_create() else { throw RenderPreparationError.engineInitializationFailed }
+        songTimeline = timeline
+        songCursors = .allocate(capacity: 4); songCursors.initialize(repeating: CxxSongCursor(), count: 4)
         self.sampleRate = sampleRate
         self.recordingLimitSeconds = recordingLimitSeconds.isFinite && recordingLimitSeconds > 0 ? recordingLimitSeconds : 900
         synthCursors = .allocate(capacity: 2); synthCursors.initialize(repeating: CxxSynthCursor(), count: 2)
@@ -86,6 +107,8 @@ final class CxxDirectAdapter {
     }
     
     deinit {
+        redbird_song_destroy(songTimeline)
+        songCursors.deinitialize(count: 4); songCursors.deallocate()
         synthCursors.deinitialize(count: 2); synthCursors.deallocate()
         liveTokens.deinitialize(count: 256); liveTokens.deallocate()
         flam.deinitialize(count: 12)
@@ -168,11 +191,12 @@ final class CxxDirectAdapter {
     }
 
     func activeEngine(unit: Int) -> SynthEngineKind {
-        synthRouting.effectiveEngine(unit: unit)
+        unit == 0 ? appliedEngine1 : appliedEngine2
     }
 
     /// Called by the render owner after snapshot adoption and before auditions/MIDI.
     func syncStoppedSynthEngines(rack: UnsafePointer<RTRackSnapshot>) {
+        guard !songModeEnabled else { return }
         for unit: UInt32 in 0..<2 {
             let pattern = rt_pattern(rack, unit, rt_selected(rack, unit))!
             latchSynthEngine(unit: Int(unit), pattern: pattern)
@@ -185,6 +209,9 @@ final class CxxDirectAdapter {
     }
 
     private func applySynthEngine(unit: Int) {
+        if songModeEnabled && hasLiveVoice(unit: unit) { return }
+        if unit == 0 { appliedEngine1 = synthRouting.effectiveEngine(unit: unit) }
+        else { appliedEngine2 = synthRouting.effectiveEngine(unit: unit) }
         synthScheduler.clearTokens(unit: unit)
         for i in unit*128..<(unit+1)*128 { liveTokens[i] = 0 }
         // Release incompatible ownership before changing mode. The native setter
@@ -199,6 +226,8 @@ final class CxxDirectAdapter {
     }
     
     func stop() {
+        songDiscontinuity = true
+        songNaturalWrap = false
         redbird_engine_reset(engine)
         patternPlayback.reset()
         synthClock.reset(); synthScheduler.reset()
@@ -224,6 +253,12 @@ final class CxxDirectAdapter {
     }
     
     func start() {
+        if songModeEnabled {
+            if songReachedEnd { seekSong(to: 0) }
+            songDiscontinuity = true
+            songNaturalWrap = false
+            return
+        }
         stop()
         firstTick = true
     }
@@ -231,6 +266,7 @@ final class CxxDirectAdapter {
     func rewind() {
         resetRecordingTimeline()
         stop()
+        seekSong(to: 0)
     }
     
     func preview(unit: UInt8, note: UInt8, accent: Bool) {
@@ -354,6 +390,9 @@ final class CxxDirectAdapter {
     func activeSynthLoopStart(unit: Int) -> Double { synthCursors[unit].startBeat }
     func activeSynthBeat(unit: Int) -> Double {
         guard synthCursors[unit].initialized else { return 0 }
+        if songModeEnabled {
+            return min(synthCursors[unit].duration, songMusicalElapsed(max(0, songPositionBeat - synthCursors[unit].startBeat), shuffle: currentShuffle))
+        }
         return max(0, min(synthCursors[unit].duration, synthClock.musicalBeat(shuffle: currentShuffle) - synthCursors[unit].startBeat))
     }
     private var currentShuffle: Float = 0
@@ -470,6 +509,250 @@ final class CxxDirectAdapter {
         }
     }
 
+    func setSongRack(rack: UnsafePointer<RTRackSnapshot>) {
+        let song = rack.pointee.song
+        guard songRevision != song.revision else { return }
+        let wasEnabled = songModeEnabled
+        redbird_song_clear_blocks(songTimeline)
+        for unit in 0..<4 {
+            for index in 0..<min(256, Int(rt_song_count(rack, UInt32(unit)))) {
+                let block = rt_song_block(rack, UInt32(unit), UInt32(index))
+                _ = redbird_song_set_block(songTimeline, Int32(unit), Int32(index), block.id, block.pattern, block.startBeat, block.durationBeats)
+            }
+        }
+        redbird_song_configure(songTimeline, song.enabled != 0, song.loop != 0, song.durationBeats)
+        songRevision = song.revision
+        if wasEnabled != songModeEnabled {
+            for unit in 0..<2 { releaseSongSequence(unit: unit) }
+            patternPlayback.reset()
+            songDiscontinuity = true
+            songNaturalWrap = false
+            if songModeEnabled { redbird_song_seek(songTimeline, 0) }
+            else { synthClock.reset(); firstTick = true; counter = 0 }
+        }
+    }
+    func seekSong(to beat: Double) {
+        guard beat.isFinite else { return }
+        redbird_song_seek(songTimeline, beat)
+        songDiscontinuity = true
+        songNaturalWrap = false
+    }
+    private func hasLiveVoice(unit: Int) -> Bool {
+        if unit == 0 ? live1 >= 0 : live2 >= 0 { return true }
+        for index in unit*128..<(unit+1)*128 where liveTokens[index] != 0 { return true }
+        return false
+    }
+    private func releaseSongSequence(unit: Int) {
+        synthScheduler.releaseTokens(unit: unit) { token in
+            if activeEngine(unit: unit) != .tb303 { redbird_engine_note_off_synth(engine, Int32(unit), token) }
+        }
+        if activeEngine(unit: unit) == .tb303 && !hasLiveVoice(unit: unit) { redbird_engine_note_off_bass(engine, Int32(unit), 0) }
+        if unit == 0 { gate1 = 0; free303One = 0 } else { gate2 = 0; free303Two = 0 }
+        synthCursors[unit] = CxxSynthCursor()
+    }
+    private func songMusicalElapsed(_ elapsed: Double, shuffle: Float) -> Double {
+        let swing = Double(shuffle) * 0.33
+        let pair = floor(elapsed * 2), phase = elapsed - pair * 0.5, midpoint = 0.25 * (1 + swing)
+        return pair * 0.5 + (phase <= midpoint ? phase / (1 + swing) : 0.25 + (phase - midpoint) / (1 - swing))
+    }
+    private func songEventTime(unit: Int, beat: Double, shuffle: Float) -> Double {
+        let c = songCursors[unit]
+        return c.loopStart + min(c.duration, SynthPatternClock.warped(max(0, beat - c.loopStart), shuffle: shuffle))
+    }
+    private func songEventsDue(rack: UnsafePointer<RTRackSnapshot>, now: Double, tolerance: Double, shuffle: Float) -> Bool {
+        if songDiscontinuity { return true }
+        for unit in 0..<4 {
+            let state = redbird_song_unit_state(songTimeline, Int32(unit))
+            let c = songCursors[unit]
+            if c.id != state.id || (state.active != 0 && (c.pattern != state.pattern || c.blockStart != state.blockStart || c.blockEnd != state.blockEnd)) { return true }
+            guard state.active != 0 else { continue }
+            let pattern = rt_pattern(rack, UInt32(unit), state.pattern)!
+            if pattern.pointee.revision != c.revision { return true }
+            if unit < 2 && !hasLiveVoice(unit: unit) && synthRouting.effectiveEngine(unit: unit) != activeEngine(unit: unit) { return true }
+            if unit < 2 && synthCursors[unit].free {
+                if let beat = synthScheduler.nextEventBeat(unit: unit), songEventTime(unit: unit, beat: beat, shuffle: shuffle) <= now + tolerance { return true }
+            } else if songEventTime(unit: unit, beat: c.nextBeat, shuffle: shuffle) <= now + tolerance { return true }
+        }
+        return false
+    }
+    private func prepareSongSource(unit: Int, state: RedbirdSongUnitState, rack: UnsafePointer<RTRackSnapshot>, now: Double, shuffle: Float, changed: Bool, includeEntryOnsets: Bool) {
+        let pattern = rt_pattern(rack, UInt32(unit), state.pattern)!
+        let p = pattern.pointee
+        if unit < 2 {
+            latchSynthEngine(unit: unit, pattern: pattern)
+            if synthRouting.effectiveEngine(unit: unit) != activeEngine(unit: unit) && !hasLiveVoice(unit: unit) { applySynthEngine(unit: unit) }
+        }
+        let stepBeats = p.triplet != 0 ? 1.0 / 6.0 : 0.25
+        let duration = p.durationBeats > 0 ? p.durationBeats : Double(max(1, p.length)) * stepBeats
+        let local = max(0, now - state.blockStart)
+        let cycle = floor((local + 1e-12) / duration)
+        let loopStart = state.blockStart + cycle * duration
+        let elapsed = max(0, now - loopStart)
+        // Musical block edges need not lie on sample boundaries. Natural entry
+        // includes all onsets since the preceding sample, including source zero.
+        // A seek or source edit continues from its explicit current phase.
+        let musical = includeEntryOnsets ? 0 : songMusicalElapsed(elapsed, shuffle: shuffle)
+        let sourceStep = max(0, Int(floor((musical + 1e-12) / stepBeats)))
+        // Seek/source refresh starts at the next real step, without retriggering
+        // an earlier note. An exact boundary includes its onset once.
+        let exactStep = abs(musical - Double(sourceStep) * stepBeats) < 1e-10
+        let nextStep = exactStep ? sourceStep : sourceStep + 1
+        songCursors[unit] = CxxSongCursor(id: state.id, pattern: state.pattern, revision: p.revision, blockStart: state.blockStart, blockEnd: state.blockEnd, loopStart: loopStart, duration: duration, nextBeat: loopStart + min(duration, Double(nextStep) * stepBeats), stepBeats: stepBeats, nextStep: nextStep)
+        patternPlayback.songPosition(unit: UInt32(unit), pattern: state.pattern, step: sourceStep % max(1, Int(p.length)))
+        guard unit < 2 else { return }
+        let payload = rt_synth_pattern(rack, UInt32(unit), state.pattern)!
+        let free = (activeEngine(unit: unit) != .tb303 || p.freeMode != 0) && payload.pointee.hasFreeNotes != 0
+        let oldFree = synthCursors[unit].free
+        if oldFree && !free { releaseSongSequence(unit: unit) }
+        synthCursors[unit].free = free
+        synthCursors[unit].initialized = true
+        synthCursors[unit].patternID = state.pattern
+        synthCursors[unit].startBeat = loopStart
+        synthCursors[unit].duration = duration
+        synthCursors[unit].stepBeats = stepBeats
+        synthCursors[unit].revision = p.revision
+        if free {
+            if changed || !oldFree {
+                synthScheduler.beginPattern(unit: unit, pattern: payload, startBeat: loopStart, durationBeats: duration)
+            }
+            synthScheduler.replacePattern(unit: unit, pattern: payload, startBeat: loopStart, durationBeats: duration, elapsed: musical) { token in
+                if activeEngine(unit: unit) != .tb303 { redbird_engine_note_off_synth(engine, Int32(unit), token) }
+                else if !hasLiveVoice(unit: unit) { redbird_engine_note_off_bass(engine, Int32(unit), 0) }
+            }
+        }
+    }
+    private func processSongEvents(rack: UnsafePointer<RTRackSnapshot>, now: Double, tolerance: Double, bpm: Double, shuffle: Float) {
+        let naturalEntry = !songDiscontinuity || songNaturalWrap
+        songNaturalWrap = false
+        if songDiscontinuity {
+            for unit in 0..<2 { releaseSongSequence(unit: unit) }
+            for unit in 0..<4 { songCursors[unit] = CxxSongCursor() }
+            for index in 0..<12 { flam[index] = CxxPendingFlam() }
+            songDiscontinuity = false
+        }
+        for unit in 0..<4 {
+            let state = redbird_song_unit_state(songTimeline, Int32(unit))
+            let old = songCursors[unit]
+            let changed = old.id != state.id || old.pattern != state.pattern || old.blockStart != state.blockStart || old.blockEnd != state.blockEnd
+            if changed {
+                if unit < 2 { releaseSongSequence(unit: unit) }
+                if unit == 3 { for index in 0..<12 { flam[index] = CxxPendingFlam() } }
+                songCursors[unit] = CxxSongCursor()
+            }
+            guard state.active != 0 else { continue }
+            let pattern = rt_pattern(rack, UInt32(unit), state.pattern)!
+            let deferredEngine = unit < 2 && !hasLiveVoice(unit: unit) && synthRouting.effectiveEngine(unit: unit) != activeEngine(unit: unit)
+            if changed || old.revision != pattern.pointee.revision || deferredEngine {
+                let includeEntryOnsets = naturalEntry && old.id != state.id && now - state.blockStart < bpm / (60 * sampleRate) + tolerance
+                prepareSongSource(unit: unit, state: state, rack: rack, now: now, shuffle: shuffle, changed: changed || deferredEngine, includeEntryOnsets: includeEntryOnsets)
+            }
+            if unit < 2 && synthCursors[unit].free {
+                for _ in 0..<514 {
+                    guard let beat = synthScheduler.nextEventBeat(unit: unit), songEventTime(unit: unit, beat: beat, shuffle: shuffle) <= now + tolerance,
+                          let event = synthScheduler.popNextEvent(unit: unit) else { break }
+                    switch event.kind {
+                    case .loopEnd:
+                        let start = songCursors[unit].loopStart + songCursors[unit].duration
+                        songCursors[unit].loopStart = start
+                        synthCursors[unit].startBeat = start
+                        synthScheduler.beginPattern(unit: unit, pattern: rt_synth_pattern(rack, UInt32(unit), state.pattern)!, startBeat: start, durationBeats: songCursors[unit].duration)
+                    case .noteOff:
+                        let token = synthScheduler.takeToken(unit: unit, noteID: event.noteID) ?? 0
+                        if activeEngine(unit: unit) != .tb303 { redbird_engine_note_off_synth(engine, Int32(unit), token) }
+                        else if !hasLiveVoice(unit: unit) && (unit == 0 ? free303One : free303Two) == event.noteID {
+                            redbird_engine_note_off_bass(engine, Int32(unit), 0)
+                            if unit == 0 { free303One = 0 } else { free303Two = 0 }
+                        }
+                    case .noteOn:
+                        if activeEngine(unit: unit) == .tb303 {
+                            if !hasLiveVoice(unit: unit) {
+                                redbird_engine_trigger_bass(engine, Int32(unit), event.note, event.velocity, event.accent, event.legatoFromID != nil)
+                                if unit == 0 { free303One = event.noteID } else { free303Two = event.noteID }
+                                synthScheduler.bindToken(unit: unit, noteID: event.noteID, token: UInt64(event.noteID))
+                            }
+                        } else {
+                            let from = event.legatoFromID.flatMap { event.legatoFromPreviousLoop ? synthScheduler.previousToken(unit: unit, noteID: $0) : synthScheduler.token(unit: unit, noteID: $0) } ?? 0
+                            let token = redbird_engine_note_on_synth(engine, Int32(unit), event.note, event.velocity, event.accent, from)
+                            synthScheduler.bindToken(unit: unit, noteID: event.noteID, token: token)
+                        }
+                    }
+                }
+            } else {
+                // At most one step or loop edge is crossed per output sample.
+                for _ in 0..<2 {
+                    let c = songCursors[unit]
+                    guard songEventTime(unit: unit, beat: c.nextBeat, shuffle: shuffle) <= now + tolerance else { break }
+                    if c.nextBeat >= c.loopStart + c.duration - tolerance {
+                        songCursors[unit].loopStart += c.duration
+                        songCursors[unit].nextBeat = songCursors[unit].loopStart
+                        songCursors[unit].nextStep = 0
+                        if unit < 2 { synthCursors[unit].startBeat = songCursors[unit].loopStart }
+                        continue
+                    }
+                    let sourceStep = c.nextStep % max(1, Int(pattern.pointee.length))
+                    patternPlayback.songPosition(unit: UInt32(unit), pattern: state.pattern, step: sourceStep)
+                    if unit < 2 {
+                        let next = min(c.duration, Double(c.nextStep + 1) * c.stepBeats)
+                        let interval = (SynthPatternClock.warped(next, shuffle: shuffle) - SynthPatternClock.warped(Double(c.nextStep) * c.stepBeats, shuffle: shuffle)) * 60 * sampleRate / bpm
+                        triggerBass(unit: UInt8(unit), pattern: pattern, patternStep: sourceStep, samplesPerStep: interval)
+                    } else { triggerDrums(unit: UInt8(unit), pattern: pattern, patternStep: sourceStep) }
+                    songCursors[unit].nextStep += 1
+                    songCursors[unit].nextBeat = c.loopStart + min(c.duration, Double(c.nextStep + 1) * c.stepBeats)
+                    lastTickOffset = 0; previousWasPlaying = hasTriggered; hasTriggered = true; lastStep = sourceStep
+                }
+            }
+        }
+    }
+    private func renderSongMultiBus(frameCount: Int, leftBusses: [UnsafeMutablePointer<Float>], rightBusses: [UnsafeMutablePointer<Float>], baseOffset: Int, activeSubBusMask: UInt32, rack: UnsafePointer<RTRackSnapshot>, playing: Bool, bpm: Double, shuffle: Float) -> (Float, Float) {
+        currentShuffle = shuffle; lastTickOffset = nil
+        let beatsPerSample = bpm / (60 * sampleRate), tolerance = beatsPerSample * 0.000001
+        let limitFrames = UInt64((recordingLimitSeconds * sampleRate).rounded())
+        var spanStart = 0
+        for frame in 0..<frameCount {
+            let reachedLimit = playing && recordingArmed && recordingFrames >= limitFrames && !recordingLimitReached
+            let running = playing && !songReachedEnd && (!recordingArmed || !recordingLimitReached)
+            var now = songPositionBeat
+            let boundary = redbird_song_next_boundary(songTimeline)
+            if boundary > now && boundary - now < tolerance { redbird_song_seek(songTimeline, boundary); now = boundary }
+            let songDue = playing && songEventsDue(rack: rack, now: now, tolerance: tolerance, shuffle: shuffle)
+            var eventDue = reachedLimit || songDue || preview1 == 1 || preview2 == 1 || gate1 == 1 || gate2 == 1
+            if !eventDue { for index in 0..<12 where flam[index].remaining == 1 { eventDue = true; break } }
+            if eventDue && frame > spanStart {
+                renderSpanMultiBus(count: frame - spanStart, offset: baseOffset + spanStart, leftBusses: leftBusses, rightBusses: rightBusses, activeSubBusMask: activeSubBusMask)
+                spanStart = frame
+            }
+            if reachedLimit { recordingLimitReached = true; for unit in 0..<2 { releaseSongSequence(unit: unit) } }
+            if songDue { processSongEvents(rack: rack, now: now, tolerance: tolerance, bpm: bpm, shuffle: shuffle); if hasTriggered { lastTickOffset = frame } }
+            if preview1 > 0 { preview1 -= 1; if preview1 == 0 { if previewToken1 != 0 { redbird_engine_note_off_synth(engine, 0, previewToken1); previewToken1 = 0 } else if !hasLiveVoice(unit: 0) && gate1 == 0 && free303One == 0 { redbird_engine_note_off_bass(engine, 0, 0) } } }
+            if preview2 > 0 { preview2 -= 1; if preview2 == 0 { if previewToken2 != 0 { redbird_engine_note_off_synth(engine, 1, previewToken2); previewToken2 = 0 } else if !hasLiveVoice(unit: 1) && gate2 == 0 && free303Two == 0 { redbird_engine_note_off_bass(engine, 1, 0) } } }
+            if gate1 > 0 { gate1 -= 1; if gate1 == 0 && !hasLiveVoice(unit: 0) { redbird_engine_note_off_bass(engine, 0, 0) } }
+            if gate2 > 0 { gate2 -= 1; if gate2 == 0 && !hasLiveVoice(unit: 1) { redbird_engine_note_off_bass(engine, 1, 0) } }
+            for index in 0..<12 where flam[index].remaining > 0 {
+                flam[index].remaining -= 1
+                if flam[index].remaining == 0 { redbird_engine_trigger_drum(engine, 3, Int32(flam[index].instrument), flam[index].velocity, -1, -1, -1, false, -1) }
+            }
+            if running && !reachedLimit {
+                if recordingArmed || recordingFrames > 0 { recordingFrames = min(limitFrames, recordingFrames + 1) }
+                redbird_song_advance(songTimeline, beatsPerSample)
+                if songPositionBeat < now { songDiscontinuity = true; songNaturalWrap = true }
+            }
+        }
+        if frameCount > spanStart { renderSpanMultiBus(count: frameCount - spanStart, offset: baseOffset + spanStart, leftBusses: leftBusses, rightBusses: rightBusses, activeSubBusMask: activeSubBusMask) }
+        if songReachedEnd {
+            for unit in 0..<2 where songCursors[unit].id != 0 { releaseSongSequence(unit: unit) }
+            for unit in 0..<4 { songCursors[unit] = CxxSongCursor() }
+            for index in 0..<12 { flam[index] = CxxPendingFlam() }
+        }
+        for unit in 0..<2 where synthCursors[unit].free {
+            patternPlayback.freePosition(unit: UInt32(unit), beat: activeSynthBeat(unit: unit), stepBeats: synthCursors[unit].stepBeats)
+        }
+        var peakL: Float = 0, peakR: Float = 0
+        if !leftBusses.isEmpty && !rightBusses.isEmpty {
+            for frame in 0..<frameCount { peakL = max(peakL, abs(leftBusses[0][baseOffset + frame])); peakR = max(peakR, abs(rightBusses[0][baseOffset + frame])) }
+        }
+        return (peakL, peakR)
+    }
+
     @inline(__always) private func renderSpanMultiBus(count: Int, offset: Int, leftBusses: [UnsafeMutablePointer<Float>], rightBusses: [UnsafeMutablePointer<Float>], activeSubBusMask: UInt32) {
         renderCallCount &+= 1
         for b in 0..<13 {
@@ -485,6 +768,9 @@ final class CxxDirectAdapter {
     }
 
     func renderMultiBus(frameCount: Int, leftBusses: [UnsafeMutablePointer<Float>], rightBusses: [UnsafeMutablePointer<Float>], baseOffset: Int = 0, activeSubBusMask: UInt32, rack: UnsafePointer<RTRackSnapshot>, playing: Bool, bpm: Double, shuffle: Float) -> (Float, Float) {
+        if songModeEnabled {
+            return renderSongMultiBus(frameCount: frameCount, leftBusses: leftBusses, rightBusses: rightBusses, baseOffset: baseOffset, activeSubBusMask: activeSubBusMask, rack: rack, playing: playing, bpm: bpm, shuffle: shuffle)
+        }
         lastTickOffset = nil
         currentShuffle = shuffle
         let base = sampleRate * 60.0 / (bpm * 4.0)

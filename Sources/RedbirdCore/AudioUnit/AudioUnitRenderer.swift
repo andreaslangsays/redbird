@@ -30,6 +30,9 @@ final class AudioUnitRenderer {
     var sampleRate = 44100.0
     var expectedSampleTime: Double?
     var hostPlaying = false
+    private var previousHostBeat: Double?
+    private var expectedHostBeat: Double?
+    private var previousSongMode = false
     var transport: AUHostTransportStateBlock?
     var musicalContext: AUHostMusicalContextBlock?
     init() {
@@ -67,6 +70,7 @@ final class AudioUnitRenderer {
         while rt_callback_count(kernel.mailbox.handle) != 0 { Thread.sleep(forTimeInterval: 0.0001) }
         // Cache state belongs to audio until every callback has left.
         lastRenderedSampleTime = .nan
+        previousHostBeat = nil; expectedHostBeat = nil; previousSongMode = false
     }
     func resetNotes() {
         held.update(repeating: 0, count: 256); sustained.update(repeating: 0, count: 256); pedal = 0; monoNoteOne = -1; monoNoteTwo = -1
@@ -303,25 +307,52 @@ final class AudioUnitRenderer {
                 var value: Float = 0
                 if rt_au_take(controls, UInt32(i), &value) { kernel.applyHostEvent(.init(kind: 1, parameter: UInt32(i), value: value)) }
             }
+            var hostBeat: Double?
+            var hostTempo = 120.0
             if let musicalContext {
-                var tempo: Double = 0
-                if musicalContext(&tempo, nil, nil, nil, nil, nil), tempo.isFinite {
-                    kernel.applyHostEvent(.init(kind: 1, parameter: ParameterID.tempo.rawValue, value: Float(tempo)))
+                var tempo: Double = 0, beat: Double = .nan
+                if musicalContext(&tempo, nil, nil, &beat, nil, nil) {
+                    if tempo.isFinite, tempo > 0 {
+                        hostTempo = tempo
+                        kernel.applyHostEvent(.init(kind: 1, parameter: ParameterID.tempo.rawValue, value: Float(tempo)))
+                    }
+                    if beat.isFinite, beat >= 0 { hostBeat = beat }
                 }
             }
+            // Adopt a pending coherent rack even if this callback has no dirty
+            // scalar controls, before deciding whether host beat seeks apply.
+            kernel.applyHostEvent(.init(kind: 0))
+            let songMode = kernel.songModeEnabled
+            let sampleDiscontinuity = expectedSampleTime.map { abs(time.pointee.mSampleTime - $0) > 0.5 } ?? false
+            // Some hosts return a stale beat until their next transport update.
+            // An unchanged beat must not seek the song back on every callback.
+            let beatDiscontinuity: Bool
+            if let beat = hostBeat, let previous = previousHostBeat, let expected = expectedHostBeat {
+                beatDiscontinuity = abs(beat - previous) > 1e-9 && abs(beat - expected) > 2 * hostTempo / (60 * sampleRate)
+            } else { beatDiscontinuity = false }
+            var started = false
             if let transport {
                 var state = AUHostTransportStateFlags()
                 if transport(&state, nil, nil, nil) {
                     let moving = state.contains(.moving)
-                    let discontinuity = expectedSampleTime.map { abs(time.pointee.mSampleTime - $0) > 0.5 } ?? false
-                    if moving != hostPlaying || discontinuity {
+                    // A nonloop song may have stopped itself while the host
+                    // remains moving. Host loops/seeks must start it again
+                    // before applying the new musical position.
+                    if moving != hostPlaying || sampleDiscontinuity || (songMode && beatDiscontinuity) {
                         resetNotes()
-                        if moving { command(kind: 2) }
+                        if moving { command(kind: 2); started = true }
                         else { _ = kernel.mailbox.requestStop() }
                     }
                     hostPlaying = moving
                 }
             }
+            if songMode, let beat = hostBeat,
+               started || sampleDiscontinuity || beatDiscontinuity || !previousSongMode {
+                kernel.applyHostEvent(.init(kind: 13, integer: beat.bitPattern, generation: kernel.mailbox.transportGeneration))
+            }
+            previousSongMode = songMode
+            previousHostBeat = hostBeat
+            expectedHostBeat = hostBeat.map { $0 + (hostPlaying ? Double(frames) * hostTempo / (60 * sampleRate) : 0) }
             expectedSampleTime = time.pointee.mSampleTime + Double(frames)
             var offset = 0, event = events, budget = 4096
             while let e = event, budget > 0 {

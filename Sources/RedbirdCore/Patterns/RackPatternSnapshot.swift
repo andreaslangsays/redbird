@@ -1,6 +1,6 @@
 import RealtimeSupport
 /// Producer-side value; the audio thread copies the C payload into private storage.
-/// Host-only: the 241,176-byte payload requires sufficient producer stack for Swift
+/// Host-only: the fixed rack payload requires sufficient producer stack for Swift
 /// Debug value temporaries (use MainActor or an explicitly sized host thread).
 /// Small-stack producers should prepare caller-owned heap storage and publish through
 /// rt_publish_snapshot, which accepts a pointer. Never construct/copy this value in render.
@@ -63,4 +63,24 @@ public struct RackPatternSnapshot {
     public mutating func select(unit: UnitID, id: PatternID) {
         rt_set_selected(ensureUnique(), unit.rawValue, UInt32(id.index))
     }
+    /// Host-only validation and COW publication. Invalid edits retain the last
+    /// valid payload. Every accepted call advances the song revision.
+    public mutating func setSongArrangement(_ arrangement: SongArrangement?) {
+        guard arrangement?.isValid ?? true else { return }
+        let pointer = ensureUnique()
+        let revision = pointer.pointee.song.revision &+ 1
+        rt_song_clear(pointer)
+        if let arrangement {
+            for (unit, track) in arrangement.tracks.enumerated() {
+                for (index, block) in track.enumerated() {
+                    rt_song_set_block(pointer, UInt32(unit), UInt32(index), block.id,
+                                      UInt32(block.pattern), block.startBeat, block.durationBeats)
+                }
+            }
+            rt_song_configure(pointer, arrangement.mode == .song ? 1 : 0,
+                              arrangement.loop ? 1 : 0, arrangement.durationBeats)
+        }
+        pointer.pointee.song.revision = revision
+    }
+
 }

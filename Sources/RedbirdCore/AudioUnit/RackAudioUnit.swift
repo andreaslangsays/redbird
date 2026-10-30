@@ -176,6 +176,7 @@ import RealtimeSupport
             if pcf != PCFConfiguration() || current.pcfConfiguration != nil { current.pcfConfiguration = pcf; current.version = max(4, current.version) }
             current.mixerConfiguration = capturedMixerConfiguration()
             if current.mixerConfiguration != nil { current.version = max(5, current.version) }
+            if current.arrangement != nil { current.version = max(6, current.version) }
             current.synthPatches = patches
             song = current
             var result = super.fullState ?? [:]
@@ -204,8 +205,24 @@ import RealtimeSupport
         song = document
         try? publish(document)
     }
+    /// Host/UI-only complete arrangement publication under the AU state lock.
+    @discardableResult public func setSongArrangement(_ arrangement: SongArrangement?) -> Bool {
+        guard arrangement?.isValid ?? true else { return false }
+        hostLock.lock(); defer { hostLock.unlock() }
+        var updated = song
+        updated.arrangement = arrangement
+        if arrangement != nil { updated.version = max(6, updated.version) }
+        do {
+            try publish(updated)
+            song = updated
+            return true
+        } catch { return false }
+    }
     public func publishEditorRack(_ rack: inout RackPatternSnapshot) -> Bool {
         hostLock.lock(); defer { hostLock.unlock() }
+        updateSongRevision(song.arrangement)
+        rack.setSongArrangement(song.arrangement)
+        rack.storage.song.revision = songPublicationRevision
         return kernel.mailbox.publishPatternSnapshot(&rack) != nil
     }
     public func currentSong() -> RackSongDocument {
@@ -221,6 +238,7 @@ import RealtimeSupport
         let mainFormat = outputBussesArray[0].format
         try kernel.prepare(configuration: .init(sampleRate: mainFormat.sampleRate, maxFrames: Int(maximumFramesToRender)), samples: samples)
         preparedSamples = samples
+        try publish(song)
         renderer.hostPlaying = false; renderer.expectedSampleTime = nil
         for id in ParameterID.allCases where id != .mixerEnabled && id.mixerLocation == nil { rt_au_store(renderer.controls, id.rawValue, parameterValue(id), true) }
     }
@@ -299,11 +317,34 @@ import RealtimeSupport
         return document
     }
     private var publicationRevision: UInt64 = 0
+    private var songPublicationRevision: UInt64 = 0
+    private var publishedArrangement: SongArrangement?
+    private func updateSongRevision(_ arrangement: SongArrangement?) {
+        if arrangement != publishedArrangement {
+            songPublicationRevision &+= 1
+            publishedArrangement = arrangement
+        }
+    }
+    private func writeSong(_ arrangement: SongArrangement?, to rack: UnsafeMutablePointer<RTRackSnapshot>) {
+        updateSongRevision(arrangement)
+        rt_song_clear(rack)
+        if let arrangement {
+            for (unit, track) in arrangement.tracks.enumerated() {
+                for (index, block) in track.enumerated() {
+                    rt_song_set_block(rack, UInt32(unit), UInt32(index), block.id, UInt32(block.pattern), block.startBeat, block.durationBeats)
+                }
+            }
+            rt_song_configure(rack, arrangement.mode == .song ? 1 : 0, arrangement.loop ? 1 : 0, arrangement.durationBeats)
+        }
+        rack.pointee.song.revision = songPublicationRevision
+    }
     private func publish(_ document: RackSongDocument) throws {
+        guard document.arrangement?.isValid ?? true else { throw RackDocumentError.invalid("Ungültiges Song-Arrangement.") }
         publicationRevision &+= 1
         // Heap storage keeps whole-rack Swift temporaries off small AU host stacks.
         let rack = rt_rack_create()!; defer { rt_rack_destroy(rack) }
         (document.pcfConfiguration ?? PCFConfiguration()).writeSteps(to: rack)
+        writeSong(document.arrangement, to: rack)
         var noteOwners: [FixedSynthPattern] = []
         defer { withExtendedLifetime(noteOwners) {} }
         for slot in 0..<32 {

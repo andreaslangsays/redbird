@@ -37,7 +37,16 @@ RTSynthNote rt_synth_note(const RTSynthPattern *, uint32_t index);
 uint32_t rt_synth_end_index(const RTSynthPattern *, uint32_t index);
 bool rt_synth_find_note(const RTSynthPattern *, uint32_t id, RTSynthNote *out);
 typedef struct { uint32_t length; float values[64]; } RTPCFPattern;
-typedef struct { RTPCFPattern pcf; uint64_t revision; uint32_t selected[4]; RTPattern patterns[128]; RTSynthPattern synthPatterns[64]; uint32_t ownsNotes; } RTRackSnapshot;
+#define RT_SONG_TRACK_COUNT 4
+#define RT_SONG_BLOCK_CAPACITY 256
+typedef struct { uint32_t id, pattern; double startBeat, durationBeats; } RTSongBlock;
+typedef struct {
+    uint64_t revision;
+    uint32_t enabled, loop, counts[RT_SONG_TRACK_COUNT];
+    double durationBeats;
+    RTSongBlock blocks[RT_SONG_TRACK_COUNT][RT_SONG_BLOCK_CAPACITY];
+} RTSongArrangement;
+typedef struct { RTPCFPattern pcf; uint64_t revision; uint32_t selected[4]; RTPattern patterns[128]; RTSynthPattern synthPatterns[64]; uint32_t ownsNotes; RTSongArrangement song; } RTRackSnapshot;
 typedef struct { uint64_t revision, generation, sampleClock, step, playing, queueDepth, errors; float peakL, peakR; uint64_t rackRevision; double samplesPerStep; uint64_t pcfMask, compMask;
     uint64_t unitSteps[4], activePatterns[4], previousSteps[4], previousPatterns[4];
     uint64_t lastTickClock, blockStartClock, blockHostTime, previousWasPlaying, hasTriggered; double sampleRate;
@@ -46,8 +55,18 @@ typedef struct { uint64_t revision, generation, sampleClock, step, playing, queu
     double synthLoopStartOne, synthLoopStartTwo;
     double synthLoopDurationOne, synthLoopDurationTwo;
     double recordingSeconds; uint64_t recordingLimitReached; double pcfPhase;
+    double songPositionBeat; uint64_t songModeEnabled;
 } RTTelemetry;
 typedef struct RTMailbox RTMailbox;
+
+/* Host-side construction; rejected edits leave the payload unchanged. Clear
+   retains revision so the producer can assign one coherent new revision. */
+void rt_song_clear(RTRackSnapshot *);
+bool rt_song_set_block(RTRackSnapshot *, uint32_t unit, uint32_t index, uint32_t id, uint32_t pattern, double startBeat, double durationBeats);
+RTSongBlock rt_song_block(const RTRackSnapshot *, uint32_t unit, uint32_t index);
+uint32_t rt_song_count(const RTRackSnapshot *, uint32_t unit);
+void rt_song_configure(RTRackSnapshot *, uint32_t enabled, uint32_t loop, double durationBeats);
+
 
 /* Exactly one producer (UI) and one consumer (audio). Construct/destroy only
    when the callback is stopped. Queue slots transfer ownership by release/acquire

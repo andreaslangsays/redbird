@@ -47,6 +47,11 @@ import RedbirdCore
         return unit?.setMixerConfiguration(configuration) ?? false
     }
 
+    engine.controller.songSink = { [weak engine, weak unit] arrangement in
+        guard engine?.suppressAUParameterFeedback == false else { return true }
+        return unit?.setSongArrangement(arrangement) ?? false
+    }
+
     // When host restores fullState, update engine asynchronously on main thread without deadlocks
     unit.stateRestored = { [weak engine] document in
         DispatchQueue.main.async { [weak engine] in
@@ -125,9 +130,9 @@ extension AudioEngine {
     @StateObject var engine: AudioEngine
     let unit: RackAudioUnit
     @StateObject private var learn = RackMIDILearnSession()
+    @State private var lastSourceRequestID: UInt64?
     @State private var drumEditorTarget: Int? = 2
     @State private var target = 0
-    @AppStorage("rackMixerExpanded") private var mixerExpanded = false
     @State private var canvasHeight: CGFloat = 1140
     @AppStorage("rackReferenceZoomMode") private var zoomMode: String = "fit"
     
@@ -144,6 +149,18 @@ extension AudioEngine {
                 .background(Color(white: 0.05))
                 .scrollIndicators(.automatic)
                 .onAppear { DispatchQueue.main.async { proxy.scrollTo("rackTop", anchor: .top) } }
+                    .onReceive(engine.songState.$sourceEditorRequest.compactMap { $0 }) { request in
+                        guard lastSourceRequestID != request.requestID else { return }
+                        lastSourceRequestID = request.requestID
+                        if request.unit >= 2 { drumEditorTarget = request.unit }
+                        // Allow the requested editor and the measured rack height to lay out first.
+                        DispatchQueue.main.async {
+                            DispatchQueue.main.async {
+                                guard engine.songState.sourceEditorRequest?.requestID == request.requestID else { return }
+                                proxy.scrollTo(request.anchorID, anchor: .top)
+                            }
+                        }
+                    }
             }
         }
         .environmentObject(learn)
@@ -155,7 +172,7 @@ extension AudioEngine {
         VStack(spacing: 0) {
             // AU Control bar
             HStack(spacing: 12) {
-                Text("AUv3 · v1.1.0").font(.system(size: 10, weight: .bold, design: .monospaced))
+                Text("AUv3 · v1.2.0").font(.system(size: 10, weight: .bold, design: .monospaced))
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(RackDesign.cyan.opacity(0.2))
                     .foregroundColor(RackDesign.cyan)
@@ -181,30 +198,27 @@ extension AudioEngine {
             .background(Color(white: 0.12))
             
             RackReferenceHeader(engine: engine, zoomMode: $zoomMode).zIndex(10)
+            SongArrangementPanel(engine: engine)
             RackMixerPanel(engine:engine)
             
             HStack(alignment: .top, spacing: 6) {
-                ScrollView(.vertical) {
-                    VStack(spacing: 4) {
-                        RackSynthPanel(engine: engine, state: engine.synth1State, playback: engine.playbackIndicators[0], initiallyExpanded: true)
-                        RackSynthPanel(engine: engine, state: engine.synth2State, playback: engine.playbackIndicators[1])
-                        HStack(spacing: 6) {
-                            Rack808Panel(engine: engine, editorTarget: $drumEditorTarget).frame(width: 672)
-                            Rack909Panel(engine: engine, editorTarget: $drumEditorTarget).frame(width: 554)
-                        }
-                        if let target = drumEditorTarget {
-                            Group {
-                                if target == 2 {
-                                    DrumGridEditor(state808: engine.tr808State, playback: engine.playbackIndicators[2], audition: { engine.controller.liveNoteOn(unit: 2, note: $0, velocity: 0.8) }, columnWidth: 72, target: $drumEditorTarget)
-                                } else {
-                                    DrumGridEditor(state909: engine.tr909State, playback: engine.playbackIndicators[3], audition: { engine.controller.liveNoteOn(unit: 3, note: $0, velocity: 0.8) }, columnWidth: 72, target: $drumEditorTarget)
-                                }
-                            }.id(target).modifier(RackPanelSurface())
-                        }
-                    }.frame(width: RackDesignLayout.instrumentsWidth)
-                }
-                .frame(width: RackDesignLayout.instrumentsWidth, height: 1028)
-                .scrollIndicators(.automatic)
+                VStack(spacing: 4) {
+                    RackSynthPanel(engine: engine, state: engine.synth1State, playback: engine.playbackIndicators[0], initiallyExpanded: true)
+                    RackSynthPanel(engine: engine, state: engine.synth2State, playback: engine.playbackIndicators[1])
+                    HStack(spacing: 6) {
+                        Rack808Panel(engine: engine, editorTarget: $drumEditorTarget).frame(width: 672)
+                        Rack909Panel(engine: engine, editorTarget: $drumEditorTarget).frame(width: 554)
+                    }
+                    if let target = drumEditorTarget {
+                        Group {
+                            if target == 2 {
+                                DrumGridEditor(state808: engine.tr808State, playback: engine.playbackIndicators[2], audition: { engine.controller.liveNoteOn(unit: 2, note: $0, velocity: 0.8) }, columnWidth: 72, target: $drumEditorTarget)
+                            } else {
+                                DrumGridEditor(state909: engine.tr909State, playback: engine.playbackIndicators[3], audition: { engine.controller.liveNoteOn(unit: 3, note: $0, velocity: 0.8) }, columnWidth: 72, target: $drumEditorTarget)
+                            }
+                        }.id(SongSourceEditorRequest.anchorID(for: target)).modifier(RackPanelSurface())
+                    }
+                }.frame(width: RackDesignLayout.instrumentsWidth)
 
                 RackEffectsHost(engine: engine)
             }
@@ -217,13 +231,13 @@ extension AudioEngine {
                 }.allowsHitTesting(false)
             }
         }
-        .frame(height: 1140 + (mixerExpanded ? RackMixerPanel.expandedHeight : RackMixerPanel.collapsedHeight), alignment: .top)
+        .fixedSize(horizontal: false, vertical: true)
         .background(GeometryReader { content in Color.clear.preference(key: AURackHeightPreference.self, value: content.size.height) })
         .onPreferenceChange(AURackHeightPreference.self) { if abs(canvasHeight - $0) > 0.5 { canvasHeight = $0 } }
     }
 }
 
 private struct AURackHeightPreference: PreferenceKey {
-    static let defaultValue: CGFloat = 1140
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }

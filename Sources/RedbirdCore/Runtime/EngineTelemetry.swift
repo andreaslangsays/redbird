@@ -6,6 +6,8 @@ public struct UnitPlaybackPosition: Equatable {
 /// A coherent completed-block observation. Failed reads keep the previous UI value.
 public struct EngineTelemetry {
     public let pcfPhase: Double
+    public let songPositionBeat: Double
+    public let songModeEnabled: Bool
     public let recordingSeconds: Double
     public let recordingLimitReached: Bool
     public let synthBeatOne: Double, synthBeatTwo: Double
@@ -30,6 +32,7 @@ public struct EngineTelemetry {
     public let errorCount: UInt64
     internal init(_ t: RTTelemetry) {
         pcfPhase = t.pcfPhase
+        songPositionBeat = t.songPositionBeat; songModeEnabled = t.songModeEnabled != 0
         recordingSeconds = t.recordingSeconds; recordingLimitReached = t.recordingLimitReached != 0
         synthBeatOne = t.synthBeatOne; synthBeatTwo = t.synthBeatTwo
         synthLoopDurationOne = t.synthLoopDurationOne; synthLoopDurationTwo = t.synthLoopDurationTwo
