@@ -36,7 +36,7 @@ import SwiftUI
                     .accessibilityValue(expanded ? "aufgeklappt" : "eingeklappt")
                 SongModeControl(state: engine.songState)
                 Spacer()
-                Text("Pattern-Verweise · Klick wechselt Pattern · Doppelklick öffnet Quelle · Löschen: ⌘⌫")
+                Text("Pattern-Verweise · Klick: Pattern/Aktionen · Doppelklick: Quelle · Rechtsklick/⌥-Klick/⌫: Entfernen")
                     .font(.system(size: 10)).foregroundStyle(Color.gray)
             }.padding(.horizontal, 24).frame(height: Self.collapsedHeight)
             if expanded { SongArrangementEditor(engine: engine).frame(height: Self.expandedHeight - Self.collapsedHeight) }
@@ -82,18 +82,32 @@ import SwiftUI
                 VStack(spacing: 0) {
                     Text("QUELLPATTERN").font(.system(size: 9, design: .monospaced)).frame(height: 24)
                     ForEach(0..<4, id: \.self) { unit in
-                        HStack(spacing: 5) {
-                            VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 4) {
                                 Text(names[unit]).font(.system(size: 11, weight: .bold, design: .monospaced))
-                                Picker("\(names[unit]) Quellpattern", selection: $patterns[unit]) {
-                                    ForEach(0..<32, id: \.self) { Text(songPatternName($0)).tag($0) }
-                                }.labelsHidden().frame(width: 76)
+                                Spacer(minLength: 2)
+                                Button { add(unit: unit, beat: arrangement.tracks[unit].last?.endBeat ?? 0) } label: {
+                                    Image(systemName: "plus")
+                                }.buttonStyle(RackButtonStyle(compact: true, height: 20))
+                                    .accessibilityLabel("\(names[unit]) Block hinzufügen")
+                                    .help("Block am Ende der Spur anfügen")
+                                Button { _ = state.deleteLast(unit: unit) } label: {
+                                    Image(systemName: "minus")
+                                }.buttonStyle(RackButtonStyle(compact: true, height: 20))
+                                    .disabled(arrangement.tracks[unit].isEmpty)
+                                    .accessibilityLabel("\(names[unit]) letzten Block entfernen")
+                                    .help("Letzten Block auf dieser Spur entfernen")
+                                Button { _ = state.clearTrack(unit: unit) } label: {
+                                    Image(systemName: "trash")
+                                }.buttonStyle(RackButtonStyle(compact: true, height: 20))
+                                    .disabled(arrangement.tracks[unit].isEmpty)
+                                    .accessibilityLabel("\(names[unit]) Spur leeren")
+                                    .help("Alle Blöcke auf dieser Spur entfernen")
                             }
-                            Button { add(unit: unit, beat: arrangement.tracks[unit].last?.endBeat ?? 0) } label: {
-                                Image(systemName: "plus")
-                            }.buttonStyle(RackButtonStyle(compact: true, height: 25))
-                                .accessibilityLabel("\(names[unit]) Block hinzufügen")
-                        }.frame(width: 160, height: 52)
+                            Picker("\(names[unit]) Quellpattern", selection: $patterns[unit]) {
+                                ForEach(0..<32, id: \.self) { Text(songPatternName($0)).tag($0) }
+                            }.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
+                        }.padding(.horizontal, 8).frame(width: 160, height: 52)
                     }
                 }.background(RackDesign.graphite)
                 ScrollView(.horizontal) {
@@ -111,7 +125,7 @@ import SwiftUI
                 }.frame(height: 248)
             }
             inspector
-            Text(error ?? "Leere Spur anklicken zum Einsetzen · rechte Blockkante ziehen zum Wiederholen · ⌘Z / ⇧⌘Z")
+            Text(error ?? "Leere Spur anklicken zum Einsetzen · rechte Blockkante ziehen zum Wiederholen · Rechtsklick, ⌥-Klick oder ⌫ zum Entfernen")
                 .font(.system(size: 10)).foregroundStyle(error == nil ? Color.gray : RackDesign.red)
                 .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -138,6 +152,9 @@ import SwiftUI
                                      Double(engine.tr808State.currentPattern.stepCount) * (engine.tr808State.currentPattern.isTriplet ? 1.0 / 6 : 0.25),
                                      Double(engine.tr909State.currentPattern.stepCount) * (engine.tr909State.currentPattern.isTriplet ? 1.0 / 6 : 0.25)])
             }.buttonStyle(RackButtonStyle(compact: true, height: 25))
+            Button("Song leeren") { _ = state.clearAll() }
+                .disabled(arrangement.tracks.allSatisfy(\.isEmpty))
+                .accessibilityLabel("Song leeren")
             Toggle("Song loopen", isOn: Binding(get: { arrangement.loop }, set: { state.setLoop($0) }))
                 .toggleStyle(.checkbox).font(.system(size: 10))
             Button("Undo") { state.undo() }.disabled(!state.canUndo)
@@ -164,6 +181,7 @@ import SwiftUI
                               patternLength: patternLength(unit: unit, slot: block.pattern), pointsPerBeat: pointsPerBeat)
                     .accessibilityAction(named: "Pattern wechseln") { interaction.onEditPattern?(block.id) }
                     .accessibilityAction(named: "Quelle öffnen") { engine.openSongPattern(unit: unit, pattern: block.pattern) }
+                    .accessibilityAction(named: "Block entfernen") { _ = state.delete(id: block.id) }
             }
             if let preview = interaction.preview, preview.unit == unit, preview.inserting {
                 SongBlockView(block: preview.block, selected: true, hovered: false, valid: preview.valid,
@@ -183,21 +201,32 @@ import SwiftUI
         return false
     }
     @ViewBuilder private var inspector: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             if let selected, let source = state.block(id: selected) {
+                let length = patternLength(unit: source.unit, slot: source.block.pattern)
+                let reps = max(1, Int((source.block.durationBeats / length).rounded(.down)))
                 Text("\(names[source.unit]) · \(songPatternName(source.block.pattern))")
                 Picker("Pattern", selection: Binding(get: { source.block.pattern }, set: { state.setPattern(id: selected, pattern: $0) })) {
                     ForEach(0..<32, id: \.self) { Text(songPatternName($0)).tag($0) }
-                }.frame(width: 130)
+                }.frame(width: 120)
                 Text("Start \(source.block.startBeat, specifier: "%.2f") · Länge \(source.block.durationBeats, specifier: "%.2f") Beats")
                 Button("Duplizieren") { state.duplicate(id: selected) }
+                Button("Wiederholung -1") {
+                    state.repeatBlock(id: selected, patternLength: length, count: max(1, reps - 1))
+                }.disabled(reps <= 1)
                 Button("Wiederholung +1") {
-                    let length = patternLength(unit: source.unit, slot: source.block.pattern)
-                    state.repeatBlock(id: selected, patternLength: length,
-                                      count: max(1, Int((source.block.durationBeats / length).rounded(.down))) + 1)
+                    state.repeatBlock(id: selected, patternLength: length, count: reps + 1)
                 }
                 Button("Quelle öffnen") { engine.openSongPattern(unit: source.unit, pattern: source.block.pattern) }
-            } else { Text("Block auswählen; Pattern-Änderungen gelten für alle Verweise.").foregroundStyle(Color.gray) }
+                Button { _ = state.delete(id: selected) } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "trash")
+                        Text("Entfernen")
+                    }
+                }
+                .buttonStyle(RackButtonStyle(selected: true, tint: RackDesign.red, compact: true, height: 24))
+                .accessibilityLabel("Block entfernen")
+            } else { Text("Block auswählen zum Bearbeiten oder Entfernen · Rechtsklick oder ⌥-Klick auf einen Block löscht direkt.").foregroundStyle(Color.gray) }
             Spacer()
         }.font(.system(size: 10, design: .monospaced)).frame(height: 24)
             .buttonStyle(RackButtonStyle(compact: true, height: 24))
@@ -300,17 +329,21 @@ private struct SongBlockView: View {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
     func stop() { if let monitor { NSEvent.removeMonitor(monitor) }; monitor = nil }
     private func install() {
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .keyDown]) { [weak self] event in
-            guard let self, let window = self.window, event.window === window else { return event }
-            if event.type == .leftMouseDown {
-                self.active = self.bounds.contains(self.convert(event.locationInWindow, from: nil)); return event
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .keyDown]) { [weak self] event in
+            guard let self, let window = self.window, let eventWindow = event.window,
+                  eventWindow === window || eventWindow.parent === window else { return event }
+            if event.type == .leftMouseDown || event.type == .rightMouseDown {
+                if eventWindow === window {
+                    self.active = self.bounds.contains(self.convert(event.locationInWindow, from: nil))
+                }
+                return event
             }
+            guard self.active, !(eventWindow.firstResponder is NSTextView) else { return event }
             let modifiers = event.modifierFlags.intersection([.command, .shift, .control, .option])
-            guard self.active, !(window.firstResponder is NSTextView),
-                  modifiers == .command || modifiers == [.command, .shift] else { return event }
-            if event.keyCode == 51 && !event.modifierFlags.contains(.shift) {
+            if (event.keyCode == 51 || event.keyCode == 117) && (modifiers.isEmpty || modifiers == .command) {
                 return self.state.deleteSelected() ? nil : event
             }
+            guard modifiers == .command || modifiers == [.command, .shift] else { return event }
             if event.charactersIgnoringModifiers?.lowercased() == "z" {
                 if event.modifierFlags.contains(.shift) { self.state.redo() } else { self.state.undo() }
                 return nil

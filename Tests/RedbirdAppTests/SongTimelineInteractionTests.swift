@@ -293,4 +293,59 @@ extension SongTimelineInteractionTests {
         XCTAssertEqual(state.selectedBlockID, id)
         XCTAssertTrue(window.firstResponder === surface)
     }
+
+    func testDeletingBlockViaPopoverOptionClickContextMenuAndBackspace() throws {
+        let state = SongState()
+        let b1 = try XCTUnwrap(state.insert(unit: 0, pattern: 3, startBeat: 0, durationBeats: 4))
+        let b2 = try XCTUnwrap(state.insert(unit: 0, pattern: 4, startBeat: 4, durationBeats: 4))
+        let b3 = try XCTUnwrap(state.insert(unit: 0, pattern: 5, startBeat: 8, durationBeats: 4))
+        let b4 = try XCTUnwrap(state.insert(unit: 0, pattern: 6, startBeat: 12, durationBeats: 4))
+        let editor = SongTimelineInteraction(state: state)
+        let surface = SongTimelineInputView(frame: NSRect(x: 0, y: 0, width: 1200, height: 208))
+        surface.configure(interaction: editor, layout: layout(state))
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 800, height: 208), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = surface; window.makeKeyAndOrderFront(nil)
+        defer { surface.stop(); window.orderOut(nil) }
+
+        func mouse(_ kind: NSEvent.EventType, x: Double, flags: NSEvent.ModifierFlags = []) -> NSEvent {
+            NSEvent.mouseEvent(with: kind, location: surface.convert(CGPoint(x: x, y: 26), to: nil), modifierFlags: flags, timestamp: 0,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        }
+
+        // 1. Delete via single-click popover "Entfernen" action
+        surface.mouseDown(with: mouse(.leftMouseDown, x: 20))
+        surface.mouseUp(with: mouse(.leftMouseUp, x: 20))
+        RunLoop.main.run(until: Date().addingTimeInterval(NSEvent.doubleClickInterval + 0.15))
+        let popover = try XCTUnwrap(surface.patternPopover)
+        let controller = try XCTUnwrap(popover.contentViewController as? NSHostingController<SongPatternChooser>)
+        controller.rootView.onDelete?()
+        XCTAssertNil(state.block(id: b1))
+        XCTAssertNil(surface.patternPopover)
+
+        // 2. Delete via Option-click (⌥-Klick)
+        surface.configure(interaction: editor, layout: layout(state))
+        surface.mouseDown(with: mouse(.leftMouseDown, x: 148, flags: [.option]))
+        XCTAssertNil(state.block(id: b2))
+
+        // 3. Delete via plain Backspace (keyCode 51 without ⌘)
+        surface.configure(interaction: editor, layout: layout(state))
+        state.select(id: b3)
+        let backspace = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                       windowNumber: window.windowNumber, context: nil, characters: "\u{7f}",
+                                                       charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51))
+        surface.keyDown(with: backspace)
+        XCTAssertNil(state.block(id: b3))
+
+        // 4. Delete via Right-Click Context Menu ("Block entfernen")
+        surface.configure(interaction: editor, layout: layout(state))
+        let menu = try XCTUnwrap(surface.contextMenu(at: CGPoint(x: 404, y: 26)))
+        let deleteItem = try XCTUnwrap(menu.items.first { $0.title == "Block entfernen" })
+        _ = deleteItem.target?.perform(deleteItem.action, with: deleteItem)
+        XCTAssertNil(state.block(id: b4))
+        XCTAssertTrue(state.arrangement.tracks[0].isEmpty)
+
+        // Undo restores b4
+        state.undo()
+        XCTAssertNotNil(state.block(id: b4))
+    }
 }

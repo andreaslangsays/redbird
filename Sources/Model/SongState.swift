@@ -84,11 +84,30 @@ struct SongSourceEditorRequest: Equatable {
         return insert(unit: source.unit, pattern: source.block.pattern, startBeat: source.block.endBeat,
                       durationBeats: source.block.durationBeats)
     }
-    @discardableResult func deleteSelected() -> Bool {
-        guard let id = selectedBlockID, let source = block(id: id) else { return false }
+    @discardableResult func delete(id: UInt32) -> Bool {
+        guard let source = block(id: id) else { return false }
         var value = arrangement; value.tracks[source.unit].removeAll { $0.id == id }
         guard commit(value) else { return false }
-        select(id: nil); return true
+        if selectedBlockID == id { select(id: nil) }
+        return true
+    }
+    @discardableResult func deleteSelected() -> Bool {
+        guard let id = selectedBlockID else { return false }
+        return delete(id: id)
+    }
+    @discardableResult func deleteLast(unit: Int) -> Bool {
+        guard arrangement.tracks.indices.contains(unit), let last = arrangement.tracks[unit].last else { return false }
+        return delete(id: last.id)
+    }
+    @discardableResult func clearTrack(unit: Int) -> Bool {
+        guard arrangement.tracks.indices.contains(unit), !arrangement.tracks[unit].isEmpty else { return false }
+        var value = arrangement; value.tracks[unit].removeAll()
+        return commit(value)
+    }
+    @discardableResult func clearAll() -> Bool {
+        guard !arrangement.tracks.allSatisfy(\.isEmpty) else { return false }
+        var value = arrangement; value.tracks = Array(repeating: [], count: 4)
+        return commit(value)
     }
     /// Explicitly replaces the arrangement with four references; never invoked by loading old documents.
     @discardableResult func seed(patterns: [Int], lengths: [Double]) -> Bool {

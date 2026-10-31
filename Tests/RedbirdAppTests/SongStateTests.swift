@@ -163,4 +163,29 @@ import RedbirdCore
         withExtendedLifetime(subscription) {}
     }
 
+    func testDeleteByIDDeleteLastClearTrackAndClearAllSupportUndoRedo() throws {
+        let state = SongState()
+        let a = try XCTUnwrap(state.insert(unit: 0, pattern: 1, startBeat: 0, durationBeats: 4))
+        let b = try XCTUnwrap(state.insert(unit: 0, pattern: 2, startBeat: 4, durationBeats: 4))
+        let c = try XCTUnwrap(state.insert(unit: 1, pattern: 5, startBeat: 0, durationBeats: 8))
+
+        XCTAssertTrue(state.deleteLast(unit: 0))
+        XCTAssertNil(state.block(id: b))
+        XCTAssertNotNil(state.block(id: a))
+        state.undo()
+        XCTAssertNotNil(state.block(id: b))
+
+        XCTAssertTrue(state.clearTrack(unit: 0))
+        XCTAssertTrue(state.arrangement.tracks[0].isEmpty)
+        XCTAssertNotNil(state.block(id: c))
+        state.undo()
+        XCTAssertEqual(state.arrangement.tracks[0].count, 2)
+
+        XCTAssertTrue(state.clearAll())
+        XCTAssertTrue(state.arrangement.tracks.allSatisfy(\.isEmpty))
+        state.undo()
+        XCTAssertEqual(state.arrangement.tracks[0].count, 2)
+        XCTAssertEqual(state.arrangement.tracks[1].count, 1)
+    }
+
 }
