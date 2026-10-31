@@ -122,6 +122,13 @@ public:
             coefficient_=float(1-std::exp(-2*3.141592653589793*(8000-3500*shp)/sampleRate_));
             lastShape_=shp;
         }
+        if (left == right && left_ == right_) {
+            const float w = table.wet(left, amt, shp);
+            left_ += coefficient_ * (w - left_);
+            right_ = left_;
+            left = right = left * (1 - amt) + left_ * amt;
+            return;
+        }
         left_+=coefficient_*(table.wet(left,amt,shp)-left_);
         right_+=coefficient_*(table.wet(right,amt,shp)-right_);
         // Only the wet branch is filtered: no tonal jump as Amount approaches 0.
@@ -420,6 +427,8 @@ struct SampleData {
 
 struct DrumVoice {
     const SampleData* sample = nullptr;
+    const float* data_ptr = nullptr;
+    size_t data_size = 0;
     double position = 0.0;
     double rate = 1.0;
     float gain = 0.0f;
@@ -429,17 +438,18 @@ struct DrumVoice {
     float lp = 0.0f;
     int choke_remaining = 0;
     int instrument = 0;
+    int group = 0;
 
     inline float render_sample() {
-        if (!sample || sample->data.empty()) return 0.0f;
+        if (!sample || data_size == 0) return 0.0f;
         size_t idx = static_cast<size_t>(position);
-        if (idx >= sample->data.size()) {
+        if (idx >= data_size) {
             sample = nullptr;
             return 0.0f;
         }
-        size_t next = std::min(idx + 1, sample->data.size() - 1);
+        size_t next = std::min(idx + 1, data_size - 1);
         float frac = static_cast<float>(position - static_cast<double>(idx));
-        float raw = sample->data[idx] + frac * (sample->data[next] - sample->data[idx]);
+        float raw = data_ptr[idx] + frac * (data_ptr[next] - data_ptr[idx]);
 
         lp += tone * (raw - lp);
         float fade = (choke_remaining > 0) ? (static_cast<float>(choke_remaining) / 128.0f) : 1.0f;
@@ -454,7 +464,7 @@ struct DrumVoice {
                 return out;
             }
         }
-        if (!sample || position >= static_cast<double>(sample->data.size()) || env < 1e-6f) {
+        if (!sample || position >= static_cast<double>(data_size) || env < 1e-6f) {
             sample = nullptr;
         }
         return out;
@@ -468,6 +478,7 @@ public:
     std::array<DrumVoice, kMaxVoices> voices{};
     std::array<SampleData, kNumDrumSamples> sample_bank{};
     int cursor = 0;
+    uint32_t active_mask = 0;
 
     float param_accent = 0.58f;
     float param_tune[12] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
@@ -478,14 +489,33 @@ public:
     float param_snappy = 0.55f;
     float param_flam_time = 0.40f;
 
+    static inline int group_for(int unit_id, int inst) {
+        if (unit_id == 2) {
+            if (inst == 1) return 0; // BD
+            if (inst == 2 || inst == 6 || inst == 7) return 1; // SD / Rimshot / Handclap
+            if (inst == 3 || inst == 4 || inst == 5 || inst == 8) return 2; // Toms / Cowbell
+            return 3; // Cymbal / Open HH / Closed HH
+        } else {
+            if (inst == 1) return 0; // BD
+            if (inst == 2 || inst == 6 || inst == 7) return 1; // SD / Rimshot / Handclap
+            if (inst == 3 || inst == 4 || inst == 5) return 2; // Toms
+            return 3; // Closed HH / Open HH / Crash / Ride
+        }
+    }
+
     void reset() {
         for (auto& v : voices) v.sample = nullptr;
         cursor = 0;
+        active_mask = 0;
     }
 
     void choke_hi_hats() {
         int target_inst = (unit_id == 2) ? 10 : 9; // Open hi-hat
-        for (auto& v : voices) {
+        uint32_t mask = active_mask;
+        while (mask) {
+            int slot = __builtin_ctz(mask);
+            mask &= mask - 1;
+            auto& v = voices[slot];
             if (v.instrument == target_inst && v.sample != nullptr) {
                 v.choke_remaining = 128;
             }
@@ -497,6 +527,12 @@ public:
         auto& s = sample_bank[id - 1000];
         s.data.assign(data, data + num_samples);
         s.sample_rate = (sr > 0.0) ? sr : 44100.0;
+        for (auto& v : voices) {
+            if (v.sample == &s) {
+                v.data_ptr = s.data.data();
+                v.data_size = s.data.size();
+            }
+        }
     }
 
     void trigger(int inst, float vel, float tune, float decay, float tone, bool variant, float snappy) {
@@ -563,6 +599,8 @@ public:
 
         auto& v = voices[slot];
         v.sample = &sample_bank[idx];
+        v.data_ptr = v.sample->data.data();
+        v.data_size = v.sample->data.size();
         v.position = 0.0;
         v.rate = (v.sample->sample_rate / engine_sample_rate) * pitch;
         v.gain = inst == 2 ? v_gain * 0.65f : v_gain;
@@ -572,6 +610,8 @@ public:
         v.lp = 0.0f;
         v.choke_remaining = 0;
         v.instrument = inst;
+        v.group = group_for(unit_id, inst);
+        active_mask |= (1u << slot);
 
         cursor = (slot + 1) % kMaxVoices;
 
@@ -590,6 +630,8 @@ public:
                 }
                 auto& nv = voices[n_slot];
                 nv.sample = &sample_bank[n_idx];
+                nv.data_ptr = nv.sample->data.data();
+                nv.data_size = nv.sample->data.size();
                 nv.position = 0.0;
                 nv.rate = nv.sample->sample_rate / engine_sample_rate;
                 nv.gain = vel * level_gain(param_level[2]) * s_val * 0.5f;
@@ -599,6 +641,8 @@ public:
                 nv.lp = 0.0f;
                 nv.choke_remaining = 0;
                 nv.instrument = 2;
+                nv.group = 1;
+                active_mask |= (1u << n_slot);
                 cursor = (n_slot + 1) % kMaxVoices;
             }
         }
@@ -606,34 +650,33 @@ public:
 
     inline void render_sample_groups(float out_groups[4]) {
         out_groups[0] = out_groups[1] = out_groups[2] = out_groups[3] = 0.0f;
-        for (auto& v : voices) {
+        uint32_t mask = active_mask;
+        while (mask) {
+            int slot = __builtin_ctz(mask);
+            mask &= mask - 1;
+            auto& v = voices[slot];
             if (v.sample != nullptr) {
                 float s = v.render_sample();
-                int inst = v.instrument;
-                int g = 0;
-                if (unit_id == 2) {
-                    // TR-808
-                    if (inst == 1) g = 0; // BD
-                    else if (inst == 2 || inst == 6 || inst == 7) g = 1; // SD / Rimshot / Handclap
-                    else if (inst == 3 || inst == 4 || inst == 5 || inst == 8) g = 2; // Toms / Cowbell
-                    else g = 3; // Cymbal / Open HH / Closed HH
-                } else {
-                    // TR-909
-                    if (inst == 1) g = 0; // BD
-                    else if (inst == 2 || inst == 6 || inst == 7) g = 1; // SD / Rimshot / Handclap
-                    else if (inst == 3 || inst == 4 || inst == 5) g = 2; // Toms
-                    else g = 3; // Closed HH / Open HH / Crash / Ride
-                }
-                out_groups[g] += s;
+                out_groups[v.group] += s;
+                if (v.sample == nullptr) active_mask &= ~(1u << slot);
+            } else {
+                active_mask &= ~(1u << slot);
             }
         }
     }
 
     inline float render_sample() {
         float mix = 0.0f;
-        for (auto& v : voices) {
+        uint32_t mask = active_mask;
+        while (mask) {
+            int slot = __builtin_ctz(mask);
+            mask &= mask - 1;
+            auto& v = voices[slot];
             if (v.sample != nullptr) {
                 mix += v.render_sample();
+                if (v.sample == nullptr) active_mask &= ~(1u << slot);
+            } else {
+                active_mask &= ~(1u << slot);
             }
         }
         return mix;
@@ -1406,17 +1449,20 @@ void redbird_engine_process_sample(RedbirdNativeEngine* engine, float* out_left,
 }
 } // extern "C"
 
-template<bool Capture>
+template<bool Capture, bool MultiBus = true>
 static inline void process_sample_multibus(
     RedbirdNativeEngine* engine,
-    float out_bus_l[REDBIRD_AU_BUS_COUNT],
-    float out_bus_r[REDBIRD_AU_BUS_COUNT],
+    float* out_bus_l,
+    float* out_bus_r,
     float* scopeTap,
     uint32_t active_sub_bus_mask
 ) {
-    for (int b = 0; b < REDBIRD_AU_BUS_COUNT; ++b) {
-        out_bus_l[b] = 0.0f;
-        out_bus_r[b] = 0.0f;
+    const uint32_t mask = MultiBus ? active_sub_bus_mask : 0u;
+    if constexpr (MultiBus) {
+        for (int b = 0; b < REDBIRD_AU_BUS_COUNT; ++b) {
+            out_bus_l[b] = 0.0f;
+            out_bus_r[b] = 0.0f;
+        }
     }
 
     const float classic_pcf_cutoff=engine->pcf_envelope.advance(engine->pcf_pattern,engine->bpm,
@@ -1427,8 +1473,9 @@ static inline void process_sample_multibus(
     const float current_pcf_q=custom.enabled?std::min(custom.resonance,custom.maximum_resonance):engine->pcf_q;
     const bool current_pcf_bp=custom.enabled?custom.bandpass:engine->pcf_is_bp;
     const float current_pcf_maximum=custom.enabled?custom.maximum_opening:1.f;
-    engine->pcf_l.set_smoothing(custom.enabled?custom.slew_seconds():.003);
-    engine->pcf_r.set_smoothing(custom.enabled?custom.slew_seconds():.003);
+    const double pcf_slew=custom.enabled?custom.slew_seconds():.003;
+    engine->pcf_l.set_smoothing(pcf_slew);
+    engine->pcf_r.set_smoothing(pcf_slew);
     engine->custom_pcf.advance(engine->bpm,engine->sample_rate);
     for (int i = 0; i < 6; ++i) {
         engine->filter_slope_mix[i] += (engine->filter_slope_target[i] - engine->filter_slope_mix[i]) * engine->trim_smoothing;
@@ -1502,170 +1549,201 @@ static inline void process_sample_multibus(
     }
 
     for (int u = 0; u < 4; ++u) {
-        float val = raw_l[u], val_r = raw_r[u];
-        if(legacy_active)engine->dist_filter[u].process(val, val_r, engine->dist_enabled && engine->units[u].dist_on,
-                                       engine->dist_amount, engine->dist_shape, engine->distortion);
-        float pan = engine->units[u].pan;
-        const float gain = 0.35f;
-        float left_ch = val * gain * std::min(1.0f, 2.0f * (1.0f - pan));
-        float right_ch = val_r * gain * std::min(1.0f, 2.0f * pan);
-
-        if (legacy_active && pcf_route[u] && !shared_pcf) {
-            left_ch = engine->pcf_l.process(left_ch, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
-            right_ch = engine->pcf_r.process(right_ch, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
-        }
-
-        if (legacy_active && engine->comp_enabled && engine->units[u].comp_on) {
-            engine->compressor.process(left_ch, right_ch, engine->comp_thres, engine->comp_ratio);
-        }
-
         auto& unit = engine->units[u];
         unit.trim_gain += (unit.trim_target - unit.trim_gain) * engine->trim_smoothing;
         const float engine_trim = (u < 2) ? engine->engine_trim_gain[std::clamp(engine->synth[u].mode, 0, 5)] : 1.0f;
-        float fader = unit.trim_gain * engine_trim * engine->units[u].volume_gain * (engine->units[u].mix_on ? 1.0f : 0.0f);
-        dry_gain_l[u] = gain * std::min(1.0f, 2.0f * (1.0f - pan)) * fader;
-        dry_gain_r[u] = gain * std::min(1.0f, 2.0f * pan) * fader;
+        float fader = unit.trim_gain * engine_trim * unit.volume_gain * (unit.mix_on ? 1.0f : 0.0f);
+        float pan = unit.pan;
+        const float gain = 0.35f;
+        if constexpr (MultiBus) {
+            dry_gain_l[u] = gain * std::min(1.0f, 2.0f * (1.0f - pan)) * fader;
+            dry_gain_r[u] = gain * std::min(1.0f, 2.0f * pan) * fader;
+        }
+        if (!legacy_active) continue;
+
+        float val = raw_l[u], val_r = raw_r[u];
+        engine->dist_filter[u].process(val, val_r, engine->dist_enabled && unit.dist_on,
+                                       engine->dist_amount, engine->dist_shape, engine->distortion);
+        float left_ch = val * gain * std::min(1.0f, 2.0f * (1.0f - pan));
+        float right_ch = val_r * gain * std::min(1.0f, 2.0f * pan);
+
+        if (pcf_route[u] && !shared_pcf) {
+            if (left_ch == right_ch && engine->pcf_l.state_equals(engine->pcf_r)) {
+                left_ch = right_ch = engine->pcf_l.process(left_ch, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
+                engine->pcf_r = engine->pcf_l;
+            } else {
+                left_ch = engine->pcf_l.process(left_ch, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
+                right_ch = engine->pcf_r.process(right_ch, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
+            }
+        }
+
+        if (engine->comp_enabled && unit.comp_on) {
+            engine->compressor.process(left_ch, right_ch, engine->comp_thres, engine->comp_ratio);
+        }
+
         left_ch *= fader;
         right_ch *= fader;
 
         unit_ch_l[u] = left_ch;
         unit_ch_r[u] = right_ch;
 
-        float send = engine->units[u].delay_send_gain;
+        float send = unit.delay_send_gain;
         if (send > 0.0f) {
             delay_send_l += left_ch * send;
             delay_send_r += right_ch * send;
         }
     }
 
-    // Bus 1: Synth 1
-    out_bus_l[1] = unit_ch_l[0];
-    out_bus_r[1] = unit_ch_r[0];
-    if ((active_sub_bus_mask & (1 << 1)) == 0) {
-        if (shared_pcf && pcf_route[0]) { pcf_bus_l += unit_ch_l[0]; pcf_bus_r += unit_ch_r[0]; }
-        else { mix_l += unit_ch_l[0]; mix_r += unit_ch_r[0]; }
-    }
+    if (legacy_active) {
+        // Bus 1: Synth 1
+        if constexpr (MultiBus) {
+            out_bus_l[1] = unit_ch_l[0];
+            out_bus_r[1] = unit_ch_r[0];
+        }
+        if ((mask & (1 << 1)) == 0) {
+            if (shared_pcf && pcf_route[0]) { pcf_bus_l += unit_ch_l[0]; pcf_bus_r += unit_ch_r[0]; }
+            else { mix_l += unit_ch_l[0]; mix_r += unit_ch_r[0]; }
+        }
 
-    // Bus 2: Synth 2
-    out_bus_l[2] = unit_ch_l[1];
-    out_bus_r[2] = unit_ch_r[1];
-    if ((active_sub_bus_mask & (1 << 2)) == 0) {
-        if (shared_pcf && pcf_route[1]) { pcf_bus_l += unit_ch_l[1]; pcf_bus_r += unit_ch_r[1]; }
-        else { mix_l += unit_ch_l[1]; mix_r += unit_ch_r[1]; }
-    }
+        // Bus 2: Synth 2
+        if constexpr (MultiBus) {
+            out_bus_l[2] = unit_ch_l[1];
+            out_bus_r[2] = unit_ch_r[1];
+        }
+        if ((mask & (1 << 2)) == 0) {
+            if (shared_pcf && pcf_route[1]) { pcf_bus_l += unit_ch_l[1]; pcf_bus_r += unit_ch_r[1]; }
+            else { mix_l += unit_ch_l[1]; mix_r += unit_ch_r[1]; }
+        }
 
-    // Bus 3: TR-808 Full Mix
-    out_bus_l[3] = unit_ch_l[2];
-    out_bus_r[3] = unit_ch_r[2];
+        if constexpr (MultiBus) {
+            // Bus 3: TR-808 Full Mix
+            out_bus_l[3] = unit_ch_l[2];
+            out_bus_r[3] = unit_ch_r[2];
 
-    // TR-808 Stems (Bus 4: BD, Bus 5: SD/CP, Bus 6: Toms/Perc, Bus 7: Hats/Cymbal)
-    // Stems are dry group signals with the unit fader/pan/trim.
-    // Nonlinear/shared unit FX remain on Full Mix / master FX return.
-    float stem_808_l[4]{}, stem_808_r[4]{};
-    for (int g = 0; g < 4; ++g) {
-        stem_808_l[g] = drum_groups_808[g] * dry_gain_l[2];
-        stem_808_r[g] = drum_groups_808[g] * dry_gain_r[2];
-        out_bus_l[4 + g] = stem_808_l[g];
-        out_bus_r[4 + g] = stem_808_r[g];
-    }
+            // TR-808 Stems (Bus 4: BD, Bus 5: SD/CP, Bus 6: Toms/Perc, Bus 7: Hats/Cymbal)
+            // Stems are dry group signals with the unit fader/pan/trim.
+            // Nonlinear/shared unit FX remain on Full Mix / master FX return.
+            float stem_808_l[4]{}, stem_808_r[4]{};
+            for (int g = 0; g < 4; ++g) {
+                stem_808_l[g] = drum_groups_808[g] * dry_gain_l[2];
+                stem_808_r[g] = drum_groups_808[g] * dry_gain_r[2];
+                out_bus_l[4 + g] = stem_808_l[g];
+                out_bus_r[4 + g] = stem_808_r[g];
+            }
 
-    if ((active_sub_bus_mask & (1 << 3)) != 0) {
-        // Bus 3 (808 Full) active: excluded from master mix
-    } else {
-        float rem_808_l = unit_ch_l[2];
-        float rem_808_r = unit_ch_r[2];
-        for (int g = 0; g < 4; ++g) {
-            if ((active_sub_bus_mask & (1 << (4 + g))) != 0) {
-                rem_808_l -= stem_808_l[g];
-                rem_808_r -= stem_808_r[g];
+            if ((mask & (1 << 3)) != 0) {
+                // Bus 3 (808 Full) active: excluded from master mix
+            } else {
+                float rem_808_l = unit_ch_l[2];
+                float rem_808_r = unit_ch_r[2];
+                for (int g = 0; g < 4; ++g) {
+                    if ((mask & (1 << (4 + g))) != 0) {
+                        rem_808_l -= stem_808_l[g];
+                        rem_808_r -= stem_808_r[g];
+                    }
+                }
+                if (shared_pcf && pcf_route[2]) { pcf_bus_l += rem_808_l; pcf_bus_r += rem_808_r; }
+                else { mix_l += rem_808_l; mix_r += rem_808_r; }
+            }
+
+            // Bus 8: TR-909 Full Mix
+            out_bus_l[8] = unit_ch_l[3];
+            out_bus_r[8] = unit_ch_r[3];
+
+            // TR-909 Stems (Bus 9: BD, Bus 10: SD/CP, Bus 11: Toms, Bus 12: Hats/Cymbals)
+            float stem_909_l[4]{}, stem_909_r[4]{};
+            for (int g = 0; g < 4; ++g) {
+                stem_909_l[g] = drum_groups_909[g] * dry_gain_l[3];
+                stem_909_r[g] = drum_groups_909[g] * dry_gain_r[3];
+                out_bus_l[9 + g] = stem_909_l[g];
+                out_bus_r[9 + g] = stem_909_r[g];
+            }
+
+            if ((mask & (1 << 8)) != 0) {
+                // Bus 8 (909 Full) active: excluded from master mix
+            } else {
+                float rem_909_l = unit_ch_l[3];
+                float rem_909_r = unit_ch_r[3];
+                for (int g = 0; g < 4; ++g) {
+                    if ((mask & (1 << (9 + g))) != 0) {
+                        rem_909_l -= stem_909_l[g];
+                        rem_909_r -= stem_909_r[g];
+                    }
+                }
+                if (shared_pcf && pcf_route[3]) { pcf_bus_l += rem_909_l; pcf_bus_r += rem_909_r; }
+                else { mix_l += rem_909_l; mix_r += rem_909_r; }
+            }
+        } else {
+            if (shared_pcf && pcf_route[2]) { pcf_bus_l += unit_ch_l[2]; pcf_bus_r += unit_ch_r[2]; }
+            else { mix_l += unit_ch_l[2]; mix_r += unit_ch_r[2]; }
+            if (shared_pcf && pcf_route[3]) { pcf_bus_l += unit_ch_l[3]; pcf_bus_r += unit_ch_r[3]; }
+            else { mix_l += unit_ch_l[3]; mix_r += unit_ch_r[3]; }
+        }
+
+        // Multi-source insertion follows source compression/faders. Delay sends
+        // retain individual source levels pre-PCF. AU Full Mix/stem outputs remain
+        // dry in this mode; only their non-diverted residual enters the master PCF
+        // return, preventing duplicated routed source audio in the master.
+        if (shared_pcf) {
+            if (pcf_bus_l == pcf_bus_r && engine->pcf_l.state_equals(engine->pcf_r)) {
+                const float wet = engine->pcf_l.process(pcf_bus_l, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
+                engine->pcf_r = engine->pcf_l;
+                mix_l += wet;
+                mix_r += wet;
+            } else {
+                mix_l += engine->pcf_l.process(pcf_bus_l, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
+                mix_r += engine->pcf_r.process(pcf_bus_r, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
             }
         }
-        if (shared_pcf && pcf_route[2]) { pcf_bus_l += rem_808_l; pcf_bus_r += rem_808_r; }
-        else { mix_l += rem_808_l; mix_r += rem_808_r; }
-    }
 
-    // Bus 8: TR-909 Full Mix
-    out_bus_l[8] = unit_ch_l[3];
-    out_bus_r[8] = unit_ch_r[3];
-
-    // TR-909 Stems (Bus 9: BD, Bus 10: SD/CP, Bus 11: Toms, Bus 12: Hats/Cymbals)
-    
-    float stem_909_l[4]{}, stem_909_r[4]{};
-    for (int g = 0; g < 4; ++g) {
-        stem_909_l[g] = drum_groups_909[g] * dry_gain_l[3];
-        stem_909_r[g] = drum_groups_909[g] * dry_gain_r[3];
-        out_bus_l[9 + g] = stem_909_l[g];
-        out_bus_r[9 + g] = stem_909_r[g];
-    }
-
-    if ((active_sub_bus_mask & (1 << 8)) != 0) {
-        // Bus 8 (909 Full) active: excluded from master mix
-    } else {
-        float rem_909_l = unit_ch_l[3];
-        float rem_909_r = unit_ch_r[3];
-        for (int g = 0; g < 4; ++g) {
-            if ((active_sub_bus_mask & (1 << (9 + g))) != 0) {
-                rem_909_l -= stem_909_l[g];
-                rem_909_r -= stem_909_r[g];
-            }
+        if (engine->pcf_enabled && pcf_route_count == 0) {
+            // Drain silently while muted instead of freezing stored ringing until
+            // the next audible source is routed back through the shared filter.
+            engine->pcf_l.process(0.0f, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
+            engine->pcf_r.process(0.0f, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
         }
-        if (shared_pcf && pcf_route[3]) { pcf_bus_l += rem_909_l; pcf_bus_r += rem_909_r; }
-        else { mix_l += rem_909_l; mix_r += rem_909_r; }
-    }
 
-    // Multi-source insertion follows source compression/faders. Delay sends
-    // retain individual source levels pre-PCF. AU Full Mix/stem outputs remain
-    // dry in this mode; only their non-diverted residual enters the master PCF
-    // return, preventing duplicated routed source audio in the master.
-    if (legacy_active && shared_pcf) {
-        mix_l += engine->pcf_l.process(pcf_bus_l, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
-        mix_r += engine->pcf_r.process(pcf_bus_r, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
-    }
+        // Master Delay
+        if (engine->delay_enabled) {
+            float dl = 0.0f, dr = 0.0f;
+            engine->delay.process(
+                delay_send_l, delay_send_r, dl, dr,
+                engine->delay_steps, engine->delay_is_triplet,
+                engine->delay_feedback, engine->delay_pan, engine->bpm
+            );
+            mix_l += dl;
+            mix_r += dr;
+        }
 
-    if (legacy_active && engine->pcf_enabled && pcf_route_count == 0) {
-        // Drain silently while muted instead of freezing stored ringing until
-        // the next audible source is routed back through the shared filter.
-        engine->pcf_l.process(0.0f, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
-        engine->pcf_r.process(0.0f, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
-    }
-
-    // Master Delay
-    if (legacy_active && engine->delay_enabled) {
-        float dl = 0.0f, dr = 0.0f;
-        engine->delay.process(
-            delay_send_l, delay_send_r, dl, dr,
-            engine->delay_steps, engine->delay_is_triplet,
-            engine->delay_feedback, engine->delay_pan, engine->bpm
-        );
-        mix_l += dl;
-        mix_r += dr;
-    }
-
-    // Master Compressor
-    if (legacy_active && engine->comp_enabled && engine->master_comp_on) {
-        engine->compressor.process(mix_l, mix_r, engine->comp_thres, engine->comp_ratio);
+        // Master Compressor
+        if (engine->comp_enabled && engine->master_comp_on) {
+            engine->compressor.process(mix_l, mix_r, engine->comp_thres, engine->comp_ratio);
+        }
     }
 
     if(channel_active) {
-        float channel_bus_l[REDBIRD_AU_BUS_COUNT]{},channel_bus_r[REDBIRD_AU_BUS_COUNT]{};
+        float channel_bus_l[MultiBus ? REDBIRD_AU_BUS_COUNT : 1]{};
+        float channel_bus_r[MultiBus ? REDBIRD_AU_BUS_COUNT : 1]{};
         float channel_mix_l=0,channel_mix_r=0,send_l=0,send_r=0;
         constexpr int full_bus[4]{1,2,3,8};
         for(int u=0;u<4;++u) {
             auto& fx=engine->channel_fx[u];const auto& unit=engine->units[u];
             float left=raw_l[u],right=raw_r[u];
             const int bus=full_bus[u];
-            if(u>=2) {
-                const float* groups=u==2?drum_groups_808:drum_groups_909;
-                const int first=u==2?4:9;
-                // Full Mix means the complete channel when explicitly active.
-                // Otherwise remove active dry group sources BEFORE nonlinear FX.
-                float residual=0;
-                for(int g=0;g<4;++g) {
-                    channel_bus_l[first+g]=groups[g]*dry_gain_l[u];
-                    channel_bus_r[first+g]=groups[g]*dry_gain_r[u];
-                    if(!(active_sub_bus_mask&(1u<<(first+g))))residual+=groups[g];
+            if constexpr (MultiBus) {
+                if(u>=2) {
+                    const float* groups=u==2?drum_groups_808:drum_groups_909;
+                    const int first=u==2?4:9;
+                    // Full Mix means the complete channel when explicitly active.
+                    // Otherwise remove active dry group sources BEFORE nonlinear FX.
+                    float residual=0;
+                    for(int g=0;g<4;++g) {
+                        channel_bus_l[first+g]=groups[g]*dry_gain_l[u];
+                        channel_bus_r[first+g]=groups[g]*dry_gain_r[u];
+                        if(!(mask&(1u<<(first+g))))residual+=groups[g];
+                    }
+                    if(!(mask&(1u<<bus)))left=right=residual;
                 }
-                if(!(active_sub_bus_mask&(1u<<bus)))left=right=residual;
             }
             const float effective[3]{engine->dist_enabled&&unit.dist_on?fx.target[0]:0,
                 engine->pcf_enabled&&unit.pcf_on?fx.target[1]:0,
@@ -1681,10 +1759,15 @@ static inline void process_sample_multibus(
             // Preserve original distortion-before-preamp, PCF/COMP-after-pan positions.
             const float pan=unit.pan;
             left*=.35f*std::min(1.f,2*(1-pan));right*=.35f*std::min(1.f,2*pan);
-            fx.left.set_smoothing(custom.enabled?custom.slew_seconds():.003);
-            fx.right.set_smoothing(custom.enabled?custom.slew_seconds():.003);
-            wet_l=fx.left.process(left,current_pcf_cutoff,current_pcf_q,current_pcf_bp,current_pcf_maximum);
-            wet_r=fx.right.process(right,current_pcf_cutoff,current_pcf_q,current_pcf_bp,current_pcf_maximum);
+            fx.left.set_smoothing(pcf_slew);
+            fx.right.set_smoothing(pcf_slew);
+            if (left == right && fx.left.state_equals(fx.right)) {
+                wet_l = wet_r = fx.left.process(left, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
+                fx.right = fx.left;
+            } else {
+                wet_l = fx.left.process(left, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
+                wet_r = fx.right.process(right, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
+            }
             left+=(wet_l-left)*fx.wet[1];right+=(wet_r-right)*fx.wet[1];
             wet_l=left;wet_r=right;
             fx.compressor.process(wet_l,wet_r,engine->comp_thres,engine->comp_ratio);
@@ -1692,8 +1775,10 @@ static inline void process_sample_multibus(
             const float engine_trim=u<2?engine->engine_trim_gain[std::clamp(engine->synth[u].mode,0,5)]:1.f;
             const float fader=unit.trim_gain*engine_trim*unit.volume_gain*(unit.mix_on?1.f:0.f);
             left*=fader;right*=fader;
-            channel_bus_l[bus]=left;channel_bus_r[bus]=right;
-            if(!(active_sub_bus_mask&(1u<<bus))) {channel_mix_l+=left;channel_mix_r+=right;}
+            if constexpr (MultiBus) {
+                channel_bus_l[bus]=left;channel_bus_r[bus]=right;
+            }
+            if(!(mask&(1u<<bus))) {channel_mix_l+=left;channel_mix_r+=right;}
             send_l+=left*unit.delay_send_gain;send_r+=right*unit.delay_send_gain;
         }
         if(engine->delay_enabled) {
@@ -1712,14 +1797,18 @@ static inline void process_sample_multibus(
         const float blend=engine->mixer_topology;
         if(blend==1) {
             mix_l=channel_mix_l;mix_r=channel_mix_r;
-            for(int b=1;b<REDBIRD_AU_BUS_COUNT;++b) {
-                out_bus_l[b]=channel_bus_l[b];out_bus_r[b]=channel_bus_r[b];
+            if constexpr (MultiBus) {
+                for(int b=1;b<REDBIRD_AU_BUS_COUNT;++b) {
+                    out_bus_l[b]=channel_bus_l[b];out_bus_r[b]=channel_bus_r[b];
+                }
             }
         } else {
             mix_l+=(channel_mix_l-mix_l)*blend;mix_r+=(channel_mix_r-mix_r)*blend;
-            for(int b=1;b<REDBIRD_AU_BUS_COUNT;++b) {
-                out_bus_l[b]+=(channel_bus_l[b]-out_bus_l[b])*blend;
-                out_bus_r[b]+=(channel_bus_r[b]-out_bus_r[b])*blend;
+            if constexpr (MultiBus) {
+                for(int b=1;b<REDBIRD_AU_BUS_COUNT;++b) {
+                    out_bus_l[b]+=(channel_bus_l[b]-out_bus_l[b])*blend;
+                    out_bus_r[b]+=(channel_bus_r[b]-out_bus_r[b])*blend;
+                }
             }
         }
     }
@@ -1752,11 +1841,7 @@ static inline void process_sample_multibus(
 
 template<bool Capture>
 static inline void process_sample(RedbirdNativeEngine* engine, float* out_left, float* out_right, float* scopeTap) {
-    float bl[REDBIRD_AU_BUS_COUNT]{};
-    float br[REDBIRD_AU_BUS_COUNT]{};
-    process_sample_multibus<Capture>(engine, bl, br, scopeTap, 0);
-    *out_left = bl[0];
-    *out_right = br[0];
+    process_sample_multibus<Capture, false>(engine, out_left, out_right, scopeTap, 0);
 }
 
 extern "C" {
@@ -1768,6 +1853,16 @@ void redbird_engine_render_multibus(
     uint32_t active_sub_bus_mask
 ) {
     if (!engine || num_frames <= 0 || !out_left_busses || !out_right_busses) return;
+    if (active_sub_bus_mask == 0 && out_left_busses[0] && out_right_busses[0]) {
+        bool any_sub_bus = false;
+        for (int b = 1; b < REDBIRD_AU_BUS_COUNT; ++b) {
+            if (out_left_busses[b] || out_right_busses[b]) { any_sub_bus = true; break; }
+        }
+        if (!any_sub_bus) {
+            redbird_engine_render(engine, num_frames, out_left_busses[0], out_right_busses[0]);
+            return;
+        }
+    }
     for (auto& scope : engine->scope) scope.beginBlock();
     if (!engine->scope[0].enabled() && !engine->scope[1].enabled()) {
         float bl[REDBIRD_AU_BUS_COUNT]{};

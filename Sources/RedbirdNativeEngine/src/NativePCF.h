@@ -72,6 +72,11 @@ public:
         if(seconds!=smoothing_time) { smoothing_time=seconds;cutoff_smoothing=1-std::exp(-1/(sample_rate*seconds)); }
     }
     void reset() { previous=older=last_input=0;has_cutoff=false; }
+    bool state_equals(const PatternFilter& other) const {
+        return previous==other.previous && older==other.older && last_input==other.last_input &&
+            has_cutoff==other.has_cutoff && smoothed_cutoff==other.smoothed_cutoff &&
+            last_bandpass==other.last_bandpass && smoothing_time==other.smoothing_time;
+    }
     float process(float input,float cutoff,float q,bool bandpass,float maximum_cutoff=1) {
         if(!coefficients || !std::isfinite(input)) { reset();return 0; }
         const double target=std::clamp(double(cutoff),0.0,1.0);

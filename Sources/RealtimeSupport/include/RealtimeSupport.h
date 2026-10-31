@@ -102,6 +102,20 @@ const RTPattern *rt_pattern(const RTRackSnapshot *, uint32_t unit, uint32_t slot
 const RTSynthPattern *rt_synth_pattern(const RTRackSnapshot *, uint32_t unit, uint32_t slot);
 void rt_set_synth_pattern(RTRackSnapshot *, uint32_t unit, uint32_t slot, const RTSynthPattern *);
 uint64_t rt_pattern_revision(const RTRackSnapshot *, uint32_t unit, uint32_t slot);
+static inline uint64_t rt_rack_revision(const RTRackSnapshot *r) { return r ? r->revision : 0; }
+static inline uint64_t rt_song_revision(const RTRackSnapshot *r) { return r ? r->song.revision : 0; }
+static inline double rt_song_duration(const RTRackSnapshot *r) { return r ? r->song.durationBeats : 0; }
+static inline uint32_t rt_song_enabled(const RTRackSnapshot *r) { return r ? r->song.enabled : 0; }
+static inline uint32_t rt_song_loop(const RTRackSnapshot *r) { return r ? r->song.loop : 0; }
+static inline uint64_t rt_pattern_rev(const RTPattern *p) { return p ? p->revision : 0; }
+static inline uint32_t rt_pattern_length(const RTPattern *p) { return p ? p->length : 0; }
+static inline uint32_t rt_pattern_triplet(const RTPattern *p) { return p ? p->triplet : 0; }
+static inline uint32_t rt_pattern_free_mode(const RTPattern *p) { return p ? p->freeMode : 0; }
+static inline double rt_pattern_duration_beats(const RTPattern *p) { return p ? p->durationBeats : 0; }
+static inline uint32_t rt_synth_has_free_notes(const RTSynthPattern *p) { return p ? p->hasFreeNotes : 0; }
+static inline uint32_t rt_synth_note_count(const RTSynthPattern *p) { return p ? p->noteCount : 0; }
+static inline const RTNoteStorage *rt_synth_extended(const RTSynthPattern *p) { return p ? p->extended : NULL; }
+void rt_synth_copy_pattern(RTSynthPattern *dst, const RTSynthPattern *src);
 /* Stored 0 = unbound, 1...6 = engine raw value + 1. Accessors use -1 for unbound. */
 void rt_set_pattern_engine(RTPattern *, int32_t engine);
 int32_t rt_pattern_engine(const RTPattern *);

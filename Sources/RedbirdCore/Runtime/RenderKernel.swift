@@ -169,7 +169,7 @@ public final class RenderKernel {
         // consuming that note, so the very first sample uses its selected engine.
         var token: UInt64 = 0
         if let source = rt_claim_snapshot(handle, &token) {
-            rt_copy_rack(rack, source); acceptedRackRevision = rack.pointee.revision
+            rt_copy_rack(rack, source); acceptedRackRevision = rt_rack_revision(rack)
             cxxAdapter?.setPCFSteps(rack: UnsafePointer(rack))
             cxxAdapter?.setSongRack(rack: UnsafePointer(rack))
             rt_release_snapshot(handle, token)
@@ -571,7 +571,7 @@ public final class RenderKernel {
                     // --- Advance Synth 1 ---
                     let cursor1 = patternPlayback.beginStep(rack: UnsafePointer(rack), unit: 0)
                     let step1 = rt_step(cursor1.pattern, UInt32(cursor1.step))
-                    if rt_synth_pattern(UnsafePointer(rack), 0, cursor1.id)!.pointee.hasFreeNotes != 0 {
+                    if rt_synth_has_free_notes(rt_synth_pattern(UnsafePointer(rack), 0, cursor1.id)) != 0 {
                         synth1.noteOff(); isNoteGated1 = false
                     } else if !(step1.flags & 4 != 0) {
                         synth1.noteOn(midiNote: Int(step1.note), accent: (step1.flags & 1 != 0), slide: (step1.flags & 2 != 0))
@@ -589,7 +589,7 @@ public final class RenderKernel {
                     // --- Advance Synth 2 ---
                     let cursor2 = patternPlayback.beginStep(rack: UnsafePointer(rack), unit: 1)
                     let step2 = rt_step(cursor2.pattern, UInt32(cursor2.step))
-                    if rt_synth_pattern(UnsafePointer(rack), 1, cursor2.id)!.pointee.hasFreeNotes != 0 {
+                    if rt_synth_has_free_notes(rt_synth_pattern(UnsafePointer(rack), 1, cursor2.id)) != 0 {
                         synth2.noteOff(); isNoteGated2 = false
                     } else if !(step2.flags & 4 != 0) {
                         synth2.noteOn(midiNote: Int(step2.note), accent: (step2.flags & 1 != 0), slide: (step2.flags & 2 != 0))
@@ -760,7 +760,7 @@ public final class RenderKernel {
             if isPlaying && adapter.songModeEnabled {
                 let delta=bpm/(60*sampleRate)
                 count=automationRuntime.framesToNext(beat:beat,beatsPerSample:delta,maximum:count)
-                count=min(count,max(1,Int(ceil((rack.pointee.song.durationBeats-beat)/delta-0.000001))))
+                count=min(count,max(1,Int(ceil((rt_song_duration(rack)-beat)/delta-0.000001))))
             }
             let peak=span(offset,count);peakL=max(peakL,peak.0);peakR=max(peakR,peak.1)
             if let tick=adapter.lastTickOffset { lastTickClock=sampleClock+UInt64(offset+tick) }

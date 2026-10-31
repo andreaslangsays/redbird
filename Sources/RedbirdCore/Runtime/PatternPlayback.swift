@@ -30,7 +30,7 @@ final class PatternPlayback {
             cursors[index].id = rt_selected(rack, unit); cursors[index].initialized = true
         }
         let pattern = rt_pattern(rack, unit, cursors[index].id)!
-        let length = max(1, min(64, Int(pattern.pointee.length)))
+        let length = max(1, min(64, Int(rt_pattern_length(pattern))))
         let step = cursors[index].next % length
         cursors[index].lastStep=step
         cursors[index].next = (step + 1) % length

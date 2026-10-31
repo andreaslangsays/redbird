@@ -115,6 +115,7 @@ static bool rt_valid_song(const RTSongArrangement *song) {
     if(song->enabled>1 || song->loop>1 || !isfinite(song->durationBeats) || song->durationBeats<0 || song->durationBeats>65536) return false;
     double duration=0;
     for(uint32_t u=0;u<RT_SONG_TRACK_COUNT;u++) if(song->counts[u]>RT_SONG_BLOCK_CAPACITY) return false;
+    uint32_t seen[2048]={0};
     for(uint32_t u=0;u<RT_SONG_TRACK_COUNT;u++) {
         double previousEnd=0;
         for(uint32_t i=0;i<song->counts[u];i++) {
@@ -122,10 +123,12 @@ static bool rt_valid_song(const RTSongArrangement *song) {
             if(!rt_valid_song_block(b) || b->startBeat<previousEnd) return false;
             previousEnd=b->startBeat+b->durationBeats;
             if(previousEnd>duration) duration=previousEnd;
-            for(uint32_t v=0;v<=u;v++) {
-                const uint32_t count=v==u ? i : song->counts[v];
-                for(uint32_t j=0;j<count;j++) if(song->blocks[v][j].id==b->id) return false;
+            uint32_t slot=(b->id*2654435761u)&2047u;
+            while(seen[slot]) {
+                if(seen[slot]==b->id) return false;
+                slot=(slot+1u)&2047u;
             }
+            seen[slot]=b->id;
         }
     }
     return song->durationBeats==duration;
@@ -247,6 +250,19 @@ const RTSynthPattern *rt_synth_pattern(const RTRackSnapshot *r,uint32_t u,uint32
 void rt_set_synth_pattern(RTRackSnapshot *r,uint32_t u,uint32_t s,const RTSynthPattern *p) {
     if(r && p && u<2 && s<32) r->synthPatterns[u*32+s]=*p;
 }
+void rt_synth_copy_pattern(RTSynthPattern *dst,const RTSynthPattern *src) {
+    if(!dst || !src || dst==src) return;
+    rt_notes_retain(src->extended);
+    rt_notes_release(dst->extended);
+    dst->hasFreeNotes=src->hasFreeNotes;
+    dst->noteCount=src->noteCount;
+    dst->extended=src->extended;
+    if(!src->extended && src->noteCount>0) {
+        const uint32_t count=src->noteCount<=RT_SYNTH_NOTE_CAPACITY ? src->noteCount : RT_SYNTH_NOTE_CAPACITY;
+        memcpy(dst->notes,src->notes,count*sizeof(RTSynthNote));
+        memcpy(dst->endOrder,src->endOrder,count);
+    }
+}
 uint64_t rt_pattern_revision(const RTRackSnapshot *r,uint32_t u,uint32_t s) { const RTPattern *p=rt_pattern(r,u,s); return p?p->revision:0; }
 void rt_set_pattern_engine(RTPattern *p,int32_t engine) { if(p) p->synthEngine=engine>=0 && engine<6 ? (uint32_t)engine+1 : 0; }
 int32_t rt_pattern_engine(const RTPattern *p) { return p && p->synthEngine>=1 && p->synthEngine<=6 ? (int32_t)p->synthEngine-1 : -1; }
@@ -272,16 +288,17 @@ void rt_write_telemetry(RTMailbox *m,const RTTelemetry *t) {
     memcpy(&fields[41],&t->synthLoopDurationOne,8);memcpy(&fields[42],&t->synthLoopDurationTwo,8);
     memcpy(&fields[43],&t->recordingSeconds,8);fields[44]=t->recordingLimitReached;memcpy(&fields[45],&t->pcfPhase,8);
     memcpy(&fields[46],&t->songPositionBeat,8); fields[47]=t->songModeEnabled;
-    /* SC keeps fields and version totally ordered, including weakly ordered ARM. */
-    atomic_fetch_add_explicit(&m->telemetryVersion,1,memory_order_seq_cst);
-    for(size_t i=0;i<48;i++) atomic_store_explicit(&m->telemetry[i],fields[i],memory_order_seq_cst);
-    atomic_fetch_add_explicit(&m->telemetryVersion,1,memory_order_seq_cst);
+    /* Acquire/release seqlock over atomic payload words avoids 48 full barriers per block. */
+    atomic_fetch_add_explicit(&m->telemetryVersion,1,memory_order_acq_rel);
+    for(size_t i=0;i<48;i++) atomic_store_explicit(&m->telemetry[i],fields[i],memory_order_relaxed);
+    atomic_fetch_add_explicit(&m->telemetryVersion,1,memory_order_release);
 }
 bool rt_read_telemetry(const RTMailbox *m,RTTelemetry *t) {
-    uint64_t before=atomic_load_explicit(&m->telemetryVersion,memory_order_seq_cst), fields[48];
+    uint64_t before=atomic_load_explicit(&m->telemetryVersion,memory_order_acquire), fields[48];
     if(before&1) return false;
-    for(size_t i=0;i<48;i++) fields[i]=atomic_load_explicit(&m->telemetry[i],memory_order_seq_cst);
-    if(before!=atomic_load_explicit(&m->telemetryVersion,memory_order_seq_cst)) return false;
+    for(size_t i=0;i<48;i++) fields[i]=atomic_load_explicit(&m->telemetry[i],memory_order_relaxed);
+    atomic_thread_fence(memory_order_acquire);
+    if(before!=atomic_load_explicit(&m->telemetryVersion,memory_order_relaxed)) return false;
     *t=(RTTelemetry){.revision=fields[0],.generation=fields[1],.sampleClock=fields[2],.step=fields[3],.playing=fields[4],.queueDepth=fields[5],.errors=fields[6]};
     uint32_t l=(uint32_t)fields[7],r=(uint32_t)fields[8]; memcpy(&t->peakL,&l,4);memcpy(&t->peakR,&r,4); t->rackRevision=fields[9]; memcpy(&t->samplesPerStep,&fields[10],8); t->pcfMask=fields[11]; t->compMask=fields[12];
     for(size_t u=0;u<4;u++) { t->unitSteps[u]=fields[13+u];t->activePatterns[u]=fields[17+u];t->previousSteps[u]=fields[21+u];t->previousPatterns[u]=fields[25+u]; }

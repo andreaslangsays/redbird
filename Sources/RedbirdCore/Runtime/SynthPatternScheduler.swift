@@ -16,6 +16,7 @@ private struct SynthScheduleCursor {
     var start: Double = 0, duration: Double = 0
     var on = 0, off = 0
     var ended = true
+    var nextBeat: Double = .infinity
 }
 private struct SynthTokenBinding { var id: UInt32 = 0; var token: UInt64 = 0 }
 
@@ -26,6 +27,8 @@ final class SynthPatternScheduler {
     private let cursors: UnsafeMutablePointer<SynthScheduleCursor>
     private let bindings: UnsafeMutablePointer<SynthTokenBinding>
     private let previous: UnsafeMutablePointer<SynthTokenBinding>
+    private var bindingExtent0 = 0, bindingExtent1 = 0
+    private var previousExtent0 = 0, previousExtent1 = 0
     init() {
         patterns = .allocate(capacity: 2); patterns.initialize(repeating: rt_empty_synth_pattern(), count: 2)
         cursors = .allocate(capacity: 2); cursors.initialize(repeating: SynthScheduleCursor(), count: 2)
@@ -33,50 +36,71 @@ final class SynthPatternScheduler {
         previous = .allocate(capacity: 256); previous.initialize(repeating: SynthTokenBinding(), count: 256)
     }
     deinit {
-        for i in 0..<2 { rt_notes_release(patterns[i].extended) }
+        for i in 0..<2 { rt_notes_release(rt_synth_extended(patterns.advanced(by: i))) }
         patterns.deinitialize(count: 2); patterns.deallocate()
         rt_notes_collect()
         cursors.deinitialize(count: 2); cursors.deallocate()
         bindings.deinitialize(count: 256); bindings.deallocate()
         previous.deinitialize(count: 256); previous.deallocate()
     }
+    @inline(__always) private func bindExt(_ unit: Int) -> Int { unit == 0 ? bindingExtent0 : bindingExtent1 }
+    @inline(__always) private func setBindExt(_ unit: Int, _ v: Int) { if unit == 0 { bindingExtent0 = v } else { bindingExtent1 = v } }
+    @inline(__always) private func prevExt(_ unit: Int) -> Int { unit == 0 ? previousExtent0 : previousExtent1 }
+    @inline(__always) private func setPrevExt(_ unit: Int, _ v: Int) { if unit == 0 { previousExtent0 = v } else { previousExtent1 = v } }
+
     func clearTokens(unit: Int) {
-        for i in unit*128..<(unit+1)*128 { bindings[i] = SynthTokenBinding(); previous[i] = SynthTokenBinding() }
+        let base = unit * 128
+        let bExt = bindExt(unit), pExt = prevExt(unit)
+        for i in base..<(base + bExt) { bindings[i] = SynthTokenBinding() }
+        for i in base..<(base + pExt) { previous[i] = SynthTokenBinding() }
+        setBindExt(unit, 0); setPrevExt(unit, 0)
     }
     /// Release only sequencer ownership. Live MIDI tokens belong to the adapter.
     func releaseTokens(unit: Int, release: (UInt64) -> Void) {
-        for i in unit*128..<(unit+1)*128 {
+        let base = unit * 128
+        let limit = max(bindExt(unit), prevExt(unit))
+        for i in base..<(base + limit) {
             if bindings[i].token != 0 { release(bindings[i].token) }
             if previous[i].token != 0 && previous[i].token != bindings[i].token { release(previous[i].token) }
             bindings[i] = SynthTokenBinding(); previous[i] = SynthTokenBinding()
         }
+        setBindExt(unit, 0); setPrevExt(unit, 0)
         cursors[unit] = SynthScheduleCursor()
     }
     func reset() { for u in 0..<2 { cursors[u] = SynthScheduleCursor(); clearTokens(unit: u) } }
     func beginPattern(unit: Int, pattern: UnsafePointer<RTSynthPattern>, startBeat: Double, durationBeats: Double) {
-        for i in unit*128..<(unit+1)*128 { previous[i] = bindings[i]; bindings[i] = SynthTokenBinding() }
-        rt_notes_retain(pattern.pointee.extended)
-        rt_notes_release(patterns[unit].extended)
-        patterns.advanced(by: unit).update(from: pattern, count: 1)
+        let base = unit * 128
+        let bExt = bindExt(unit), pExt = prevExt(unit)
+        for i in base..<(base + bExt) { previous[i] = bindings[i]; bindings[i] = SynthTokenBinding() }
+        if pExt > bExt {
+            for i in (base + bExt)..<(base + pExt) { previous[i] = SynthTokenBinding() }
+        }
+        setPrevExt(unit, bExt); setBindExt(unit, 0)
+        rt_synth_copy_pattern(patterns.advanced(by: unit), pattern)
         cursors[unit] = SynthScheduleCursor(start: startBeat, duration: durationBeats, on: 0, off: 0, ended: false)
+        updateNextBeat(unit: unit)
     }
-    func replacePattern(unit: Int, pattern: UnsafePointer<RTSynthPattern>, startBeat: Double, durationBeats: Double, elapsed: Double, release: (UInt64) -> Void) {
-        for i in unit*128..<(unit+1)*128 where bindings[i].id != 0 {
+    func replacePattern(unit: Int, pattern: UnsafePointer<RTSynthPattern>, startBeat: Double, durationBeats: Double, elapsed: Double, alreadyCopied: Bool = false, release: (UInt64) -> Void) {
+        let base = unit * 128
+        let bExt = bindExt(unit)
+        for i in base..<(base + bExt) where bindings[i].id != 0 {
             var n = RTSynthNote()
             if !rt_synth_find_note(pattern, bindings[i].id, &n) || Double(n.startBeat) >= elapsed || Double(n.startBeat + n.durationBeats) <= elapsed {
                 release(bindings[i].token); bindings[i] = SynthTokenBinding()
             }
         }
-        rt_notes_retain(pattern.pointee.extended); rt_notes_release(patterns[unit].extended)
-        patterns.advanced(by: unit).update(from: pattern, count: 1)
+        if !alreadyCopied {
+            rt_synth_copy_pattern(patterns.advanced(by: unit), pattern)
+        }
         cursors[unit].start = startBeat; cursors[unit].duration = durationBeats; cursors[unit].ended = false
-        let count = Int(pattern.pointee.noteCount)
+        let count = Int(rt_synth_note_count(pattern))
         var low = 0, high = count
         while low < high { let mid = (low + high) / 2; if Double(note(unit: unit, index: mid).startBeat) < elapsed { low = mid + 1 } else { high = mid } }
         cursors[unit].on = low
         low = 0; high = count
         while low < high { let mid = (low + high) / 2; let n = endNote(unit: unit, index: mid); if Double(n.startBeat + n.durationBeats) < elapsed { low = mid + 1 } else { high = mid } }
         cursors[unit].off = low
+        updateNextBeat(unit: unit)
     }
     private func note(unit: Int, index: Int) -> RTSynthNote {
         rt_synth_note(patterns.advanced(by: unit), UInt32(index))
@@ -85,10 +109,27 @@ final class SynthPatternScheduler {
         let order = Int(rt_synth_end_index(patterns.advanced(by: unit), UInt32(index)))
         return note(unit: unit, index: order)
     }
+    private func updateNextBeat(unit: Int) {
+        let c = cursors[unit]
+        if c.ended { cursors[unit].nextBeat = .infinity; return }
+        let p = patterns.advanced(by: unit)
+        let count = Int(rt_synth_note_count(p))
+        var beat = c.start + c.duration
+        if c.on < count {
+            let onBeat = c.start + Double(rt_synth_note(p, UInt32(c.on)).startBeat)
+            if onBeat < beat { beat = onBeat }
+        }
+        if c.off < count {
+            let n = endNote(unit: unit, index: c.off)
+            let offBeat = c.start + min(c.duration, Double(n.startBeat + n.durationBeats))
+            if offBeat <= beat { beat = offBeat }
+        }
+        cursors[unit].nextBeat = beat
+    }
     private func peek(unit: Int) -> SynthScheduledEvent? {
         let c = cursors[unit]
         guard !c.ended else { return nil }
-        let count = Int(patterns[unit].noteCount)
+        let count = Int(rt_synth_note_count(patterns.advanced(by: unit)))
         var event = SynthScheduledEvent(beat: c.start + c.duration, kind: .loopEnd)
         if c.on < count {
             let n = note(unit: unit, index: c.on)
@@ -105,7 +146,10 @@ final class SynthPatternScheduler {
         }
         return event
     }
-    func nextEventBeat(unit: Int) -> Double? { peek(unit: unit)?.beat }
+    @inline(__always) func nextEventBeat(unit: Int) -> Double? {
+        let c = cursors[unit]
+        return c.ended ? nil : c.nextBeat
+    }
     func popNextEvent(unit: Int) -> SynthScheduledEvent? {
         guard let event = peek(unit: unit) else { return nil }
         switch event.kind {
@@ -113,32 +157,43 @@ final class SynthPatternScheduler {
         case .noteOff: cursors[unit].off += 1
         case .loopEnd: cursors[unit].ended = true
         }
+        updateNextBeat(unit: unit)
         return event
     }
     func bindToken(unit: Int, noteID: UInt32, token: UInt64) {
-        for i in unit*128..<(unit+1)*128 where bindings[i].id == noteID {
+        let base = unit * 128
+        let ext = bindExt(unit)
+        for i in base..<(base + ext) where bindings[i].id == noteID {
             bindings[i] = SynthTokenBinding(id: noteID, token: token); return
         }
-        for i in unit*128..<(unit+1)*128 where bindings[i].id == 0 {
+        for i in base..<(base + ext) where bindings[i].id == 0 {
             bindings[i] = SynthTokenBinding(id: noteID, token: token); return
+        }
+        if ext < 128 {
+            bindings[base + ext] = SynthTokenBinding(id: noteID, token: token)
+            setBindExt(unit, ext + 1)
+            return
         }
         // At most five native voices sound; older tokens are already stolen.
-        var oldest = unit * 128
-        for i in unit*128..<(unit+1)*128 where bindings[i].token < bindings[oldest].token { oldest = i }
+        var oldest = base
+        for i in base..<(base + 128) where bindings[i].token < bindings[oldest].token { oldest = i }
         bindings[oldest] = SynthTokenBinding(id: noteID, token: token)
     }
-    func token(unit: Int, noteID: UInt32) -> UInt64? { lookup(bindings, unit: unit, id: noteID) }
+    func token(unit: Int, noteID: UInt32) -> UInt64? { lookup(bindings, count: bindExt(unit), unit: unit, id: noteID) }
     func takeToken(unit: Int, noteID: UInt32) -> UInt64? {
-        for i in unit*128..<(unit+1)*128 where bindings[i].id == noteID {
+        let base = unit * 128
+        let ext = bindExt(unit)
+        for i in base..<(base + ext) where bindings[i].id == noteID {
             let token = bindings[i].token
             bindings[i] = SynthTokenBinding()
             return token == 0 ? nil : token
         }
         return nil
     }
-    func previousToken(unit: Int, noteID: UInt32) -> UInt64? { lookup(previous, unit: unit, id: noteID) }
-    private func lookup(_ source: UnsafePointer<SynthTokenBinding>, unit: Int, id: UInt32) -> UInt64? {
-        for i in unit*128..<(unit+1)*128 where source[i].id == id { return source[i].token == 0 ? nil : source[i].token }
+    func previousToken(unit: Int, noteID: UInt32) -> UInt64? { lookup(previous, count: prevExt(unit), unit: unit, id: noteID) }
+    private func lookup(_ source: UnsafePointer<SynthTokenBinding>, count: Int, unit: Int, id: UInt32) -> UInt64? {
+        let base = unit * 128
+        for i in base..<(base + count) where source[i].id == id { return source[i].token == 0 ? nil : source[i].token }
         return nil
     }
 }
