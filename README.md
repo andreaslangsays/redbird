@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Swift-5.9-orange?style=flat&logo=swift" alt="Swift 5.9">
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20%7C%20Intel-blue?style=flat" alt="Universal Binary">
   <img src="https://img.shields.io/badge/Plugin-AUv3-green?style=flat" alt="AUv3">
-  <img src="https://img.shields.io/badge/Version-1.2.2-crimson?style=flat" alt="v1.2.2">
+  <img src="https://img.shields.io/badge/Version-1.3.0-crimson?style=flat" alt="v1.3.0">
   <img src="https://img.shields.io/badge/License-Proprietary-lightgrey?style=flat" alt="License">
 </p>
 
@@ -23,6 +23,12 @@
 **Redbird** is a high-performance virtual analog studio rack workstation inspired by legendary hardware synthesizers and drum machines. Designed from the ground up for macOS using modern Swift, SwiftUI, and lock-free C++ DSP, Redbird combines vintage analog warmth, tactile hardware ergonomics, and seamless DAW integration.
 
 ---
+
+## Song automation and audio output
+
+Open **Song Automation** below the song arrangement. Each synth, drum machine, and FX/Master area has its own **AUTO** playback and **REC** arm control. Arm the desired areas, start Song playback, and move controls. A take ends at Stop or the first Song end, including when looping. Only touched parameters are replaced; untouched automation remains. Automation is saved with the song and AU state, including saves during recording. Delete and Undo/Redo are available in the panel; a curve editor is not included yet. Recalling a preset in the AU finishes the current automation take before importing its controls.
+
+In standalone **Settings → Audio**, choose an output device or **Systemstandard**, and see the active device, sample rate, and buffer size. Device selection is saved independently of songs. Switching stops playback while the audio engine is prepared again. A disconnected preferred device falls back to the system output and is selected again when reconnected. AU output devices are managed by the DAW.
 
 ## 🎛 The Rack Architecture
 

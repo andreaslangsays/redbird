@@ -12,7 +12,16 @@ import RedbirdCore
     var parameterSink: ((ParameterID, Float) -> Void)?
     var onLiveOverflow: (() -> Void)?
     public var parameterLimits: [ParameterID: NormalizedControlRange] = [:]
-    private var pendingParameters: [ParameterID: Float] = [:]
+    private struct PendingParameter { var value: Float; var source: ParameterChangeSource }
+    private var pendingParameters: [ParameterID: PendingParameter] = [:]
+    private var parameterSource: ParameterChangeSource = .manual
+
+    @discardableResult func withParameterSource<T>(_ source: ParameterChangeSource, _ changes: () throws -> T) rethrows -> T {
+        let previous = parameterSource
+        parameterSource = source
+        defer { parameterSource = previous }
+        return try changes()
+    }
     private var pendingTransport: [RenderCommand] = []
     private var pendingSoloMask: UInt32?
     private var hasPendingRack = false
@@ -22,14 +31,15 @@ import RedbirdCore
     public init(mailbox: EngineMailbox) { self.mailbox = mailbox }
 
     @discardableResult public func setParameter(_ id: ParameterID, value: Float) -> UInt64? {
+        guard parameterSource != .playback else { return 0 }
         guard var value = id.validated(value) else { return nil }
         if let range = parameterLimits[id] { value = range.clamp(value) }
-        guard flushMixer() else { pendingParameters[id]=value;return nil }
+        guard flushMixer() else { pendingParameters[id] = PendingParameter(value: value, source: parameterSource);return nil }
         if let parameterSink { parameterSink(id, value); return 0 }
-        if !pendingParameters.isEmpty { pendingParameters[id] = value; return nil }
+        if !pendingParameters.isEmpty { pendingParameters[id] = PendingParameter(value: value, source: parameterSource); return nil }
         let next = revision &+ 1
-        let command = RenderCommand(kind: 1, parameter: id.rawValue, value: value, revision: next)
-        guard mailbox.trySubmit(command) else { pendingParameters[id] = value; return nil }
+        let command = RenderCommand(kind: 1, parameter: id.rawValue, value: value, revision: next, source: parameterSource)
+        guard mailbox.trySubmit(command) else { pendingParameters[id] = PendingParameter(value: value, source: parameterSource); return nil }
         revision = next; return next
     }
     public func publishRack(_ value: RackPatternSnapshot) {
@@ -65,7 +75,7 @@ import RedbirdCore
         submitTransport(.init(kind: 13, integer: beat.bitPattern, generation: mailbox.transportGeneration))
     }
     public func publishPCF(_ configuration: PCFConfiguration) {
-        guard configuration.isValid else { return }
+        guard parameterSource != .playback, configuration.isValid else { return }
         rack.setPCF(configuration); publishCurrentRack()
     }
     public func publishEditedPatterns(unit: UnitID, id: PatternID, patterns: [(PatternID,FixedPattern)], synthPatterns: [(PatternID,FixedSynthPattern)] = []) {
@@ -98,8 +108,8 @@ import RedbirdCore
         submitTransport(command)
     }
     public func setMixerConfiguration(_ configuration:MixerConfiguration?) {
-        guard configuration?.isValid != false else { return }
-        pendingMixer=(RenderCommand.mixerConfiguration(configuration),configuration)
+        guard parameterSource != .playback, configuration?.isValid != false else { return }
+        pendingMixer=(RenderCommand.mixerConfiguration(configuration, source: parameterSource),configuration)
         _=flushMixer()
     }
     @discardableResult private func flushMixer()->Bool {
@@ -148,7 +158,7 @@ import RedbirdCore
         for id in pendingParameters.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
             guard let value = pendingParameters[id] else { continue }
             let next = revision &+ 1
-            if !mailbox.trySubmit(RenderCommand(kind: 1, parameter: id.rawValue, value: value, revision: next)) { break }
+            if !mailbox.trySubmit(RenderCommand(kind: 1, parameter: id.rawValue, value: value.value, revision: next, source: value.source)) { break }
             revision = next; pendingParameters.removeValue(forKey: id)
         }
         while let command = pendingTransport.first {

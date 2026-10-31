@@ -8,6 +8,15 @@ import RedbirdCore
     private let controls = ["Tune", "Cutoff", "Resonance", "Env Mod", "Decay", "Accent"]
     var body: some View {
         TabView {
+            if audioUnit == nil {
+                AudioOutputSettingsView().tabItem { Label("Audio", systemImage: "speaker.wave.2") }
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Audio-Ausgang").font(.title2.bold())
+                    Text("Die DAW verwaltet den Audio-Ausgang der Audio Unit. Das Ausgangsgerät wählst du in den Audio-Einstellungen deiner DAW.")
+                    Spacer()
+                }.padding(24).tabItem { Label("Audio", systemImage: "speaker.wave.2") }
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     Text("Instrumente ausbalancieren").font(.title2.bold())

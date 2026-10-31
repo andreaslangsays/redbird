@@ -8,7 +8,8 @@ let root = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? FileM
 let iterations = Int(CommandLine.arguments.dropFirst(2).first ?? "8192") ?? 8192
 let rate = Double(CommandLine.arguments.dropFirst(3).first ?? "48000") ?? 48000
 let frames = Int(CommandLine.arguments.dropFirst(4).first ?? "256") ?? 256
-let songFixture = CommandLine.arguments.contains("--song")
+let automationFixture = CommandLine.arguments.contains("--automation")
+let songFixture = CommandLine.arguments.contains("--song") || automationFixture
 let songWithoutEdits = CommandLine.arguments.contains("--song-no-edits")
 func threadMilliseconds() -> Double {
     var time = timespec()
@@ -74,6 +75,17 @@ do {
             _ = kernel.mailbox.trySubmit(.init(kind: 1, parameter: id.rawValue, value: 1))
         }
     }
+    if automationFixture {
+        var automation = SongAutomationDocument()
+        for (index, id) in [ParameterID.s1Cutoff, .s1Resonance, .s2Cutoff, .s2Resonance].enumerated() {
+            let owner = index / 2
+            automation.tracks[owner].enabled = true
+            let points = (0..<65536).map { SongAutomationPoint(beat: Double($0) / 128, value: $0 % 2 == 0 ? 0.3 : 0.7) }
+            automation.tracks[owner].lanes.append(.init(address: id.automationAddress!, baseValue: 0.5, points: points))
+        }
+        try kernel.automationRuntime.configure(enabledMask: 31, armedMask: 16, documentGeneration: 1)
+        try kernel.automationRuntime.publishBank(kernel.automationRuntime.prepareBank(document: automation, documentGeneration: 1, revision: 1, committedTakeIDs: [0,0,0,0,0]))
+    }
     _ = kernel.mailbox.publishPatternSnapshot(rack)
     for (id, value) in [(ParameterID.s1PcfOn, Float(1)), (.d8DistOn, 1), (.d9CompOn, 1), (.s1DelaySend, 0.3), (.s2DelaySend, 0.3), (.d8DelaySend, 0.3), (.d9DelaySend, 0.3), (.fxPcfOn, 1), (.fxDelayOn, 1), (.fxDistOn, 1), (.fxCompOn, 1)] {
         _ = kernel.mailbox.trySubmit(RenderCommand(kind: 1, parameter: id.rawValue, value: value))
@@ -102,7 +114,10 @@ do {
             }
             rack.revision = UInt64(i + 1); _ = kernel.mailbox.publishPatternSnapshot(rack)
         }
-        if songFixture && i % 128 == 0 {
+        if automationFixture && i % 8 == 0 {
+            _ = kernel.mailbox.trySubmit(.init(kind: 1, parameter: ParameterID.fxMasterVolume.rawValue, value: i % 16 == 0 ? 0.8 : 0.9))
+        }
+        if songFixture && !automationFixture && i % 128 == 0 {
             let beat = Double((i / 128 * 31) % 256) * 0.5
             _ = kernel.mailbox.trySubmit(.init(kind: 13, integer: beat.bitPattern, generation: kernel.mailbox.transportGeneration))
         }
@@ -134,6 +149,7 @@ do {
         "p99MS": times[min(times.count - 1, Int(Double(times.count) * 0.99))],
         "p999MS": times[min(times.count - 1, Int(Double(times.count) * 0.999))], "maxMS": times.last!,
         "budgetMS": Double(frames) / rate * 1000, "samplePeak": peak, "errors": kernel.telemetry?.errorCount ?? 0]
+    if automationFixture { object["automationPoints"] = 262144 }
     if songFixture {
         object["songBlocks"] = 1024; object["prebuiltEditSnapshots"] = songSnapshots.count
         object["warmupBlocks"] = warmupBlocks; object["songPositionBeat"] = kernel.telemetry?.songPositionBeat ?? 0

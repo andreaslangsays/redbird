@@ -1,6 +1,8 @@
 import Foundation
 import AVFoundation
 import AudioToolbox
+import CoreAudio
+import RealtimeSupport
 import Combine
 import Darwin
 import RedbirdCore
@@ -58,12 +60,15 @@ public final class VUMeterState: ObservableObject {
     private var pollCount=0
     let mixerState = MixerState()
     let songState = SongState()
+    let automationState: SongAutomationState
+    var automationFeedbackBindings: [RackParameterBinding] = []
     public let synth1State = TB303State(unitId: 1), synth2State = TB303State(unitId: 2)
     public let tr808State = TR808State(), tr909State = TR909State()
     public let fxState = MasterFXState()
     public let soloState = RackSoloState()
     @Published public private(set) var preparationError: String?
-    private var isUpdatingFXRouting = false
+    var isUpdatingFXRouting = false
+    var automationWasPlaying = false
     private var meterTimer: Timer?
     var cancellables = Set<AnyCancellable>()
     private(set) var outputBufferFrames: UInt32?
@@ -84,6 +89,7 @@ public final class VUMeterState: ObservableObject {
         kernel = initialKernel;soundEngineBackend = backend
         pollingEnabled = startPolling
         controller = EngineController(mailbox: initialKernel.mailbox)
+        automationState = SongAutomationState(session: audioUnit?.automationSession ?? AutomationHostSession(runtime: initialKernel.automationRuntime))
         if let audioUnit {
             controller.parameterSink = { _, _ in }
             controller.mixerSink = { _ in true }
@@ -94,6 +100,10 @@ public final class VUMeterState: ObservableObject {
         }
         controller.onLiveOverflow = { [weak self] in self?.stopPlayback() }
         if startDevice {
+            if let output = AudioOutputDevices.resolve(uid: AudioOutputState.shared.savedUID, devices: AudioOutputDevices.list(), defaultID: AudioOutputDevices.defaultID) {
+                do { try AudioOutputDevices.select(output.id, unit: engine.outputNode.audioUnit) }
+                catch { AudioOutputState.shared.report(error.localizedDescription) }
+            }
             let rate = engine.outputNode.outputFormat(forBus: 0).sampleRate
             if rate.isFinite && rate > 0 { sampleRate = rate }
         }
@@ -105,12 +115,14 @@ public final class VUMeterState: ObservableObject {
         } catch { preparationError = error.localizedDescription } }
         outputSampleRate = initialKernel.preparedSampleRate
         synth2State.waveform = .square; synth2State.cutoff = 0.42; synth2State.resonance = 0.65
+        prepareAutomationFeedbackBindings()
         bindMixer(); bindSong(); bindStates(); setupFXRoutingMutualExclusion(); if audioUnit == nil { publishPatterns() }
         if let settings {
             settingsSubscription = settings.$profile.filter(\.isValid).sink { [weak self] in self?.applySettings($0) }
         }
         if startPolling { startMeterPolling() }
         if startDevice && preparationError == nil { setupAudioPipeline() }
+        if startDevice { AudioOutputState.shared.attach(self) }
         if startDevice, let settings { MIDIManager.shared.attach(engine: self, store: settings) }
     }
     deinit {
@@ -357,6 +369,7 @@ public final class VUMeterState: ObservableObject {
                 MainActor.assumeIsolated {
                     guard let self, self.sourceNode != nil else { return }
                     self.refreshPresentationLatency()
+                    AudioOutputState.shared.refresh()
                     let format = self.engine.outputNode.outputFormat(forBus: 0)
                     guard !self.engine.isRunning || format.sampleRate != self.sampleRate else { return }
                     do { try self.reconfigure(sampleRate: format.sampleRate) }
@@ -529,6 +542,7 @@ public final class VUMeterState: ObservableObject {
     }
     func pollTelemetry() {
         synchronizeAudioUnitParameters()
+        synchronizeAutomation()
         midiRecording.synchronize()
         controller.flushPending()
         guard let t = kernel.telemetry else { return }
@@ -576,11 +590,12 @@ public final class VUMeterState: ObservableObject {
     }
     public func stopPlayback() {
         midiRecording.finishAll()
+        try? automationState.session.disarmAll()
         controller.stop();onLiveReset?();clock.isPlaying=false;clock.stepIndex=0;clock.songBar=1;playbackTimeline.reset()
         for indicator in playbackIndicators { indicator.update(position:.init(step:0,pattern:0),playing:false) }
     }
     public func togglePlayback() { if clock.isPlaying { stopPlayback() } else { startPlayback() } }
-    public func rewind() { midiRecording.finishAll(); onLiveReset?(); controller.rewind(); clock.stepIndex = 0; clock.songBar = 1 }
+    public func rewind() { try? automationState.session.disarmAll(); midiRecording.finishAll(); onLiveReset?(); controller.rewind(); clock.stepIndex = 0; clock.songBar = 1 }
     public func previewNote(unit: Int, midiNote: Int, accent: Bool = false) {
         guard preparationError == nil else { return }
         controller.preview(unit: unit == 1 ? .tb303One : .tb303Two, midiNote: midiNote, accent: accent)
@@ -619,9 +634,12 @@ public final class VUMeterState: ObservableObject {
         try replacement.prepare(configuration: .init(sampleRate: rate, maxFrames: 1024), samples: samples)
         install(replacement: replacement, samples: samples, rate: rate)
     }
-    private func install(replacement: RenderKernel, samples: PreparedSampleLibrary, rate: Double) {
-        let hadDevice = sourceNode != nil
+    private func install(replacement: RenderKernel, samples: PreparedSampleLibrary, rate: Double, restartDevice: Bool? = nil) {
+        let hadDevice = restartDevice ?? (sourceNode != nil)
         shutdown()
+        do { try automationState.session.replaceRuntime(replacement.automationRuntime) }
+        catch { recordingError = error.localizedDescription }
+        automationState.synchronize()
         kernel = replacement; sampleLibrary = samples; sampleRate = rate
         outputSampleRate = rate
         controller = EngineController(mailbox: replacement.mailbox)
@@ -635,6 +653,28 @@ public final class VUMeterState: ObservableObject {
         if pollingEnabled { startMeterPolling() }
         if hadDevice { setupAudioPipeline() }
     }
+    var currentAudioOutputID: AudioDeviceID? { AudioOutputDevices.currentID(engine.outputNode.audioUnit) }
+    func selectAudioOutput(_ device: AudioOutputDevice) throws {
+        guard audioUnitHost == nil, let samples = sampleLibrary else { throw RenderPreparationError.samplesNotPrepared }
+        if currentAudioOutputID == device.id { return }
+        // Allocate/decode before closing the running callback. Device APIs stay on MainActor.
+        let replacement = RenderKernel(backend: soundEngineBackend)
+        try replacement.prepare(configuration: .init(sampleRate: device.sampleRate, maxFrames: 1024), samples: samples)
+        let oldDevice = currentAudioOutputID
+        let hadDevice = sourceNode != nil
+        shutdown()
+        do {
+            try AudioOutputDevices.select(device.id, unit: engine.outputNode.audioUnit)
+            install(replacement: replacement, samples: samples, rate: device.sampleRate, restartDevice: hadDevice)
+        } catch {
+            if let oldDevice { try? AudioOutputDevices.select(oldDevice, unit: engine.outputNode.audioUnit) }
+            adapter = AudioBufferAdapter(kernel: kernel, maximumFrames: 1024)
+            rt_callback_open(kernel.mailbox.handle)
+            if pollingEnabled { startMeterPolling() }
+            if hadDevice { setupAudioPipeline() }
+            throw error
+        }
+    }
     public func shutdown() {
         stopPlayback(); meterTimer?.invalidate(); meterTimer = nil
         adapter?.close(); engine.stop(); adapter?.waitForCallbacks()
@@ -642,6 +682,8 @@ public final class VUMeterState: ObservableObject {
         adapter = nil
     }
     public func loadRBSSong(_ song: RBSSong) {
+        try? automationState.session.load(nil)
+        automationState.synchronize()
         restoreMixer(nil)
         songState.load(SongArrangement())
         soloState.reset()

@@ -127,6 +127,8 @@ RTAUControls *rt_au_controls_create(void);
 void rt_au_controls_destroy(RTAUControls *);
 void rt_au_store(RTAUControls *, uint32_t index, float value, bool dirty);
 float rt_au_load(const RTAUControls *, uint32_t index);
+/* Render feedback: one CAS; never replaces a pending producer control. mixerIndex -1 for scalar, 0...11 amounts, 12 mode. */
+bool rt_au_feedback(RTAUControls *, uint32_t index, float value, int32_t mixerIndex);
 bool rt_au_take(RTAUControls *, uint32_t index, float *value);
 void rt_au_route_store(RTAUControls *, uint32_t route);
 uint32_t rt_au_route_load(const RTAUControls *);

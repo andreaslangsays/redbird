@@ -5,8 +5,10 @@ import RealtimeSupport
 /// Each instance owns its renderer, controls, samples, and serialized song.
 @objc(RedbirdRackAudioUnit) public final class RackAudioUnit: AUAudioUnit {
     public static let componentDescription = AudioComponentDescription(componentType: kAudioUnitType_MusicDevice, componentSubType: 0x72623338, componentManufacturer: 0x52427264, componentFlags: 0, componentFlagsMask: 0)
-    let renderer = AudioUnitRenderer()
+    let renderer: AudioUnitRenderer
+    public let automationSession: AutomationHostSession
     public var kernel: RenderKernel { renderer.kernel }
+    public var automationRuntime: AutomationRuntime { kernel.automationRuntime }
     public var sampleURLs: [Int: URL] = [:]
     public private(set) var stateError: String?
     private static let busNames: [String] = [
@@ -41,6 +43,9 @@ import RealtimeSupport
         set { let old = rt_au_route_load(renderer.controls); rt_au_route_store(renderer.controls, (old & 3) | UInt32(max(0,min(16,newValue))) << 8) }
     }
     public override init(componentDescription: AudioComponentDescription, options: AudioComponentInstantiationOptions = []) throws {
+        let renderer = AudioUnitRenderer()
+        self.renderer = renderer
+        automationSession = AutomationHostSession(runtime: renderer.kernel.automationRuntime)
         song = Self.emptySong()
         try super.init(componentDescription: componentDescription, options: options)
         maximumFramesToRender = 512
@@ -130,6 +135,7 @@ import RealtimeSupport
         guard mainBus.format.channelCount == 2, !mainBus.format.isInterleaved, mainBus.format.commonFormat == .pcmFormatFloat32, maximumFramesToRender <= 4096 else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(kAudioUnitErr_FormatNotSupported)) }
         let mixer = capturedMixerConfiguration()
         renderer.close()
+        try automationSession.replaceRuntime(automationRuntime)
         renderer.resetMixerReader()
         renderer.publishMixer(mixer)
         let samples = try prepareSamples(urls: resolvedSampleURLs(for: song))
@@ -147,6 +153,8 @@ import RealtimeSupport
     public override func deallocateRenderResources() {
         hostLock.lock(); defer { hostLock.unlock() }
         renderer.close(); renderer.resetNotes(); _ = kernel.mailbox.requestStop()
+        do { try automationSession.replaceRuntime(automationRuntime) }
+        catch { stateError = error.localizedDescription }
         super.deallocateRenderResources()
     }
     public override var internalRenderBlock: AUInternalRenderBlock {
@@ -178,6 +186,7 @@ import RealtimeSupport
             if current.mixerConfiguration != nil { current.version = max(5, current.version) }
             if current.arrangement != nil { current.version = max(6, current.version) }
             current.synthPatches = patches
+            current = capturingAutomation(in: current)
             song = current
             var result = super.fullState ?? [:]
             result["rackSong"] = try? RackDocumentCodec.encode(current)
@@ -226,12 +235,21 @@ import RealtimeSupport
         return kernel.mailbox.publishPatternSnapshot(&rack) != nil
     }
     public func currentSong() -> RackSongDocument {
-        hostLock.lock(); defer { hostLock.unlock() }; return song
+        hostLock.lock(); defer { hostLock.unlock() }
+        return capturingAutomation(in: song)
+    }
+    private func capturingAutomation(in document: RackSongDocument) -> RackSongDocument {
+        var result = document
+        do { result.automation = try automationSession.snapshotForSaving() }
+        catch { stateError = error.localizedDescription; result.automation = automationSession.synchronize().document }
+        if result.automation != nil { result.version = max(7, result.version) }
+        return result
     }
     public func replaceSamples(_ samples: PreparedSampleLibrary) throws {
         hostLock.lock(); defer { hostLock.unlock() }
         let mixer = capturedMixerConfiguration()
         renderer.close()
+        try automationSession.replaceRuntime(automationRuntime)
         renderer.resetMixerReader()
         renderer.publishMixer(mixer)
         defer { if renderResourcesAllocated { rt_callback_open(kernel.mailbox.handle) } }
@@ -252,6 +270,7 @@ import RealtimeSupport
         hostLock.lock(); defer { hostLock.unlock() }
         let kitMatch = document.drumKitIDs == song.drumKitIDs
         if renderResourcesAllocated && preparedSamples != nil && kitMatch {
+            try automationSession.load(document.automation)
             setSoloMask(0)
             song = document
             try? publish(document)
@@ -264,6 +283,7 @@ import RealtimeSupport
         let mainFormat = outputBussesArray[0].format
         try kernel.prepare(configuration: .init(sampleRate: mainFormat.sampleRate, maxFrames: Int(maximumFramesToRender)), samples: samples)
         preparedSamples = samples; song = document
+        try automationSession.load(document.automation)
         setSoloMask(0)
         renderer.hostPlaying = false; renderer.expectedSampleTime = nil
         renderer.resetNotes(); _ = kernel.mailbox.requestStop()

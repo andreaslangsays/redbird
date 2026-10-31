@@ -34,6 +34,8 @@ final class CxxDirectAdapter {
     private var songDiscontinuity = true
     private var songNaturalWrap = false
     private var appliedEngine1: SynthEngineKind = .tb303, appliedEngine2: SynthEngineKind = .tb303
+    var automationStopsAtSongEnd = false
+    private var songDurationBeats: Double = 0
     var songModeEnabled: Bool { redbird_song_enabled(songTimeline) }
     var songPositionBeat: Double { redbird_song_position(songTimeline) }
     var songReachedEnd: Bool { songModeEnabled && redbird_song_ended(songTimeline) }
@@ -86,6 +88,7 @@ final class CxxDirectAdapter {
             throw RenderPreparationError.engineInitializationFailed
         }
         self.engine = native
+        _ = Self.legacyMixerRoutes.count
         self.flam = .allocate(capacity: 12)
         self.flam.initialize(repeating: CxxPendingFlam(), count: 12)
         self.leftBusPointers = .allocate(capacity: 13)
@@ -138,7 +141,23 @@ final class CxxDirectAdapter {
         }
         redbird_engine_set_parameter(engine,0x7400,command.value>0.5 ? 1:0)
     }
+    private static let legacyMixerRoutes: [ParameterID] = [.s1DistOn,.s1PcfOn,.s1CompOn,.s2DistOn,.s2PcfOn,.s2CompOn,.d8DistOn,.d8PcfOn,.d8CompOn,.d9DistOn,.d9PcfOn,.d9CompOn]
+    func parameterValue(_ id: ParameterID) -> Float {
+        if id == .s1Engine || id == .s2Engine { return Float(activeEngine(unit:id == .s1Engine ? 0:1).rawValue) }
+        if let location=id.mixerLocation, !channelMixerEnabled, let parameter=Self.legacyMixerRoutes[location.unit*3+location.effect.rawValue].nativeParameter { return redbird_engine_get_parameter(engine,UInt32(parameter.rawValue)) }
+        if let address=id.globalSoundAddress ?? id.synthAddress ?? id.nativeParameter.map({UInt32($0.rawValue)}) { return redbird_engine_get_parameter(engine,address) }
+        return 0
+    }
+    private func seedChannelMixer() {
+        for index in 0..<12 {
+            let route=Self.legacyMixerRoutes[index]
+            let value=route.nativeParameter.map { redbird_engine_get_parameter(engine,UInt32($0.rawValue)) } ?? 0
+            redbird_engine_set_parameter(engine,UInt32(0x7410+(index/3)*16+index%3),value)
+        }
+        redbird_engine_set_parameter(engine,0x7400,1)
+    }
     func setParameter(_ id: ParameterID, value: Float) {
+        if (id.mixerLocation != nil || (id == .mixerEnabled && value > 0.5)) && !channelMixerEnabled { seedChannelMixer() }
         if let address = id.globalSoundAddress { redbird_engine_set_parameter(engine, address, value); return }
         if id == .s1Engine || id == .s2Engine {
             guard value.isFinite else { return }
@@ -524,6 +543,7 @@ final class CxxDirectAdapter {
 
     func setSongRack(rack: UnsafePointer<RTRackSnapshot>) {
         let song = rack.pointee.song
+        songDurationBeats = song.durationBeats
         guard songRevision != song.revision else { return }
         let wasEnabled = songModeEnabled
         redbird_song_clear_blocks(songTimeline)
@@ -747,7 +767,8 @@ final class CxxDirectAdapter {
             }
             if running && !reachedLimit {
                 if recordingArmed || recordingFrames > 0 { recordingFrames = min(limitFrames, recordingFrames + 1) }
-                redbird_song_advance(songTimeline, beatsPerSample)
+                if automationStopsAtSongEnd && now+beatsPerSample >= songDurationBeats - tolerance { redbird_song_seek(songTimeline,songDurationBeats) }
+                else { redbird_song_advance(songTimeline, beatsPerSample) }
                 if songPositionBeat < now { songDiscontinuity = true; songNaturalWrap = true }
             }
         }

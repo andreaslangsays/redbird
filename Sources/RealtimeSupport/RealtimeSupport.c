@@ -317,6 +317,16 @@ void rt_au_store(RTAUControls *p,uint32_t i,float v,bool dirty) {
     if(i>=256) return; uint32_t bits; memcpy(&bits,&v,4);
     atomic_store_explicit(&p->values[i],(uint64_t)bits | (dirty ? (1ULL<<32) : 0),memory_order_seq_cst);
 }
+bool rt_au_feedback(RTAUControls *p,uint32_t index,float value,int32_t mixerIndex) {
+    if(index>=256 || mixerIndex < -1 || mixerIndex>12) return false;
+    uint64_t previous=atomic_load_explicit(&p->values[index],memory_order_seq_cst);
+    if(previous&(1ULL<<32)) return false;
+    if(mixerIndex>=0 && (atomic_load_explicit(&p->mixerAutomation,memory_order_seq_cst)&(1u<<mixerIndex))) return false;
+    uint32_t bits;memcpy(&bits,&value,4);
+    if(!atomic_compare_exchange_strong_explicit(&p->values[index],&previous,(uint64_t)bits,memory_order_seq_cst,memory_order_seq_cst)) return false;
+    if(mixerIndex>=0 && mixerIndex<12) atomic_fetch_and_explicit(&p->mixerDerivedState[mixerIndex],~1ULL,memory_order_seq_cst);
+    return true;
+}
 float rt_au_load(const RTAUControls *p,uint32_t i) {
     if(i>=256) return 0; uint32_t bits=(uint32_t)atomic_load_explicit(&p->values[i],memory_order_seq_cst);
     float v; memcpy(&v,&bits,4); return v;

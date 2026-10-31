@@ -7,6 +7,9 @@ import RedbirdReferenceDSP
 /// render is single-consumer. Nothing in this type observes SwiftUI or Combine.
 public final class RenderKernel {
     public let mailbox = EngineMailbox()
+    public let automationRuntime = AutomationRuntime()
+    // HOST binds/clears while the callback gate is closed. The renderer owns this pointer.
+    var automationFeedbackControls: OpaquePointer?
     public let backend: SoundEngineBackend
     private var blockHostTime: UInt64=0, blockStartClock: UInt64=0, lastTickClock: UInt64=0
     private var hasTriggered=false, previousWasPlaying=false
@@ -50,6 +53,9 @@ public final class RenderKernel {
     private var soloMask: UInt32 = 0
     public init(backend: SoundEngineBackend = .legacy) {
         self.backend = backend
+        _ = ParameterID.mixerMixIDs.count
+        _ = ParameterID.compressorRouteIDs.count
+        _ = ParameterID.customPCFIDs.count
         guard let createdRack = rt_rack_create() else { preconditionFailure("Could not allocate render rack") }
         rack = createdRack
         delayBufferL = .allocate(capacity: delayBufferSize); delayBufferL.initialize(repeating: 0, count: delayBufferSize)
@@ -75,6 +81,7 @@ public final class RenderKernel {
             replacement.setScopeEnabled(unit: 0, enabled: scopeEnabled.0)
             replacement.setScopeEnabled(unit: 1, enabled: scopeEnabled.1)
             cxxAdapter = replacement
+            for id in ParameterID.allCases { automationRuntime.change(id,replacement.parameterValue(id),source:.restore) }
             sampleRate = configuration.sampleRate; maximumFrames = configuration.maxFrames
             minimumBPM = configuration.minimumBPM; maximumBPM = configuration.maximumBPM
             bpm = max(minimumBPM, min(maximumBPM, bpm)); samplesPerStepBase = sampleRate * 60 / (bpm * 4)
@@ -145,6 +152,7 @@ public final class RenderKernel {
         return EngineTelemetry(value)
     }
     private func stopVoices() {
+        automationRuntime.finish(.stop)
         alternative?.stop(); cxxAdapter?.stop(); patternPlayback.reset();hasTriggered=false;previousWasPlaying=false
         isPlaying = false; internalStepIndex = 0; lastStep = 0; stepSampleCounter = 0
         isNoteGated1 = false; isNoteGated2 = false; previewRemaining1 = 0; previewRemaining2 = 0
@@ -154,7 +162,9 @@ public final class RenderKernel {
     private func consumeCommands() {
         let handle = mailbox.handle
         let current = rt_generation(handle)
+        // Reconcile an outgoing Stop before adopting a newly armed document configuration.
         if generation != current { stopVoices(); generation = current }
+        automationRuntime.begin(beat: cxxAdapter?.songPositionBeat ?? 0, playing: isPlaying && songModeEnabled)
         // A selected pattern published with an audition must be adopted before
         // consuming that note, so the very first sample uses its selected engine.
         var token: UInt64 = 0
@@ -171,8 +181,8 @@ public final class RenderKernel {
             guard rt_pop(handle, &command) else { break }
             switch command.kind {
             case 1:
-                guard let id = ParameterID(rawValue: command.parameter), let v = id.validated(command.value) else { errorCount &+= 1; continue }
-                apply(id, v)
+                guard let id = ParameterID(rawValue: command.parameter), let v = id.automationValidated(command.value) ?? id.validated(command.value) else { errorCount &+= 1; continue }
+                apply(id, v, source: ParameterChangeSource(rawValue:command.reserved) ?? .manual)
                 acceptedRevision = max(acceptedRevision, command.revision)
             case 11:
                 setSoloMask(UInt32(truncatingIfNeeded: command.integer))
@@ -191,7 +201,7 @@ public final class RenderKernel {
     public func applyHostEvent(_ command: RenderCommand) {
         consumeCommands()
         if command.storage.kind == 1 {
-            if let id = ParameterID(rawValue: command.storage.parameter), let value = id.validated(command.storage.value) { apply(id, value) }
+            if let id = ParameterID(rawValue: command.storage.parameter), let value = id.automationValidated(command.storage.value) ?? id.validated(command.storage.value) { apply(id, value, source: ParameterChangeSource(rawValue:command.storage.reserved) ?? .manual) }
         } else { consumeTransport(command.storage, currentGeneration: mailbox.transportGeneration) }
     }
     func consumeTransport(_ command: RTCommand, currentGeneration: UInt64) {
@@ -199,10 +209,27 @@ public final class RenderKernel {
         if generation != currentGeneration { stopVoices(); generation = currentGeneration }
         if !isPlaying { cxxAdapter?.syncStoppedSynthEngines(rack: UnsafePointer(rack)) }
         switch command.kind {
-        case 12: cxxAdapter?.configureMixer(command)
+        case 12:
+            let source = ParameterChangeSource(rawValue:command.reserved) ?? .manual
+            withUnsafeBytes(of:command.mixer) { bytes in
+                let values=bytes.bindMemory(to:Float.self)
+                if command.value > 0.5 {
+                    for id in ParameterID.mixerMixIDs {
+                        guard let location=id.mixerLocation else { continue }
+                        let value=values[location.unit*3+location.effect.rawValue]
+                        guard value.isFinite else { continue }
+                        if let adapter=cxxAdapter { automationRuntime.change(id,adapter.parameterValue(id),source:.playback) }
+                        automationRuntime.change(id,max(0,min(1,value)),source:source)
+                    }
+                }
+            }
+            if let adapter=cxxAdapter { automationRuntime.change(.mixerEnabled,adapter.channelMixerEnabled ? 1:0,source:.playback) }
+            automationRuntime.change(.mixerEnabled,command.value > 0.5 ? 1:0,source:source)
+            cxxAdapter?.configureMixer(command)
+            refreshAutomationMixerValues()
         case 13:
             let beat = Double(bitPattern: command.integer)
-            if beat.isFinite && beat >= 0 { cxxAdapter?.seekSong(to: beat) }
+            if beat.isFinite && beat >= 0 { automationRuntime.finish(.discontinuity); cxxAdapter?.seekSong(to: beat); automationRuntime.begin(beat: cxxAdapter?.songPositionBeat ?? 0, playing:isPlaying && songModeEnabled) }
         case 11:
             setSoloMask(UInt32(truncatingIfNeeded: command.integer))
         case 10:
@@ -211,9 +238,10 @@ public final class RenderKernel {
         case 2:
             guard command.generation == currentGeneration else { return }
             isPlaying = true; internalStepIndex = 0; stepSampleCounter = samplesPerStepBase
-            alternative?.start(); cxxAdapter?.start(); patternPlayback.reset();hasTriggered=false;previousWasPlaying=false
+            alternative?.start(); cxxAdapter?.start(); automationRuntime.begin(beat: cxxAdapter?.songPositionBeat ?? 0, playing:isPlaying && songModeEnabled); patternPlayback.reset();hasTriggered=false;previousWasPlaying=false
         case 3:
             guard command.generation == currentGeneration else { return }
+            automationRuntime.finish(.discontinuity)
             internalStepIndex = 0; lastStep = 0; stepSampleCounter = 0
             alternative?.rewind(); cxxAdapter?.rewind(); patternPlayback.reset();hasTriggered=false;previousWasPlaying=false
             if !isPlaying { cxxAdapter?.syncStoppedSynthEngines(rack: UnsafePointer(rack)) }
@@ -254,18 +282,56 @@ public final class RenderKernel {
         }
     }
 
-    private func apply(_ id: ParameterID, _ value: Float) {
+    private func apply(_ id: ParameterID, _ value: Float, source: ParameterChangeSource = .playback) {
+        if source == .manual, let cxxAdapter {
+            let previous: Float
+            switch id { case .s1IsMixOn: previous = storedMixMask & 1 == 0 ? 0:1
+            case .s2IsMixOn: previous = storedMixMask & 2 == 0 ? 0:1
+            case .d8IsMixOn: previous = storedMixMask & 4 == 0 ? 0:1
+            case .d9IsMixOn: previous = storedMixMask & 8 == 0 ? 0:1
+            default: previous=cxxAdapter.parameterValue(id) }
+            automationRuntime.change(id,previous,source:.playback)
+        }
+        automationRuntime.change(id,value,source:source)
         let bit: UInt32
         switch id {
         case .s1IsMixOn: bit = 1
         case .s2IsMixOn: bit = 2
         case .d8IsMixOn: bit = 4
         case .d9IsMixOn: bit = 8
-        default: applyParameter(id, value); return
+        default:
+            applyParameter(id,value)
+            if id.mixerLocation != nil || id == .mixerEnabled || id.isExclusiveRoute || id == .s1PcfOn || id == .s2PcfOn || id == .d8PcfOn || id == .d9PcfOn || id == .s1DistOn || id == .s2DistOn || id == .d8DistOn || id == .d9DistOn { refreshAutomationMixerValues() }
+            feedbackAutomationValue(id,value)
+            return
         }
         if value != 0 { storedMixMask |= bit } else { storedMixMask &= ~bit }
         let effectiveValue = soloMask == 0 ? value : (soloMask & bit != 0 ? Float(1) : 0)
         applyParameter(id, effectiveValue)
+        feedbackAutomationValue(id,value)
+    }
+
+    private func feedbackAutomationValue(_ id: ParameterID, _ value: Float) {
+        guard id.automationOwner != nil, let controls=automationFeedbackControls else { return }
+        let index: Int32
+        if let location=id.mixerLocation { index=Int32(location.unit*3+location.effect.rawValue) }
+        else { index = id == .mixerEnabled ? 12 : -1 }
+        _ = rt_au_feedback(controls,id.rawValue,value,index)
+    }
+
+    private func refreshAutomationMixerValues() {
+        guard let adapter=cxxAdapter else { return }
+        let enabled: Float=adapter.channelMixerEnabled ? 1:0
+        automationRuntime.change(.mixerEnabled,enabled,source:.playback)
+        feedbackAutomationValue(.mixerEnabled,enabled)
+        for id in ParameterID.mixerMixIDs {
+            let value=adapter.parameterValue(id)
+            automationRuntime.change(id,value,source:.playback);feedbackAutomationValue(id,value)
+        }
+        for id in ParameterID.compressorRouteIDs {
+            let value=adapter.parameterValue(id)
+            automationRuntime.change(id,value,source:.playback);feedbackAutomationValue(id,value)
+        }
     }
 
     private func applyParameter(_ id: ParameterID, _ v: Float) {
@@ -426,8 +492,7 @@ public final class RenderKernel {
         blockStartClock = sampleClock; blockHostTime = hostTime
         consumeCommands()
         if let cxxAdapter {
-            let peak = cxxAdapter.renderMultiBus(frameCount: frameCount, leftBusses: leftBusses, rightBusses: rightBusses, baseOffset: baseOffset, activeSubBusMask: activeSubBusMask, rack: UnsafePointer(rack), playing: isPlaying, bpm: bpm, shuffle: shuffle)
-            if let offset = cxxAdapter.lastTickOffset { lastTickClock = sampleClock + UInt64(offset) }
+            let peak = renderAutomated(frameCount:frameCount,adapter:cxxAdapter) { offset,count in cxxAdapter.renderMultiBus(frameCount: count, leftBusses: leftBusses, rightBusses: rightBusses, baseOffset: baseOffset+offset, activeSubBusMask: activeSubBusMask, rack: UnsafePointer(rack), playing: isPlaying, bpm: bpm, shuffle: shuffle) }
             if cxxAdapter.songReachedEnd { isPlaying = false }
             hasTriggered = cxxAdapter.hasTriggered; previousWasPlaying = cxxAdapter.previousWasPlaying
             lastStep = cxxAdapter.lastStep; sampleClock &+= UInt64(frameCount)
@@ -458,8 +523,7 @@ public final class RenderKernel {
             return
         }
         if let cxxAdapter {
-            let peak=cxxAdapter.render(frameCount:frameCount,left:left,right:right,rack:UnsafePointer(rack),playing:isPlaying,bpm:bpm,shuffle:shuffle)
-            if let offset=cxxAdapter.lastTickOffset { lastTickClock=sampleClock+UInt64(offset) }
+            let peak=renderAutomated(frameCount:frameCount,adapter:cxxAdapter) { offset,count in cxxAdapter.render(frameCount:count,left:left.advanced(by:offset),right:right.advanced(by:offset),rack:UnsafePointer(rack),playing:isPlaying,bpm:bpm,shuffle:shuffle) }
             hasTriggered=cxxAdapter.hasTriggered;previousWasPlaying=cxxAdapter.previousWasPlaying
             lastStep=cxxAdapter.lastStep;sampleClock &+= UInt64(frameCount)
             publishTelemetry(peakL:peak.0,peakR:peak.1)
@@ -682,6 +746,29 @@ public final class RenderKernel {
         }
         
         publishTelemetry(peakL:localPeakL,peakR:localPeakR)
+    }
+    /// Shared mono/multibus scheduler. Each due lane is binary-seeked and coalesced
+    /// before the sample that hears it; native DSP receives contiguous spans.
+    private func renderAutomated(frameCount: Int, adapter: CxxDirectAdapter, span: (Int,Int)->(Float,Float)) -> (Float,Float) {
+        var offset=0;var peakL:Float=0;var peakR:Float=0
+        while offset<frameCount {
+            let beat=adapter.songPositionBeat
+            automationRuntime.begin(beat:beat,playing:isPlaying && adapter.songModeEnabled)
+            adapter.automationStopsAtSongEnd = automationRuntime.armedMask != 0
+            automationRuntime.applyDue(beat:beat) { id,value in self.apply(id,value,source:.playback) }
+            var count=frameCount-offset
+            if isPlaying && adapter.songModeEnabled {
+                let delta=bpm/(60*sampleRate)
+                count=automationRuntime.framesToNext(beat:beat,beatsPerSample:delta,maximum:count)
+                count=min(count,max(1,Int(ceil((rack.pointee.song.durationBeats-beat)/delta-0.000001))))
+            }
+            let peak=span(offset,count);peakL=max(peakL,peak.0);peakR=max(peakR,peak.1)
+            if let tick=adapter.lastTickOffset { lastTickClock=sampleClock+UInt64(offset+tick) }
+            offset+=count
+            if adapter.songReachedEnd && isPlaying { automationRuntime.begin(beat:adapter.songPositionBeat,playing:true);automationRuntime.finish(.songEnd);isPlaying=false }
+            automationRuntime.complete(beat:adapter.songPositionBeat,playing:isPlaying && adapter.songModeEnabled)
+        }
+        return (peakL,peakR)
     }
     private func publishTelemetry(peakL:Float,peakR:Float) {
         var t = RTTelemetry()

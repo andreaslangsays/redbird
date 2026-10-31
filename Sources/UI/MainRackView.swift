@@ -71,6 +71,7 @@ import AppKit
         VStack(spacing: 0) {
             RackReferenceHeader(engine: audioEngine, zoomMode: $zoomMode).zIndex(10)
             SongArrangementPanel(engine: audioEngine)
+            SongAutomationPanel(state: audioEngine.automationState)
             RackMixerPanel(engine:audioEngine)
             HStack(alignment: .top, spacing: 6) {
                 VStack(spacing: 4) {

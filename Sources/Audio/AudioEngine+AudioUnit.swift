@@ -102,6 +102,7 @@ extension AudioEngine {
         guard let au = audioUnitHost else { return }
         suppressAUParameterFeedback = true
         defer { suppressAUParameterFeedback = false }
+        controller.withParameterSource(.playback) {
         if au.parameterValue(.mixerEnabled)<0.5 { restoreMixer(nil) }
         else {
             var mixer=MixerConfiguration()
@@ -122,6 +123,7 @@ extension AudioEngine {
             patch.attack = au.parameterValue(ids[i][1]); patch.release = au.parameterValue(ids[i][2]); patch.sustain = au.parameterValue(ids[i][3])
             patch.shape = au.parameterValue(ids[i][4]); patch.spread = au.parameterValue(ids[i][5]); patch.motion = au.parameterValue(ids[i][6])
             if patch != state.synthPatch { state.synthPatch = patch }
+        }
         }
     }
 }
@@ -172,7 +174,7 @@ extension AudioEngine {
         VStack(spacing: 0) {
             // AU Control bar
             HStack(spacing: 12) {
-                Text("AUv3 · v1.2.2").font(.system(size: 10, weight: .bold, design: .monospaced))
+                Text("AUv3 · v1.3.0").font(.system(size: 10, weight: .bold, design: .monospaced))
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(RackDesign.cyan.opacity(0.2))
                     .foregroundColor(RackDesign.cyan)
@@ -199,6 +201,7 @@ extension AudioEngine {
             
             RackReferenceHeader(engine: engine, zoomMode: $zoomMode).zIndex(10)
             SongArrangementPanel(engine: engine)
+            SongAutomationPanel(state: engine.automationState)
             RackMixerPanel(engine:engine)
             
             HStack(alignment: .top, spacing: 6) {

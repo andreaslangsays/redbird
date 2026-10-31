@@ -5,6 +5,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "RedbirdSongTimeline.h"
+#include "RedbirdAutomation.h"
+
 
 #ifdef __cplusplus
 extern "C" {

@@ -57,8 +57,10 @@ final class AudioUnitRenderer {
         _ = ParameterID.mixerMixIDs.count
         _ = ParameterID.compressorRouteIDs.count
         rt_callback_close(kernel.mailbox.handle)
+        kernel.automationFeedbackControls=controls
     }
     deinit {
+        kernel.automationFeedbackControls=nil
         rt_au_controls_destroy(controls)
         left.deallocate(); right.deallocate()
         for p in busLeft { p.deallocate() }
@@ -164,8 +166,14 @@ final class AudioUnitRenderer {
         let pending = rt_au_mixer_take_automation(controls)
         guard pending != 0 else { return }
         command = renderedMixer
+        // Native Song automation may have changed these targets since the last AU event.
+        command.storage.value=rt_au_load(controls,ParameterID.mixerEnabled.rawValue)
+        withUnsafeMutableBytes(of:&command.storage.mixer) { bytes in
+            let values=bytes.bindMemory(to:Float.self)
+            for index in 0..<12 { values[index]=controlValue(ParameterID.mixerMixIDs[index]) }
+        }
         let requestedMode = rt_au_load(controls, ParameterID.mixerEnabled.rawValue)
-        let upgrading = command.storage.value < 0.5 && (pending & 0x0fff != 0 || (pending & (1 << 12) != 0 && requestedMode >= 0.5))
+        let upgrading = pending & (1 << 16) != 0 || (command.storage.value < 0.5 && (pending & 0x0fff != 0 || (pending & (1 << 12) != 0 && requestedMode >= 0.5)))
         if pending & (1 << 12) != 0 { command.storage.value = requestedMode }
         else if pending & 0x0fff != 0 { command.storage.value = 1 }
         withUnsafeMutableBytes(of: &command.storage.mixer) { bytes in

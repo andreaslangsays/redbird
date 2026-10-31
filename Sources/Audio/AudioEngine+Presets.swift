@@ -53,6 +53,10 @@ import RedbirdCore
             throw RackDocumentError.invalid("Drum-Kit-Pakete sind vorbereitet. Der Sample-Import/Editor folgt im nächsten Schritt.")
         }
         if document.kind == .rack || (unit ?? 0) >= 2 { try restoreBuiltinKits(kitIDs, unit: document.kind == .rack ? nil : unit) }
+        // AU host controls have their own dirty queue. Finish the take before a preset
+        // recall so the imported control batch cannot be mistaken for live gestures.
+        if audioUnitHost != nil { try automationState.session.disarmAll(); automationState.synchronize() }
+        controller.withParameterSource(.restore) {
         if document.kind == .rack { restoreMixer(document.rack?.mixerConfiguration) }
         let synthUnits = document.kind == .rack ? [0, 1] : (unit.map { $0 < 2 ? [$0] : [] } ?? [])
         withSynthControlRestore(units: synthUnits) {
@@ -69,6 +73,7 @@ import RedbirdCore
             for binding in parameterBindings() {
                 if let value = values[UInt32(binding.id.nativeParameter!.rawValue)] { binding.write(value) }
             }
+        }
         }
     }
     private func checkCompatible(_ preset: InstrumentSoundPreset, unit: Int) throws {

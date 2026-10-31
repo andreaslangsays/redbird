@@ -152,6 +152,12 @@ extension AudioEngine {
         if document.mixerConfiguration != nil { document.version=max(document.version,5) }
         document.arrangement = persistedSongArrangement
         if document.arrangement != nil { document.version = max(document.version, 6) }
+        do { document.automation = try automationState.session.snapshotForSaving() }
+        catch {
+            document.automation = automationState.session.synchronize().document
+            recordingError = error.localizedDescription
+        }
+        if document.automation != nil { document.version = max(document.version, 7) }
         return document
     }
     func restoreSong(_ document: RackSongDocument, preservingHostTransport: Bool = false) throws {
@@ -159,6 +165,10 @@ extension AudioEngine {
         if document.pcfConfiguration?.mode == .custom && soundEngineBackend != .cxxDirect { throw RackDocumentError.invalid("Custom-PCF benötigt die native Engine.") }
         if preservingHostTransport { loadedModIDs = document.drumKitIDs ?? [nil, nil] }
         else { try restoreBuiltinKits(document.drumKitIDs ?? [nil, nil]) }
+        if !preservingHostTransport { try automationState.session.load(document.automation) }
+        automationState.synchronize()
+        let oldSource: ParameterChangeSource = preservingHostTransport ? .playback : .restore
+        controller.withParameterSource(oldSource) {
         soloState.reset()
         let bindings = parameterBindings()
         let values = Dictionary(uniqueKeysWithValues: document.parameters.map { ($0.address, $0.value) })
@@ -181,6 +191,7 @@ extension AudioEngine {
         fxState.pcfConfiguration = document.pcfConfiguration ?? PCFConfiguration()
         documentTitle = document.title
         if !preservingHostTransport { publishPatterns() }
+        }
     }
     func patternDocument(unit: Int) -> RackPatternDocument {
         switch unit {
