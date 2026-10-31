@@ -56,18 +56,39 @@ bei getrennter Internetverbindung. Kein Upload von Songs oder Nutzungsdaten.
   Die feste Reihenfolge ist DIST → PCF → DELAY → COMP. Die Pegelanzeigen zeigen
   denselben zusammengefassten Ausgangspegel auf zwei Balken.
 
-## Pattern- und Song-Modus
+## Pattern- und 4-Spur-Song-Modus (Zeitstrahl)
 
 Im **PATTERN**-Modus läuft auf jedem Instrument das dort ausgewählte Pattern
-als Schleife. Im **SONG**-Modus läuft eine gemeinsame Folge aus Patternnummern:
-Ein Slot mit P2 / ×4 spielt Pattern 2 auf allen vier Instrumenten vier Takte
-lang. Die gesamte Folge wird wiederholt; maximal 64 Slots, je 1–8 Wiederholungen.
-Der gerade laufende Slot und die gespielten Steps leuchten auf.
+als Schleife. Im **SONG**-Modus stehen sowohl die kompakte Slot-Kette als auch
+der **visuelle 4-Spur-Zeitstrahl** (`SYNTH 1`, `SYNTH 2`, `808`, `909`) zur
+Verfügung:
 
-Im laufenden Song zeigt der Editor das tatsächlich gespielte Pattern.
-Pattern-Taster bestimmen weiterhin das Pattern für den Pattern-Modus.
-Moduswechsel startet die Wiedergabe am Anfang. Änderungen werden spätestens
-beim nächsten noch nicht geplanten Step hörbar (bis zu ca. 100 ms Vorlauf).
+- **Freien Takt antippen/anklicken:** setzt das gewählte Quell-Pattern der Spur
+  direkt an dieser Taktposition ein.
+- **Pattern-Block auswählen:** öffnet die Inspector-Leiste zum Ändern des
+  Patterns (`P1–P8`), Verschieben (`◀ Takt` / `Takt ▶`), Ändern der
+  Wiederholungen (`Wiederholung −1` / `+1`) und Duplizieren.
+- **Pattern vom Zeitstrahl entfernen:** direkt über das **`×`** auf dem Block,
+  über **„🗑 Entfernen“** im Inspector, über **`−`** / **„🗑“** im Spurkopf oder
+  per Tastatur (`⌫` / `Delete`). Leere Takte auf einer Spur bleiben während der
+  Song-Wiedergabe stumm, sodass echte Drops und Mute-Passagen pro Instrument
+  möglich sind.
+
+## iPad-WebApp (Standalone PWA) & Desktop-Brücke
+
+- **Eigenständige iPad-WebApp:** Über Safari auf dem iPad öffnen → **Teilen →
+  „Zum Home-Bildschirm“**. Dank `manifest.webmanifest`, Offline-Service-Worker
+  (`sw.js`) und iPadOS-Safe-Area-Unterstützung startet Redbird Web im
+  Vollbildmodus ohne Browserleiste und funktioniert komplett offline.
+- **Austausch mit der macOS Desktop-App (`Redbird.app`):**
+  - **Web → Desktop:** Der Button **„Desktop (.redbirdsong)“** exportiert ein
+    vollständiges `Redbird.song`-v6-Dokument inklusive aller Patterns,
+    Synth-/Drum-/FX-Parameter und des 4-Spur-Arrangements. Zusätzlich kann die
+    macOS Desktop-App über `Ablage → Song öffnen…` (`WebSessionBridge`) auch
+    `.redbirdweb`-Dateien direkt öffnen und nahtlos weiterführen.
+  - **Desktop → Web:** Über **„Öffnen“** in der WebApp lassen sich sowohl
+    `.redbirdweb`- als auch Desktop-`.redbirdsong`-Dateien direkt auf dem iPad
+    laden und weiterbearbeiten.
 
 ## Sessions und Sicherung
 
@@ -77,13 +98,10 @@ Bei noch nicht als Datei exportierten Änderungen erscheint eine Rückfrage.
 
 Änderungen werden nach ca. 350 ms automatisch im lokalen Browserspeicher
 gesichert. Beim erneuten Öffnen wird die letzte gültige Session wiederhergestellt.
-Browserprofil, Privatmodus, file://-Pfad und localhost-Adresse können voneinander
-getrennte Speicher haben. Falls Speichern nicht verfügbar ist, zeigt die App
-es an. **Für dauerhafte Sicherungen „Speichern“ verwenden:** Das lädt eine
-`.redbirdweb`-JSON-Datei herunter. „Öffnen“ liest diese Dateien wieder ein.
+**Für dauerhafte Sicherungen „Speichern (.redbirdweb)“ oder „Desktop (.redbirdsong)“
+verwenden.** „Öffnen“ liest beide Dateiformate wieder ein.
 Ungültige Werte oder Dateien über 2 MB werden abgewiesen; die bestehende
-Session bleibt erhalten. Die Datei enthält alle Patterns, Instrument-/FX-
-Parameter und das Arrangement, aber keinen flüchtigen Transportzustand.
+Session bleibt erhalten.
 
 ## Bewusste Vereinfachungen
 

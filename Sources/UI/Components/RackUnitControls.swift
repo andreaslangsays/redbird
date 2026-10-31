@@ -84,7 +84,7 @@ extension TR909State: RackMixState {
         Group {
             if compact { verticalMixer } else { horizontalMixer }
         }.frame(width: compact ? (unit == 2 ? 106 : 90) : 260)
-            .frame(height: compact ? 226 : RackDesignLayout.synthHeight, alignment: .top)
+            .frame(height: compact ? RackDesignLayout.drumBodyHeight : RackDesignLayout.synthHeight, alignment: .top)
             .foregroundStyle(compact ? Color(white: 0.85) : Color.black)
             .background {
                 if compact { LinearGradient(colors: [Color(white: 0.23), Color(white: 0.12)], startPoint: .top, endPoint: .bottom) }
@@ -94,35 +94,35 @@ extension TR909State: RackMixState {
     }
     private var horizontalMixer: some View {
         HStack(alignment: .center, spacing: 15) {
-            VStack(spacing: 6) {
+            VStack(spacing: 4) {
                 RackMixToggle(isOn: state.isMixOn, onToggle: { state.isMixOn.toggle() }, dark: false, compact: false)
                 soloButton
                 RackMIDISwitch(unit: unit)
                 if unit<2 { ComputerKeyboardOctaveControls(unit:unit) }
             }
-            panKnob(34, dark: false)
-            delayKnob(34, dark: false)
-            RackFader("VOL", value: state.controlBinding(\.volume), publisher: state.rackVolumePublisher, height: 68, showMixerGain:true).midiLearnParameter(ids[0])
-            VStack(spacing: 4) { routingButtons }
+            panKnob(32, dark: false)
+            delayKnob(32, dark: false)
+            RackFader("VOL", value: state.controlBinding(\.volume), publisher: state.rackVolumePublisher, height: 54, showMixerGain:true).midiLearnParameter(ids[0])
+            VStack(spacing: 3) { routingButtons }
         }.padding(.horizontal, 12).frame(height: RackDesignLayout.synthHeight)
     }
     private var verticalMixer: some View {
-        VStack(spacing: 5) {
+        VStack(spacing: 3) {
             HStack(spacing: 10) {
                 RackMixToggle(isOn: state.isMixOn, onToggle: { state.isMixOn.toggle() }, dark: true, compact: true)
                 RackMIDISwitch(unit: unit, dark: true)
             }
             soloButton
             HStack(spacing: 10) {
-                VStack(spacing: 8) { panKnob(23, dark: true); delayKnob(23, dark: true) }
-                RackFader("VOL", value: state.controlBinding(\.volume), publisher: state.rackVolumePublisher, height: 65, showMixerGain:true).midiLearnParameter(ids[0])
+                VStack(spacing: 5) { panKnob(21, dark: true); delayKnob(21, dark: true) }
+                RackFader("VOL", value: state.controlBinding(\.volume), publisher: state.rackVolumePublisher, height: 52, showMixerGain:true).midiLearnParameter(ids[0])
             }
             HStack(spacing: 3) {
-                Button("DIST") { state.distOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.distOn, compact: true, height: 19))
-                Button("PCF") { state.pcfOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.pcfOn, compact: true, height: 19))
+                Button("DIST") { state.distOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.distOn, compact: true, height: 18))
+                Button("PCF") { state.pcfOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.pcfOn, compact: true, height: 18))
             }
-            Button("COMP") { state.compOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.compOn, compact: true, height: 19))
-        }.padding(5).frame(height: 226, alignment: .top)
+            Button("COMP") { state.compOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.compOn, compact: true, height: 18))
+        }.padding(4).frame(height: RackDesignLayout.drumBodyHeight, alignment: .top)
     }
     private var soloButton: some View {
         Button("SOLO") { solo.toggle(unit: unit) }
@@ -148,7 +148,7 @@ struct RackMenuLabel: View {
     let title: String
     var body: some View {
         HStack(spacing: 4) { Text(title).lineLimit(1); Spacer(minLength: 0); Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.gray) }
-            .font(.system(size: 12)).foregroundStyle(Color(white: 0.86)).padding(.horizontal, 10).frame(height: 27)
+            .font(.system(size: 11.5)).foregroundStyle(Color(white: 0.86)).padding(.horizontal, 8).frame(height: 23)
             .background(LinearGradient(colors: [Color(white: 0.23), Color(white: 0.1)], startPoint: .top, endPoint: .bottom))
             .clipShape(RoundedRectangle(cornerRadius: 3)).overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.black))
     }
@@ -171,37 +171,43 @@ struct RackMenuLabel: View {
     var compact = false
     var condensed = false
     var body: some View {
-        VStack(alignment: .leading, spacing: condensed || compact ? 3 : 8) {
+        VStack(alignment: .leading, spacing: condensed || compact ? 2 : 5) {
             HStack(spacing: 4) {
-                Text(title).font(.system(size: compact ? 10 : 13, weight: .semibold))
+                Text(title).font(.system(size: compact ? 10 : 12, weight: .semibold))
                 if condensed {
                     Spacer(minLength: 0)
                     Button(action: toggleEditor) { Image(systemName: "pianokeys").font(.system(size: 11)) }.buttonStyle(.plain).accessibilityLabel("\(title) Piano Roll")
                     actions.frame(width: 18)
                 }
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 4), spacing: 3) {
-                ForEach(0..<8, id: \.self) { index in
-                    Button { pattern = index } label: { Text("\(index + 1)").frame(maxWidth: .infinity) }.buttonStyle(RackButtonStyle(selected: pattern == index, compact: true, height: condensed ? 23 : 25))
-                        .accessibilityLabel("\(title) Pattern \(index + 1)")
+            VStack(spacing: 3) {
+                ForEach(0..<2, id: \.self) { row in
+                    HStack(spacing: 3) {
+                        ForEach(0..<4, id: \.self) { col in
+                            let index = row * 4 + col
+                            Button { pattern = index } label: { Text("\(index + 1)").frame(maxWidth: .infinity) }
+                                .buttonStyle(RackButtonStyle(selected: pattern == index, compact: true, height: condensed || compact ? 20 : 23))
+                                .accessibilityLabel("\(title) Pattern \(index + 1)")
+                        }
+                    }
                 }
             }
-            Text("BANK:").font(.system(size: 10)).foregroundStyle(Color(white: 0.7))
+            Text("BANK:").font(.system(size: 9.5)).foregroundStyle(Color(white: 0.7))
             HStack(spacing: 3) {
                 ForEach(0..<4, id: \.self) { index in
-                    Button { bank = index } label: { Text(["A", "B", "C", "D"][index]).frame(maxWidth: .infinity) }.buttonStyle(RackButtonStyle(selected: bank == index, compact: true, height: condensed ? 23 : 25))
+                    Button { bank = index } label: { Text(["A", "B", "C", "D"][index]).frame(maxWidth: .infinity) }.buttonStyle(RackButtonStyle(selected: bank == index, compact: true, height: condensed || compact ? 20 : 23))
                         .accessibilityLabel("\(title) Bank \(["A", "B", "C", "D"][index])")
                 }
             }
             if !condensed {
                 RackPopupMenu("\(length) Steps", width: compact ? 96 : 140, items: (1...64).map { count in RackPopupItem("\(count) Steps") { length = count } }).accessibilityLabel("\(title) Patternlänge")
                 HStack(spacing: 5) {
-                    Button(editorTitle, action: toggleEditor).buttonStyle(RackButtonStyle(selected: editorActive, compact: true, height: 27)).accessibilityLabel("\(title) \(editorTitle)")
-                    actions.frame(width: 25)
+                    Button(editorTitle, action: toggleEditor).buttonStyle(RackButtonStyle(selected: editorActive, compact: true, height: 23)).accessibilityLabel("\(title) \(editorTitle)")
+                    actions.frame(width: 24)
                 }
                 Spacer(minLength: 0)
             }
-        }.padding(compact ? 8 : 10).frame(width: compact ? 112 : RackDesignLayout.patternRailWidth)
+        }.padding(compact ? 6 : 8).frame(width: compact ? 112 : RackDesignLayout.patternRailWidth)
             .foregroundStyle(Color(white: 0.83)).background(LinearGradient(colors: [Color(red: 0.19, green: 0.22, blue: 0.23), RackDesign.graphite], startPoint: .top, endPoint: .bottom))
     }
     private var actions: some View {

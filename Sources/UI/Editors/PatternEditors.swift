@@ -108,7 +108,7 @@ struct CompactStepPagePicker: View {
     @State private var followPlayhead: Bool = true
     @State private var lastFollowPage: Int = -1
     @State private var followTrigger: Int = 0
-    @State private var noteHeight: CGFloat = 10
+    @State private var noteHeight: CGFloat = 8
     @ObservedObject private var clipboard=PatternEditorClipboard.shared
     @State private var editor = StepPianoRollEditorState()
     init(state:TB303State,playback:PlaybackIndicator,audition:@escaping(Int)->Void,columnWidth:CGFloat=45,bpm:Double=120,editorHeight:CGFloat=RackDesignLayout.pianoHeight,onClose:(()->Void)?=nil,quantization:SynthQuantizationActions?=nil){
@@ -121,7 +121,7 @@ struct CompactStepPagePicker: View {
         _observer=StateObject(wrappedValue:PatternEditorObserver([patternChanges(state.$patterns),patternChanges(state.$selectedBank),patternChanges(state.$selectedPatternInBank),patternChanges(state.$snap)]))
     }
     private var col:CGFloat{columnWidth*zoom}
-    private var gridViewportHeight: CGFloat { max(100, editorHeight - 114) }
+    private var gridViewportHeight: CGFloat { max(80, editorHeight - 96) }
     private var totalCanvasHeight: CGFloat { 37.0 * noteHeight }
     var body:some View {
         let _=observer
@@ -157,7 +157,7 @@ struct CompactStepPagePicker: View {
                 Button("Kopieren"){clipboard.bass=state.currentPattern};Button("Einfügen"){if let p=clipboard.bass{editor.reset();state.currentPattern=p}}.disabled(clipboard.bass == nil)
                 Text("⌘⌫ Löschen").font(.system(size: 10))
                 if let onClose {Button(action:onClose){Image(systemName:"chevron.up")}.accessibilityLabel("Piano Roll schließen")}
-            }.buttonStyle(RackButtonStyle(compact:true)).font(.system(size:11)).padding(.horizontal,10).frame(height:28).background(RackDesign.graphite)
+            }.buttonStyle(RackButtonStyle(compact:true)).font(.system(size:11)).padding(.horizontal,10).frame(height:24).background(RackDesign.graphite)
             HStack {
                 PatternShiftControls { steps in
                     let success = state.shiftCurrentPattern(steps: steps)
@@ -170,30 +170,72 @@ struct CompactStepPagePicker: View {
                 Spacer()
             }
             .buttonStyle(RackButtonStyle(compact: true)).font(.system(size: 11))
-            .padding(.horizontal, 10).frame(height: 28).background(RackDesign.graphite)
+            .padding(.horizontal, 10).frame(height: 24).background(RackDesign.graphite)
             ScrollViewReader { horizProxy in
                 ScrollView(.horizontal){
                     VStack(spacing:2){
                         HStack(spacing:0){
                             Text("Note").frame(width:62)
-                            ForEach(0..<64,id:\.self){i in
-                                Text("\(i+1)").frame(width:col).foregroundColor(i<state.currentPattern.stepCount ? .white:.gray)
-                                    .id("piano_step_\(i)")
+                            ZStack(alignment: .topLeading) {
+                                HStack(spacing: 0) {
+                                    ForEach(0..<4, id: \.self) { page in
+                                        Color.clear.frame(width: col * 16, height: 14).id("piano_step_\(page * 16)")
+                                    }
+                                }
+                                Canvas { context, size in
+                                    let activeCount = state.currentPattern.stepCount
+                                    for i in 0..<64 {
+                                        context.draw(
+                                            Text("\(i+1)").font(.system(size: 8)).foregroundColor(i < activeCount ? .white : .gray),
+                                            at: CGPoint(x: CGFloat(i) * col + col * 0.5, y: 7)
+                                        )
+                                    }
+                                }
+                                .frame(width: col * 64, height: 14)
+                                .allowsHitTesting(false)
                             }
                         }.font(.system(size:8)).frame(height:14)
                         ScrollViewReader{proxy in
                             ScrollView(.vertical){
                                 HStack(spacing:0){
-                                    VStack(spacing:0){ForEach((24...60).reversed(),id:\.self){midi in
-                                        Button { audition(midi) } label:{
-                                            ZStack(alignment:.leading){
-                                                Rectangle().fill(Color(white:0.8))
-                                                if blackKey(midi){Rectangle().fill(Color(white:0.08)).frame(width:38)}
-                                                if midi%12==0 {Text(noteLabel(midi)).font(.system(size:noteHeight < 10 ? 7 : 8)).foregroundStyle(Color(white:0.3)).frame(maxWidth:.infinity,alignment:.trailing).padding(.trailing,3)}
-                                            }.frame(width:62,height:noteHeight).overlay(alignment:.bottom){Rectangle().fill(Color.black.opacity(0.3)).frame(height:0.5)}
+                                    ZStack(alignment: .topLeading) {
+                                        Color.clear
+                                            .frame(width: 1, height: noteHeight)
+                                            .offset(y: CGFloat(60 - 36) * noteHeight)
+                                            .id(36)
+                                        Canvas { context, size in
+                                            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(white: 0.8)))
+                                            var dividers = Path()
+                                            for row in 0..<37 {
+                                                let midi = 60 - row
+                                                let y = CGFloat(row) * noteHeight
+                                                if blackKey(midi) {
+                                                    context.fill(Path(CGRect(x: 0, y: y, width: 38, height: noteHeight)), with: .color(Color(white: 0.08)))
+                                                }
+                                                dividers.move(to: CGPoint(x: 0, y: y + noteHeight))
+                                                dividers.addLine(to: CGPoint(x: size.width, y: y + noteHeight))
+                                                if midi % 12 == 0 {
+                                                    context.draw(
+                                                        Text(noteLabel(midi)).font(.system(size: noteHeight < 10 ? 7 : 8)).foregroundColor(Color(white: 0.3)),
+                                                        at: CGPoint(x: size.width - 10, y: y + noteHeight * 0.5)
+                                                    )
+                                                }
+                                            }
+                                            context.stroke(dividers, with: .color(Color.black.opacity(0.3)), lineWidth: 0.5)
                                         }
-                                            .buttonStyle(.plain).id(midi).accessibilityLabel("Ton \(noteLabel(midi)) vorhören")
-                                    }}
+                                        .frame(width: 62, height: totalCanvasHeight)
+                                        .contentShape(Rectangle())
+                                        .gesture(
+                                            DragGesture(minimumDistance: 0)
+                                                .onEnded { value in
+                                                    let row = Int(value.location.y / max(1, noteHeight))
+                                                    let midi = max(24, min(60, 60 - row))
+                                                    audition(midi)
+                                                }
+                                        )
+                                        .accessibilityLabel("Klaviatur C1 bis C4 vorhören")
+                                    }
+                                    .frame(width: 62, height: totalCanvasHeight)
                                     ZStack(alignment:.topLeading){
                                         pianoCanvas
                                         EditorPlayhead(playback:playback,selected:state.activePatternIndex,column:col,height:totalCanvasHeight).allowsHitTesting(false)
@@ -234,30 +276,92 @@ struct CompactStepPagePicker: View {
             .help("Leer: Klick setzt, Ziehen zeichnet Gate · Note: Ziehen verschiebt · Rechter Rand: Gate · Accent: Anschlag · ⌘⌫: Auswahl löschen · Esc: Abbrechen")
     }
     private func flagRow(_ title:String,slide:Bool)->some View {
-        HStack(spacing:0){Text(title).font(.system(size:9)).frame(width:62)
-            ForEach(0..<64,id:\.self){i in
-                let step=state.currentPattern.steps[i]
-                Button { if slide{state.editPianoStep(i,slide:!step.isSlide)}else{state.editPianoStep(i,accent:!step.isAccent)} } label:{
-                    RoundedRectangle(cornerRadius:1).fill((slide ? step.isSlide:step.isAccent) ? RackDesign.orange:Color(white:0.27)).frame(width:11,height:11).overlay(Rectangle().stroke(Color.black.opacity(0.6)))
-                }.buttonStyle(.plain).disabled(i>=state.currentPattern.stepCount).frame(width:col,height:15).accessibilityLabel("\(title) Step \(i+1)")
+        HStack(spacing:0){
+            Text(title).font(.system(size:9)).frame(width:62)
+            Canvas { context, size in
+                let steps = state.currentPattern.steps
+                let activeCount = state.currentPattern.stepCount
+                let boxSize: CGFloat = 11
+                for i in 0..<64 {
+                    let active = i < steps.count && (slide ? steps[i].isSlide : steps[i].isAccent)
+                    let rect = CGRect(x: CGFloat(i) * col + (col - boxSize) * 0.5, y: (size.height - boxSize) * 0.5, width: boxSize, height: boxSize)
+                    let path = Path(roundedRect: rect, cornerRadius: 1)
+                    let color = i >= activeCount ? Color(white: 0.16) : (active ? RackDesign.orange : Color(white: 0.27))
+                    context.fill(path, with: .color(color))
+                    context.stroke(Path(rect), with: .color(Color.black.opacity(0.6)), lineWidth: 0.8)
+                }
             }
+            .frame(width: col * 64, height: 15)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onEnded { value in
+                        let i = Int(value.location.x / max(1, col))
+                        guard (0..<state.currentPattern.stepCount).contains(i) else { return }
+                        let step = state.currentPattern.steps[i]
+                        if slide {
+                            state.editPianoStep(i, slide: !step.isSlide)
+                        } else {
+                            state.editPianoStep(i, accent: !step.isAccent)
+                        }
+                    }
+            )
+            .accessibilityLabel("\(title) Steps")
         }
     }
     private var pianoCanvas:some View {
         Canvas{context,size in
+            let pattern = editor.preview ?? state.currentPattern
+            let stepCount = pattern.stepCount
+            let steps = pattern.steps
+            let selectedStep = editor.selectedStep
+
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(white: 0.14)))
+            var blackRows = Path()
+            var gridLines = Path()
             for row in 0..<37 {
-                context.fill(Path(CGRect(x:0,y:CGFloat(row)*noteHeight,width:size.width,height:noteHeight)),with:.color(blackKey(60-row) ? Color(white:0.115):Color(white:0.14)))
-                context.stroke(Path(CGRect(x:0,y:CGFloat(row)*noteHeight,width:size.width,height:noteHeight)),with:.color(Color.white.opacity(0.04)),lineWidth:0.5)
+                let y = CGFloat(row) * noteHeight
+                if blackKey(60 - row) {
+                    blackRows.addRect(CGRect(x: 0, y: y, width: size.width, height: noteHeight))
+                }
+                gridLines.move(to: CGPoint(x: 0, y: y))
+                gridLines.addLine(to: CGPoint(x: size.width, y: y))
             }
+            context.fill(blackRows, with: .color(Color(white: 0.115)))
+            context.stroke(gridLines, with: .color(Color.white.opacity(0.05)), lineWidth: 0.5)
+
+            var barLines = Path()
+            var beatLines = Path()
+            var stepLines = Path()
             for i in 0..<64 {
-                context.stroke(Path(CGRect(x:CGFloat(i)*col,y:0,width:col,height:size.height)),with:.color(Color.white.opacity(i%16==0 ? 0.5:i%4==0 ? 0.25:0.08)),lineWidth:0.5)
-                if i>=state.currentPattern.stepCount{context.fill(Path(CGRect(x:CGFloat(i)*col,y:0,width:col,height:size.height)),with:.color(.black.opacity(0.55)));continue}
-                let s=(editor.preview ?? state.currentPattern).steps[i]
+                let x = CGFloat(i) * col
+                if i % 16 == 0 {
+                    barLines.move(to: CGPoint(x: x, y: 0))
+                    barLines.addLine(to: CGPoint(x: x, y: size.height))
+                } else if i % 4 == 0 {
+                    beatLines.move(to: CGPoint(x: x, y: 0))
+                    beatLines.addLine(to: CGPoint(x: x, y: size.height))
+                } else {
+                    stepLines.move(to: CGPoint(x: x, y: 0))
+                    stepLines.addLine(to: CGPoint(x: x, y: size.height))
+                }
+            }
+            context.stroke(stepLines, with: .color(Color.white.opacity(0.08)), lineWidth: 0.5)
+            context.stroke(beatLines, with: .color(Color.white.opacity(0.25)), lineWidth: 0.5)
+            context.stroke(barLines, with: .color(Color.white.opacity(0.5)), lineWidth: 0.5)
+
+            if stepCount < 64 {
+                let inactiveX = CGFloat(stepCount) * col
+                context.fill(Path(CGRect(x: inactiveX, y: 0, width: size.width - inactiveX, height: size.height)), with: .color(.black.opacity(0.55)))
+            }
+
+            let palette:[Color] = [Color(red:0.87,green:0.36,blue:0.33),Color(red:0.89,green:0.63,blue:0.28),Color(red:0.76,green:0.72,blue:0.25),Color(red:0.4,green:0.74,blue:0.36),Color(red:0.27,green:0.72,blue:0.56),Color(red:0.3,green:0.64,blue:0.79),Color(red:0.77,green:0.38,blue:0.64)]
+            for i in 0..<min(64, stepCount) {
+                let s = steps[i]
                 if !s.isRest {
                     let rect=CGRect(x:CGFloat(i)*col+1,y:CGFloat(60-s.midiNoteNumber)*noteHeight+2,width:max(5,col*CGFloat(s.isSlide ? 1:s.gateFraction)-2),height:max(4, noteHeight - 4))
-                    let palette:[Color] = [Color(red:0.87,green:0.36,blue:0.33),Color(red:0.89,green:0.63,blue:0.28),Color(red:0.76,green:0.72,blue:0.25),Color(red:0.4,green:0.74,blue:0.36),Color(red:0.27,green:0.72,blue:0.56),Color(red:0.3,green:0.64,blue:0.79),Color(red:0.77,green:0.38,blue:0.64)]
                     context.fill(Path(rect),with:.color(palette[s.midiNoteNumber%palette.count]))
-                    if editor.selectedStep == i { context.stroke(Path(rect), with: .color(.white), lineWidth: 1.2) }
+                    if selectedStep == i { context.stroke(Path(rect), with: .color(.white), lineWidth: 1.2) }
                     context.stroke(Path(CGRect(x:rect.maxX-3,y:rect.minY+1,width:1,height:max(2, noteHeight - 2))),with:.color(.black.opacity(0.5)),lineWidth:1)
                 }
             }
@@ -291,11 +395,17 @@ struct CompactStepPagePicker: View {
     @State private var paint:UInt8?
     let columnWidth: CGFloat
     let target: Binding<Int?>?
-    init(state808:TR808State?=nil,state909:TR909State?=nil,playback:PlaybackIndicator,audition:@escaping(Int)->Void,columnWidth:CGFloat=45,target:Binding<Int?>?=nil){
+    init(state808:TR808State?=nil,state909:TR909State?=nil,playback:PlaybackIndicator,audition:@escaping(Int)->Void,columnWidth:CGFloat=45,target:Binding<Int?>?=nil,extraObserved808:TR808State?=nil,extraObserved909:TR909State?=nil){
         self.state808=state808;self.state909=state909;self.playback=playback;self.audition=audition
         self.columnWidth=columnWidth
         self.target=target
-        let publishers = state808.map{[patternChanges($0.$patterns),patternChanges($0.$selectedBank),patternChanges($0.$selectedPatternInBank),patternChanges($0.$ltIsConga),patternChanges($0.$mtIsConga),patternChanges($0.$htIsConga),patternChanges($0.$rsIsClaves),patternChanges($0.$cpIsMaracas)]} ?? [patternChanges(state909!.$patterns),patternChanges(state909!.$selectedBank),patternChanges(state909!.$selectedPatternInBank)]
+        var publishers: [AnyPublisher<Void, Never>] = []
+        if let s8 = extraObserved808 ?? state808 {
+            publishers += [patternChanges(s8.$patterns),patternChanges(s8.$selectedBank),patternChanges(s8.$selectedPatternInBank),patternChanges(s8.$ltIsConga),patternChanges(s8.$mtIsConga),patternChanges(s8.$htIsConga),patternChanges(s8.$rsIsClaves),patternChanges(s8.$cpIsMaracas)]
+        }
+        if let s9 = extraObserved909 ?? state909 {
+            publishers += [patternChanges(s9.$patterns),patternChanges(s9.$selectedBank),patternChanges(s9.$selectedPatternInBank)]
+        }
         _observer=StateObject(wrappedValue:PatternEditorObserver(publishers))
     }
     private var col:CGFloat{columnWidth*zoom}
@@ -309,7 +419,7 @@ struct CompactStepPagePicker: View {
     }
     var body:some View {
         let _=observer
-        VStack(spacing:4){
+        VStack(spacing:2){
             HStack(spacing:8){
                 Text("DRUM GRID · \(["A","B","C","D"][selection/8])\(selection%8+1)").font(.system(size:13,weight:.medium))
                 if let target {
@@ -332,38 +442,117 @@ struct CompactStepPagePicker: View {
                     }}
                 }
                 if let target {Button {target.wrappedValue=nil} label:{Image(systemName:"chevron.up")}.accessibilityLabel("Drum-Raster schließen")}
-            }.buttonStyle(RackButtonStyle(compact:true)).font(.system(size:11)).padding(.horizontal,10).frame(height:32).background(RackDesign.graphite)
+            }.buttonStyle(RackButtonStyle(compact:true)).font(.system(size:11)).padding(.horizontal,10).frame(height:24).background(RackDesign.graphite)
             ScrollView(.horizontal){
                 VStack(spacing:2){
-                    HStack(spacing:0){Text("Drum").frame(width:48);ForEach(0..<64,id:\.self){i in Text("\(i+1)").frame(width:col)}}.font(.system(size:8))
                     HStack(spacing:0){
-                        VStack(spacing:0){ForEach(0..<12,id:\.self){row in Button { if row>0{audition(row)} } label:{Text(label(row)).font(.system(size:10)).frame(width:48,height:13).background(Color(white:row%2==0 ? 0.15:0.12))}.buttonStyle(.plain).accessibilityLabel("\(label(row)) vorhören")}}
+                        Text("Drum").frame(width:48)
+                        Canvas { context, size in
+                            for i in 0..<64 {
+                                context.draw(
+                                    Text("\(i+1)").font(.system(size: 8)).foregroundColor(i < length ? .white : .gray),
+                                    at: CGPoint(x: CGFloat(i) * col + col * 0.5, y: 6)
+                                )
+                            }
+                        }
+                        .frame(width: col * 64, height: 12)
+                        .allowsHitTesting(false)
+                    }.font(.system(size:8))
+                    HStack(spacing:0){
+                        VStack(spacing:0){ForEach(0..<12,id:\.self){row in Button { if row>0{audition(row)} } label:{Text(label(row)).font(.system(size:9.5)).frame(width:48,height:12).background(Color(white:row%2==0 ? 0.15:0.12))}.buttonStyle(.plain).accessibilityLabel("\(label(row)) vorhören")}}
                         ZStack(alignment:.topLeading){
                             Canvas{c,size in
-                                for row in 0..<12 {for step in 0..<64 {
-                                    let v=value(row,step),rect=CGRect(x:CGFloat(step)*col+1,y:CGFloat(row)*13+1,width:col-2,height:11)
-                                    c.fill(Path(rect),with:.color(step>=length ? .black:Color(white:step%16==0 ? 0.24:step%4==0 ? 0.17:row%2==0 ? 0.12:0.14)))
-                                    if v>0 {
-                                        let hitColor:Color = row==0 ? .yellow:v==3 ? .purple:v==2 ? .orange:.cyan
-                                        let hitSize:CGFloat = v==2 ? 8:6
-                                        let dot=CGRect(x:rect.midX-hitSize/2,y:rect.midY-hitSize/2,width:hitSize,height:hitSize)
-                                        c.fill(Path(roundedRect:dot,cornerRadius:0.5),with:.color(hitColor))
-                                        if v==3 {c.fill(Path(roundedRect:dot.offsetBy(dx:5,dy:0),cornerRadius:0.5),with:.color(hitColor))}
+                                let activeLen = length
+                                let activeWidth = CGFloat(activeLen) * col
+                                let steps808 = state808?.currentPattern.steps
+                                let steps909 = state909?.currentPattern.steps
+
+                                c.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
+                                if activeLen > 0 {
+                                    var evenRows = Path()
+                                    var oddRows = Path()
+                                    for row in 0..<12 {
+                                        let r = CGRect(x: 0, y: CGFloat(row) * 12 + 1, width: activeWidth, height: 10)
+                                        if row % 2 == 0 { evenRows.addRect(r) } else { oddRows.addRect(r) }
                                     }
-                                }}
+                                    c.fill(evenRows, with: .color(Color(white: 0.12)))
+                                    c.fill(oddRows, with: .color(Color(white: 0.14)))
+
+                                    var beatCols = Path()
+                                    var barCols = Path()
+                                    for step in stride(from: 0, to: activeLen, by: 4) {
+                                        let r = CGRect(x: CGFloat(step) * col + 1, y: 0, width: col - 2, height: size.height)
+                                        if step % 16 == 0 { barCols.addRect(r) } else { beatCols.addRect(r) }
+                                    }
+                                    c.fill(beatCols, with: .color(Color(white: 0.17)))
+                                    c.fill(barCols, with: .color(Color(white: 0.24)))
+
+                                    var gridMask = Path()
+                                    for step in 0...activeLen {
+                                        let x = CGFloat(step) * col
+                                        gridMask.move(to: CGPoint(x: x, y: 0))
+                                        gridMask.addLine(to: CGPoint(x: x, y: size.height))
+                                    }
+                                    for row in 0...12 {
+                                        let y = CGFloat(row) * 12
+                                        gridMask.move(to: CGPoint(x: 0, y: y))
+                                        gridMask.addLine(to: CGPoint(x: activeWidth, y: y))
+                                    }
+                                    c.stroke(gridMask, with: .color(.black), lineWidth: 2)
+                                }
+
+                                var yellowDots = Path()
+                                var cyanDots = Path()
+                                var orangeDots = Path()
+                                var purpleDots = Path()
+                                for row in 0..<12 {
+                                    for step in 0..<min(64, activeLen) {
+                                        let v: UInt8
+                                        if let s8 = steps808 {
+                                            v = s8[row][step] ? 1 : 0
+                                        } else if let s9 = steps909 {
+                                            v = s9[row][step]
+                                        } else {
+                                            v = 0
+                                        }
+                                        if v > 0 {
+                                            let hitSize: CGFloat = v == 2 ? 8 : 6
+                                            let midX = CGFloat(step) * col + col * 0.5
+                                            let midY = CGFloat(row) * 12 + 6
+                                            let dot = CGRect(x: midX - hitSize * 0.5, y: midY - hitSize * 0.5, width: hitSize, height: hitSize)
+                                            if row == 0 {
+                                                yellowDots.addRect(dot)
+                                            } else if v == 3 {
+                                                purpleDots.addRect(dot)
+                                                purpleDots.addRect(dot.offsetBy(dx: 5, dy: 0))
+                                            } else if v == 2 {
+                                                orangeDots.addRect(dot)
+                                            } else {
+                                                cyanDots.addRect(dot)
+                                            }
+                                        }
+                                    }
+                                }
+                                if !yellowDots.isEmpty { c.fill(yellowDots, with: .color(.yellow)) }
+                                if !cyanDots.isEmpty { c.fill(cyanDots, with: .color(.cyan)) }
+                                if !orangeDots.isEmpty { c.fill(orangeDots, with: .color(.orange)) }
+                                if !purpleDots.isEmpty { c.fill(purpleDots, with: .color(.purple)) }
                             }.gesture(DragGesture(minimumDistance:0).onChanged{g in
-                                guard g.location.x>=0,g.location.y>=0,g.location.x<col*64,g.location.y<156 else{return}
-                                let step=Int(g.location.x/col),row=Int(g.location.y/13)
+                                guard g.location.x>=0,g.location.y>=0,g.location.x<col*64,g.location.y<144 else{return}
+                                let step=Int(g.location.x/col),row=Int(g.location.y/12)
                                 guard (0..<length).contains(step),(0..<12).contains(row)else{return}
                                 if paint == nil {let target:UInt8 = row==0 ? 1:brush;paint=value(row,step)==target ? 0:target}
                                 edit(row,step,paint!)
                             }.onEnded{_ in paint=nil})
-                            EditorPlayhead(playback:playback,selected:selection,column:col,height:156).allowsHitTesting(false)
-                        }.frame(width:col*64,height:156)
+                            EditorPlayhead(playback:playback,selected:selection,column:col,height:144)
+                                .id(state808 != nil ? 2 : 3)
+                                .allowsHitTesting(false)
+                        }.frame(width:col*64,height:144)
                     }
                 }
             }
-        }.padding(.vertical,4).frame(height:RackDesignLayout.drumGridHeight).background(Color(white:0.08)).foregroundColor(.white)
+        }.padding(.vertical,2).frame(height:RackDesignLayout.drumGridHeight).background(Color(white:0.08)).foregroundColor(.white)
+            .transaction { $0.animation = nil }
             .help("Klick oder Ziehen: Steps zeichnen/löschen · links: vorhören · Cyan: Hit · Orange: Accent · Violett: Flam")
     }
 }

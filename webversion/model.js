@@ -1,10 +1,11 @@
-/* Redbird Web session format. No DOM or audio dependencies. */
+/* Redbird Web session format & Desktop (.redbirdsong) bridge. No DOM or audio dependencies. */
 (function (root) {
   'use strict';
   const VOICES = ['Bass drum', 'Snare', 'Low tom', 'Mid tom', 'High tom', 'Rimshot', 'Clap', 'Cowbell', 'Cymbal', 'Open hat', 'Closed hat'];
   const clone = value => JSON.parse(JSON.stringify(value));
   const blankBass = () => Array.from({length:16}, () => ({on:false,note:36,accent:false,slide:false}));
   const blankDrums = () => Array.from({length:11}, () => Array(16).fill(0));
+
   function createSession() {
     return {
       version:1, title:'Untitled session', tempo:128, swing:0, mode:'pattern',
@@ -19,6 +20,7 @@
       song:[{pattern:0,repeats:4},{pattern:1,repeats:4},{pattern:2,repeats:4},{pattern:3,repeats:4}]
     };
   }
+
   function demo(which=0) {
     const s=createSession();
     s.title=['Midnight circuit','Warehouse 909','Amber drift'][which];
@@ -45,9 +47,174 @@
     }
     return s;
   }
+
+  function songToArrangement(song, loop=true) {
+    let nextId=1, beat=0;
+    const tracks=[[],[],[],[]];
+    for(const slot of song) {
+      const duration=slot.repeats*4;
+      for(let u=0;u<4;u++) {
+        tracks[u].push({id:nextId++, pattern:slot.pattern, startBeat:beat, durationBeats:duration});
+      }
+      beat+=duration;
+    }
+    return {loop:Boolean(loop), tracks};
+  }
+
+  function validateArrangement(arr) {
+    const object=v=>v!==null && typeof v==='object' && !Array.isArray(v);
+    const number=(v,min,max,integer=false)=>typeof v==='number' && Number.isFinite(v) && v>=min && v<=max && (!integer || Number.isInteger(v));
+    if(!object(arr) || !Array.isArray(arr.tracks) || arr.tracks.length!==4) return null;
+    if(arr.loop!==undefined && typeof arr.loop!=='boolean') return null;
+    let nextId=1;
+    const seen=new Set();
+    const outTracks=[[],[],[],[]];
+    for(let u=0;u<4;u++) {
+      const track=arr.tracks[u];
+      if(!Array.isArray(track) || track.length>256) return null;
+      const sorted=track.slice().sort((a,b)=>(a?.startBeat??0)-(b?.startBeat??0));
+      let prevEnd=0;
+      for(const b of sorted) {
+        if(!object(b) || !number(b.pattern,0,7,true) || !number(b.startBeat,0,65532) || !number(b.durationBeats,4,65536)) return null;
+        if(b.startBeat<prevEnd || b.startBeat+b.durationBeats>65536) return null;
+        let id=typeof b.id==='number' && Number.isInteger(b.id) && b.id>0 && !seen.has(b.id) ? b.id : 0;
+        while(!id || seen.has(id)) id=nextId++;
+        seen.add(id);
+        outTracks[u].push({id, pattern:b.pattern, startBeat:b.startBeat, durationBeats:b.durationBeats});
+        prevEnd=b.startBeat+b.durationBeats;
+      }
+    }
+    return {loop:arr.loop!==false, tracks:outTracks};
+  }
+
+  function fromDesktopSong(doc) {
+    const fail=()=>{throw new Error('Ungültige Redbird-Desktop-Datei (.redbirdsong).');};
+    const object=v=>v!==null && typeof v==='object' && !Array.isArray(v);
+    if(!object(doc) || !['Redbird.song','Redbird338.song'].includes(doc.format) || typeof doc.title!=='string') fail();
+    if(!Array.isArray(doc.patterns303One) || !Array.isArray(doc.patterns303Two) ||
+       !Array.isArray(doc.patterns808) || !Array.isArray(doc.patterns909) ||
+       doc.patterns303One.length<8 || doc.patterns303Two.length<8 || doc.patterns808.length<8 || doc.patterns909.length<8) fail();
+    const s=createSession();
+    s.title=doc.title.slice(0,100)||'Desktop Session';
+    if(Array.isArray(doc.selections) && doc.selections.length===4) {
+      for(let i=0;i<4;i++) s.tracks[i].pattern=Math.max(0,Math.min(7,Number(doc.selections[i])||0));
+    }
+    const params=new Map();
+    if(Array.isArray(doc.parameters)) {
+      for(const p of doc.parameters) if(object(p)&&typeof p.address==='number'&&typeof p.value==='number'&&Number.isFinite(p.value)) params.set(p.address,p.value);
+    }
+    const getP=(addr,def)=>params.has(addr)?params.get(addr):def;
+    const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
+    s.tempo=Math.round(clamp(getP(0x6000,128),60,240));
+    s.swing=Number(clamp(getP(0x6001,0),0,.6).toFixed(2));
+
+    // Synths
+    for(let u=0;u<2;u++) {
+      const base=u===0?0x1000:0x2000;
+      const t=s.tracks[u];
+      t.tune=Math.round(clamp((getP(base+0,.5)-.5)*24,-12,12));
+      t.cutoff=Number(clamp(getP(base+1,u===0?.52:.38),0,1).toFixed(2));
+      t.resonance=Number(clamp(getP(base+2,.48),0,1).toFixed(2));
+      t.env=Number(clamp(getP(base+3,.6),0,1).toFixed(2));
+      t.decay=Number(clamp(getP(base+4,.35),0,1).toFixed(2));
+      t.accent=Number(clamp(getP(base+5,.55),0,1).toFixed(2));
+      t.wave=getP(base+6,0)>.5?'square':'sawtooth';
+      t.level=Number(clamp(getP(base+7,.65),0,1).toFixed(2));
+      t.pan=Number(clamp(getP(base+8,.5)*2-1,-1,1).toFixed(2));
+      t.mute=getP(base+10,1)<.5;
+      const srcPatterns=u===0?doc.patterns303One:doc.patterns303Two;
+      for(let p=0;p<8;p++) {
+        const sp=srcPatterns[p];
+        if(object(sp)&&Array.isArray(sp.steps)&&sp.steps.length>=16) {
+          t.patterns[p]=Array.from({length:16},(_,n)=>{
+            const st=sp.steps[n]||{};
+            const oct=st.isUp&&!st.isDown?1:st.isDown&&!st.isUp?-1:(typeof st.octave==='number'?st.octave:0);
+            const midi=clamp(36+(Number(st.note)||0)+oct*12,24,84);
+            return {on:!st.isRest, note:midi, accent:Boolean(st.isAccent), slide:Boolean(st.isSlide)};
+          });
+        }
+      }
+    }
+
+    // 808
+    s.tracks[2].level=Number(clamp(getP(0x301b,.8),0,1).toFixed(2));
+    s.tracks[2].pan=Number(clamp(getP(0x301c,.5)*2-1,-1,1).toFixed(2));
+    s.tracks[2].mute=getP(0x301e,1)<.5;
+    for(let p=0;p<8;p++) {
+      const dp=doc.patterns808[p];
+      if(object(dp)&&Array.isArray(dp.steps)&&dp.steps.length===12) {
+        const ac=dp.steps[0]||[];
+        s.tracks[2].patterns[p]=Array.from({length:11},(_,v)=>Array.from({length:16},(_,n)=>{
+          const hit=Boolean(dp.steps[v+1]&&dp.steps[v+1][n]);
+          return hit?(ac[n]?2:1):0;
+        }));
+      }
+    }
+
+    // 909 (Native rows: 0:AC, 1:BD, 2:SD, 3:LT, 4:MT, 5:HT, 6:RS, 7:CP, 8:CH, 9:OH, 10:CC, 11:RC)
+    const webTo909Row=[1,2,3,4,5,6,7,11,10,9,8];
+    s.tracks[3].level=Number(clamp(getP(0x401c,.8),0,1).toFixed(2));
+    s.tracks[3].pan=Number(clamp(getP(0x401d,.5)*2-1,-1,1).toFixed(2));
+    s.tracks[3].mute=getP(0x401f,1)<.5;
+    for(let p=0;p<8;p++) {
+      const dp=doc.patterns909[p];
+      if(object(dp)&&Array.isArray(dp.steps)&&dp.steps.length===12) {
+        s.tracks[3].patterns[p]=Array.from({length:11},(_,v)=>Array.from({length:16},(_,n)=>{
+          const raw=Number(dp.steps[webTo909Row[v]]&&dp.steps[webTo909Row[v]][n])||0;
+          return raw>=2?2:raw===1?1:0;
+        }));
+      }
+    }
+
+    // FX
+    s.fx.volume=Number(clamp(getP(0x5000,.72),0,1).toFixed(2));
+    s.fx.distOn=getP(0x500e,0)>.5;
+    s.fx.drive=Number(clamp(getP(0x500f,.22),0,1).toFixed(2));
+    s.fx.pcfOn=getP(0x5002,0)>.5;
+    s.fx.pcfCutoff=Number(clamp(getP(0x5005,.65),0,1).toFixed(2));
+    s.fx.pcfRes=Number(clamp(getP(0x5006,.35),0,1).toFixed(2));
+    s.fx.pcfDepth=Number(clamp(getP(0x5007,.5),0,1).toFixed(2));
+    s.fx.pcfType=getP(0x5004,0)>.5?'bandpass':'lowpass';
+    s.fx.pcfPattern=clamp(Math.round(getP(0x5003,0))%4,0,3);
+    s.fx.delayOn=getP(0x5009,1)>.5;
+    const dSteps=Math.round(getP(0x500a,4));
+    s.fx.delayTime=dSteps<=1?0:dSteps===2?1:dSteps===3?2:dSteps===4?3:dSteps<=6?4:5;
+    s.fx.feedback=Number(clamp(getP(0x500c,.32),0,.85).toFixed(2));
+    s.fx.compOn=getP(0x5011,1)>.5||getP(0x5001,1)>.5;
+    s.fx.threshold=Math.round(clamp(getP(0x5013,.625)*48-48,-48,0));
+    s.fx.ratio=Number(clamp(1+getP(0x5012,.16)*19,1,20).toFixed(1));
+
+    if(object(doc.arrangement)&&Array.isArray(doc.arrangement.tracks)&&doc.arrangement.tracks.length===4) {
+      s.mode=doc.arrangement.mode==='song'?'song':'pattern';
+      let nextId=1;
+      const tracks=[[],[],[],[]];
+      for(let u=0;u<4;u++) {
+        let prev=0;
+        const src=(doc.arrangement.tracks[u]||[]).slice().sort((a,b)=>(a.startBeat||0)-(b.startBeat||0));
+        for(const b of src) {
+          const start=Math.max(prev,Math.round((Number(b.startBeat)||0)/4)*4);
+          const dur=Math.max(4,Math.round((Number(b.durationBeats)||4)/4)*4);
+          const pat=clamp(Number(b.pattern)||0,0,7);
+          if(start+dur<=65536&&tracks[u].length<256) {
+            tracks[u].push({id:nextId++, pattern:pat, startBeat:start, durationBeats:dur});
+            prev=start+dur;
+          }
+        }
+      }
+      s.arrangement={loop:doc.arrangement.loop!==false, tracks};
+      if(tracks[0].length>0) {
+        s.song=tracks[0].slice(0,64).map(b=>({pattern:b.pattern, repeats:clamp(Math.round(b.durationBeats/4),1,8)}));
+      }
+    }
+    return s;
+  }
+
   function validateSession(input) {
     const fail=()=>{throw new Error('Ungültige Redbird-Web-Datei: Format oder Werte stimmen nicht.');};
     const object=v=>v!==null && typeof v==='object' && !Array.isArray(v);
+    if(object(input) && ['Redbird.song','Redbird338.song'].includes(input.format)) {
+      return fromDesktopSong(input);
+    }
     const number=(v,min,max,integer=false)=>typeof v==='number' && Number.isFinite(v) && v>=min && v<=max && (!integer || Number.isInteger(v));
     const bool=v=>typeof v==='boolean';
     if(!object(input) || input.version!==1 || typeof input.title!=='string' || input.title.length>100 ||
@@ -78,10 +245,16 @@
       !number(f.delayTime,0,5,true) || !number(f.pcfPattern,0,3,true) || !['lowpass','bandpass'].includes(f.pcfType) ||
       !number(f.threshold,-48,0) || !number(f.ratio,1,20))fail();
     input.song.forEach(x=>{if(!object(x)||!number(x.pattern,0,7,true)||!number(x.repeats,1,8,true))fail();});
+    let validatedArr=null;
+    if(input.arrangement!==undefined) {
+      validatedArr=validateArrangement(input.arrangement);
+      if(!validatedArr) fail();
+    }
     // Copy only known fields. Imported extra keys never become runtime configuration.
     const out=createSession();
     for(const key of ['title','tempo','swing','mode'])out[key]=input[key];
     out.song=input.song.map(x=>({pattern:x.pattern,repeats:x.repeats}));
+    if(validatedArr) out.arrangement=validatedArr;
     out.tracks.forEach((t,i)=>{
       for(const key of Object.keys(t)) {
         if(key==='patterns') t.patterns=input.tracks[i].patterns.map(p=>i<2?p.map(n=>({on:n.on,note:n.note,accent:n.accent,slide:n.slide})):p.map(r=>r.slice()));
@@ -92,6 +265,129 @@
     for(const key of Object.keys(out.fx))out.fx[key]=f[key];
     return out;
   }
+
+  function toDesktopSong(session) {
+    const s=validateSession(session);
+    const empty303Step=idx=>({stepIndex:idx,note:0,gateFraction:.6,octave:0,isDown:false,isUp:false,isAccent:false,isSlide:false,isRest:true});
+    const empty303Pattern=()=>({steps:Array.from({length:64},(_,i)=>empty303Step(i)),stepCount:16,isTriplet:false,mode:'pattern'});
+    const convert303=track=>{
+      const list=Array.from({length:32},empty303Pattern);
+      for(let p=0;p<8;p++) {
+        const steps=Array.from({length:64},(_,i)=>empty303Step(i));
+        for(let n=0;n<16;n++) {
+          const src=track.patterns[p][n];
+          const clamped=Math.max(24,Math.min(60,src.note));
+          const octave=clamped<36?-1:clamped<48?0:1;
+          const note=Math.max(0,Math.min(12,clamped-(36+octave*12)));
+          steps[n]={stepIndex:n,note,gateFraction:.6,octave,isDown:octave<0,isUp:octave>0,isAccent:src.accent,isSlide:src.slide,isRest:!src.on};
+        }
+        list[p]={steps,stepCount:16,isTriplet:false,mode:'pattern'};
+      }
+      return list;
+    };
+    const convert808=track=>{
+      const list=Array.from({length:32},()=>({steps:Array.from({length:12},()=>Array(64).fill(false)),stepCount:16,isTriplet:false}));
+      for(let p=0;p<8;p++) {
+        const steps=Array.from({length:12},()=>Array(64).fill(false));
+        for(let n=0;n<16;n++) {
+          let ac=false;
+          for(let v=0;v<11;v++) {
+            const val=track.patterns[p][v][n];
+            if(val>0){steps[v+1][n]=true;if(val===2)ac=true;}
+          }
+          if(ac)steps[0][n]=true;
+        }
+        list[p]={steps,stepCount:16,isTriplet:false};
+      }
+      return list;
+    };
+    const webTo909Row=[1,2,3,4,5,6,7,11,10,9,8];
+    const convert909=track=>{
+      const list=Array.from({length:32},()=>({steps:Array.from({length:12},()=>Array(64).fill(0)),stepCount:16,isTriplet:false}));
+      for(let p=0;p<8;p++) {
+        const steps=Array.from({length:12},()=>Array(64).fill(0));
+        for(let n=0;n<16;n++) {
+          let ac=false;
+          for(let v=0;v<11;v++) {
+            const val=track.patterns[p][v][n];
+            if(val>0){steps[webTo909Row[v]][n]=val;if(val===2)ac=true;}
+          }
+          if(ac)steps[0][n]=2;
+        }
+        list[p]={steps,stepCount:16,isTriplet:false};
+      }
+      return list;
+    };
+
+    const clamp01=v=>Math.max(0,Math.min(1,Number(v)||0));
+    const semi=v=>clamp01((v+12)/24);
+    const pan=v=>clamp01((v+1)*.5);
+    const anySolo=s.tracks.some(t=>t.solo);
+    const mixOn=i=>(!s.tracks[i].mute&&(!anySolo||s.tracks[i].solo))?1:0;
+    const f=s.fx, v8=s.tracks[2].voices, v9=s.tracks[3].voices;
+    const delaySteps=[1,2,3,4,6,8][f.delayTime]||4;
+
+    const paramPairs=[
+      // Synth 1 (0x1000..0x100d)
+      [0x1000,semi(s.tracks[0].tune)],[0x1001,clamp01(s.tracks[0].cutoff)],[0x1002,clamp01(s.tracks[0].resonance)],
+      [0x1003,clamp01(s.tracks[0].env)],[0x1004,clamp01(s.tracks[0].decay)],[0x1005,clamp01(s.tracks[0].accent)],
+      [0x1006,s.tracks[0].wave==='square'?1:0],[0x1007,clamp01(s.tracks[0].level)],[0x1008,pan(s.tracks[0].pan)],
+      [0x1009,f.delayOn?clamp01(f.delayMix):0],[0x100a,mixOn(0)],[0x100b,f.distOn?1:0],[0x100c,f.pcfOn?1:0],[0x100d,0],
+      // Synth 2 (0x2000..0x200d)
+      [0x2000,semi(s.tracks[1].tune)],[0x2001,clamp01(s.tracks[1].cutoff)],[0x2002,clamp01(s.tracks[1].resonance)],
+      [0x2003,clamp01(s.tracks[1].env)],[0x2004,clamp01(s.tracks[1].decay)],[0x2005,clamp01(s.tracks[1].accent)],
+      [0x2006,s.tracks[1].wave==='square'?1:0],[0x2007,clamp01(s.tracks[1].level)],[0x2008,pan(s.tracks[1].pan)],
+      [0x2009,f.delayOn?clamp01(f.delayMix):0],[0x200a,mixOn(1)],[0x200b,f.distOn?1:0],[0x200c,f.pcfOn?1:0],[0x200d,0],
+      // 808 (0x3000..0x3021)
+      [0x3000,0],[0x3001,0],[0x3002,0],[0x3003,0],[0x3004,0],[0x3005,.5],
+      [0x3006,semi(v8[0].tune)],[0x3007,clamp01(v8[0].decay)],[0x3008,clamp01(v8[0].level)],
+      [0x3009,semi(v8[1].tune)],[0x300a,clamp01(v8[1].decay)],[0x300b,clamp01(v8[1].level)],
+      [0x300c,semi(v8[2].tune)],[0x300d,clamp01(v8[2].level)],
+      [0x300e,semi(v8[3].tune)],[0x300f,clamp01(v8[3].level)],
+      [0x3010,semi(v8[4].tune)],[0x3011,clamp01(v8[4].level)],
+      [0x3012,clamp01(v8[5].level)],[0x3013,clamp01(v8[6].level)],[0x3014,clamp01(v8[7].level)],
+      [0x3015,semi(v8[8].tune)],[0x3016,clamp01(v8[8].decay)],[0x3017,clamp01(v8[8].level)],
+      [0x3018,clamp01(v8[9].decay)],[0x3019,clamp01(v8[9].level)],[0x301a,clamp01(v8[10].level)],
+      [0x301b,clamp01(s.tracks[2].level)],[0x301c,pan(s.tracks[2].pan)],[0x301d,f.delayOn?clamp01(f.delayMix*.5):0],
+      [0x301e,mixOn(2)],[0x301f,f.distOn?1:0],[0x3020,f.pcfOn?1:0],[0x3021,0],
+      // 909 (0x4000..0x4022)
+      [0x4000,.5],[0x4001,.5],
+      [0x4002,semi(v9[0].tune)],[0x4003,.5],[0x4004,clamp01(v9[0].decay)],[0x4005,clamp01(v9[0].level)],
+      [0x4006,semi(v9[1].tune)],[0x4007,.5],[0x4008,clamp01(v9[1].decay)],[0x4009,clamp01(v9[1].level)],
+      [0x400a,semi(v9[2].tune)],[0x400b,clamp01(v9[2].decay)],[0x400c,clamp01(v9[2].level)],
+      [0x400d,semi(v9[3].tune)],[0x400e,clamp01(v9[3].decay)],[0x400f,clamp01(v9[3].level)],
+      [0x4010,semi(v9[4].tune)],[0x4011,clamp01(v9[4].decay)],[0x4012,clamp01(v9[4].level)],
+      [0x4013,clamp01(v9[5].level)],[0x4014,clamp01(v9[6].level)],
+      [0x4015,clamp01(v9[10].decay)],[0x4016,clamp01(v9[9].decay)],[0x4017,clamp01(Math.max(v9[9].level,v9[10].level))],
+      [0x4018,semi(v9[8].tune)],[0x4019,clamp01(v9[8].level)],
+      [0x401a,semi(v9[7].tune)],[0x401b,clamp01(v9[7].level)],
+      [0x401c,clamp01(s.tracks[3].level)],[0x401d,pan(s.tracks[3].pan)],[0x401e,f.delayOn?clamp01(f.delayMix*.5):0],
+      [0x401f,mixOn(3)],[0x4020,f.distOn?1:0],[0x4021,f.pcfOn?1:0],[0x4022,0],
+      // FX (0x5000..0x5013)
+      [0x5000,clamp01(f.volume)],[0x5001,f.compOn?1:0],[0x5002,f.pcfOn?1:0],[0x5003,f.pcfPattern],
+      [0x5004,f.pcfType==='bandpass'?1:0],[0x5005,clamp01(f.pcfCutoff)],[0x5006,clamp01(f.pcfRes)],
+      [0x5007,clamp01(f.pcfDepth)],[0x5008,.5],[0x5009,f.delayOn?1:0],[0x500a,delaySteps],[0x500b,0],
+      [0x500c,clamp01(f.feedback)],[0x500d,.5],[0x500e,f.distOn?1:0],[0x500f,clamp01(f.drive)],[0x5010,.5],
+      [0x5011,f.compOn?1:0],[0x5012,clamp01((f.ratio-1)/19)],[0x5013,clamp01((f.threshold+48)/48)],
+      // Clock (0x6000..0x6001)
+      [0x6000,s.tempo],[0x6001,clamp01(s.swing)]
+    ];
+
+    const arr=s.arrangement?validateArrangement(s.arrangement):songToArrangement(s.song,true);
+    return {
+      format:'Redbird.song',
+      version:6,
+      title:s.title,
+      patterns303One:convert303(s.tracks[0]),
+      patterns303Two:convert303(s.tracks[1]),
+      patterns808:convert808(s.tracks[2]),
+      patterns909:convert909(s.tracks[3]),
+      selections:s.tracks.map(t=>t.pattern),
+      parameters:paramPairs.map(([address,value])=>({address,value})),
+      arrangement:{mode:s.mode,loop:arr.loop!==false,tracks:arr.tracks}
+    };
+  }
+
   const stepDuration=(tempo,swing,step)=>15/tempo*(1+(step%2===0?swing:-swing));
   function songPosition(song,bar) {
     const total=song.reduce((sum,x)=>sum+x.repeats,0);
@@ -101,7 +397,27 @@
       pos-=song[index].repeats;
     }
   }
-  const api={VOICES,clone,blankBass,blankDrums,createSession,demo,validateSession,stepDuration,songPosition};
+  function arrangementDurationBeats(arrangement) {
+    if(!arrangement||!Array.isArray(arrangement.tracks))return 0;
+    let max=0;
+    for(const track of arrangement.tracks) for(const b of track) max=Math.max(max,b.startBeat+b.durationBeats);
+    return max;
+  }
+  function trackPatternAtBar(session,trackIndex,bar) {
+    if(session.arrangement&&Array.isArray(session.arrangement.tracks)) {
+      const totalBeats=arrangementDurationBeats(session.arrangement);
+      if(totalBeats<=0)return null;
+      const rawBeat=bar*4;
+      const beat=session.arrangement.loop!==false?((rawBeat%totalBeats)+totalBeats)%totalBeats:rawBeat;
+      if(beat>=totalBeats)return null;
+      const block=session.arrangement.tracks[trackIndex]?.find(b=>beat>=b.startBeat&&beat<b.startBeat+b.durationBeats);
+      return block?block.pattern:null;
+    }
+    return songPosition(session.song,bar).pattern;
+  }
+
+  const api={VOICES,clone,blankBass,blankDrums,createSession,demo,validateSession,stepDuration,songPosition,
+    songToArrangement,validateArrangement,arrangementDurationBeats,trackPatternAtBar,toDesktopSong,fromDesktopSong};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
   root.RedbirdModel=api;
 })(typeof globalThis==='undefined'?window:globalThis);

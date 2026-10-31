@@ -468,34 +468,44 @@ private func freeBlackKey(_ midi: Int) -> Bool {
     }
 
     private var keyboardColumn: some View {
-        VStack(spacing: 0) {
-            ForEach((0...127).reversed(), id: \.self) { midi in
-                Button {
-                    audition(midi)
-                } label: {
-                    ZStack(alignment: .leading) {
-                        Rectangle().fill(Color(white: 0.8))
-                        if freeBlackKey(midi) {
-                            Rectangle().fill(Color(white: 0.08)).frame(width: 38)
-                        }
-                        if midi % 12 == 0 {
-                            Text(freeNoteLabel(midi))
-                                .font(.system(size: 8))
-                                .foregroundStyle(Color(white: 0.3))
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                                .padding(.trailing, 3)
-                        }
+        ZStack(alignment: .topLeading) {
+            Color.clear
+                .frame(width: 1, height: noteHeight)
+                .offset(y: CGFloat(127 - 48) * noteHeight)
+                .id(48)
+            Canvas { context, size in
+                context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(white: 0.8)))
+                var dividers = Path()
+                for row in 0..<totalRows {
+                    let midi = 127 - row
+                    let y = CGFloat(row) * noteHeight
+                    if freeBlackKey(midi) {
+                        context.fill(Path(CGRect(x: 0, y: y, width: 38, height: noteHeight)), with: .color(Color(white: 0.08)))
                     }
-                    .frame(width: 62, height: noteHeight)
-                    .overlay(alignment: .bottom) {
-                        Rectangle().fill(Color.black.opacity(0.3)).frame(height: 0.5)
+                    dividers.move(to: CGPoint(x: 0, y: y + noteHeight))
+                    dividers.addLine(to: CGPoint(x: size.width, y: y + noteHeight))
+                    if midi % 12 == 0 {
+                        context.draw(
+                            Text(freeNoteLabel(midi)).font(.system(size: 8)).foregroundColor(Color(white: 0.3)),
+                            at: CGPoint(x: size.width - 12, y: y + noteHeight * 0.5)
+                        )
                     }
                 }
-                .buttonStyle(.plain)
-                .id(midi)
-                .accessibilityLabel("Ton \(freeNoteLabel(midi)) vorhören")
+                context.stroke(dividers, with: .color(Color.black.opacity(0.3)), lineWidth: 0.5)
             }
+            .frame(width: 62, height: canvasHeight)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onEnded { value in
+                        let row = Int(value.location.y / max(1, noteHeight))
+                        let midi = max(0, min(127, 127 - row))
+                        audition(midi)
+                    }
+            )
+            .accessibilityLabel("Klaviatur C-1 bis G9 vorhören")
         }
+        .frame(width: 62, height: canvasHeight)
     }
 
     private var footerBar: some View {
@@ -729,33 +739,36 @@ private func freeBlackKey(_ midi: Int) -> Bool {
                 .foregroundColor(Color(white: 0.6))
                 .frame(width: 62, alignment: .trailing)
                 .padding(.trailing, 4)
-            GeometryReader { geo in
+            Canvas { context, size in
                 let totalSteps = state.displayedStepCount
-                let visible = FreeSynthRollInteraction.visibleStepRange(offset: horizontalOffset, width: geo.size.width, columnWidth: col, totalSteps: totalSteps)
-                ZStack(alignment: .leading) {
-                    ForEach(visible, id: \.self) { step in
-                        let active = isSlide ? isStepSlide(step) : isStepAccent(step)
-                        let x = CGFloat(step) * col - horizontalOffset
-                        Button {
-                            if isSlide {
-                                toggleStepSlide(step)
-                            } else {
-                                toggleStepAccent(step)
-                            }
-                        } label: {
-                            RoundedRectangle(cornerRadius: 1.5)
-                                .fill(active ? (isSlide ? RackDesign.amber : RackDesign.orange) : Color(white: 0.22))
-                                .frame(width: max(10, min(col - 2, 22)), height: 11)
-                                .overlay(RoundedRectangle(cornerRadius: 1.5).stroke(Color.black.opacity(0.6), lineWidth: 0.5))
-                        }
-                        .buttonStyle(.plain)
-                        .position(x: x + col / 2, y: geo.size.height / 2)
-                        .accessibilityLabel("\(title) Step \(step + 1)")
-                    }
+                let visible = FreeSynthRollInteraction.visibleStepRange(offset: horizontalOffset, width: size.width, columnWidth: col, totalSteps: totalSteps)
+                let boxW = max(10, min(col - 2, 22))
+                let boxH: CGFloat = 11
+                let activeColor = isSlide ? RackDesign.amber : RackDesign.orange
+                let inactiveColor = Color(white: 0.22)
+                for step in visible {
+                    let active = isSlide ? isStepSlide(step) : isStepAccent(step)
+                    let centerX = CGFloat(step) * col - horizontalOffset + col * 0.5
+                    let rect = CGRect(x: centerX - boxW * 0.5, y: (size.height - boxH) * 0.5, width: boxW, height: boxH)
+                    let path = Path(roundedRect: rect, cornerRadius: 1.5)
+                    context.fill(path, with: .color(active ? activeColor : inactiveColor))
+                    context.stroke(path, with: .color(Color.black.opacity(0.6)), lineWidth: 0.5)
                 }
-                .frame(width: geo.size.width, height: geo.size.height)
-                .clipped()
             }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onEnded { value in
+                        let step = Int((value.location.x + horizontalOffset) / max(1, col))
+                        guard (0..<state.displayedStepCount).contains(step) else { return }
+                        if isSlide {
+                            toggleStepSlide(step)
+                        } else {
+                            toggleStepAccent(step)
+                        }
+                    }
+            )
+            .accessibilityLabel("\(title) Steps")
         }
         .frame(height: 14)
         .background(RackDesign.graphite.opacity(0.85))

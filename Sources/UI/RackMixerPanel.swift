@@ -4,8 +4,8 @@ import RedbirdCore
 
 /// Shared by the standalone rack and AUv3. Continuous values are observed only by controls.
 @MainActor struct RackMixerPanel: View {
-    static let collapsedHeight: CGFloat = 44
-    static let expandedHeight: CGFloat = 450
+    static let collapsedHeight: CGFloat = 30
+    static let expandedHeight: CGFloat = 330
 
     let engine: AudioEngine
     @AppStorage("rackMixerExpanded") private var expanded = false
@@ -14,10 +14,10 @@ import RedbirdCore
         VStack(spacing: 0) {
             HStack(spacing: 14) {
                 Button { expanded.toggle() } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
                         Text("Mixer")
-                    }.font(.system(size: 14, weight: .bold, design: .monospaced))
+                    }.font(.system(size: 13, weight: .bold, design: .monospaced))
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Mixer")
@@ -25,10 +25,10 @@ import RedbirdCore
                 MixerCompatibilityStatus(state: engine.mixerState)
                 Spacer(minLength: 8)
                 Button("Alle Stumm aufheben") { engine.clearMixerMutes() }
-                    .buttonStyle(RackButtonStyle(compact: true, height: 26))
+                    .buttonStyle(RackButtonStyle(compact: true, height: 22))
                 Button("Alle Solo aufheben") { engine.soloState.reset() }
-                    .buttonStyle(RackButtonStyle(compact: true, height: 26))
-            }.padding(.horizontal, 24).frame(height: 44)
+                    .buttonStyle(RackButtonStyle(compact: true, height: 22))
+            }.padding(.horizontal, 24).frame(height: Self.collapsedHeight)
             if expanded {
                 HStack(alignment: .top, spacing: 10) {
                     MixerChannel(state: engine.synth1State, engine: engine, unit: 0,
@@ -41,11 +41,12 @@ import RedbirdCore
                                  flags: mixerFlags(engine.tr909State))
                     MixerMaster(state: engine.fxState, meter: engine.vuMeter)
                         .frame(width: 190)
-                }.padding(.horizontal, 24).padding(.bottom, 16)
+                }.padding(.horizontal, 24).padding(.bottom, 10)
             }
         }
         .foregroundStyle(Color(white: 0.86))
         .frame(width: RackDesignLayout.width)
+        .transaction { $0.animation = nil }
         .modifier(RackPanelSurface())
     }
 }
@@ -109,17 +110,17 @@ private func mixerFlags(_ state: TR909State) -> AnyPublisher<MixerFlags, Never> 
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            Text(title).font(.system(size: 14, weight: .bold, design: .monospaced))
+        VStack(spacing: 8) {
+            Text(title).font(.system(size: 13, weight: .bold, design: .monospaced))
                 .foregroundStyle(RackDesign.amber)
-            HStack(alignment: .top, spacing: 18) {
+            HStack(alignment: .top, spacing: 16) {
                 RackFader("VOL", value: state.controlBinding(\.volume), publisher: state.rackVolumePublisher,
-                          height: 132, showMixerGain: true)
+                          height: 104, showMixerGain: true)
                     .midiLearnParameter(ids[0])
                     .accessibilityLabel("\(title) Lautstärke")
-                VStack(spacing: 14) {
+                VStack(spacing: 10) {
                     RackKnob("PAN", value: state.controlBinding(\.pan), publisher: state.rackPanPublisher,
-                             diameter: 36, dark: true, formatter: Self.panText,
+                             diameter: 32, dark: true, formatter: Self.panText,
                              accessibilityTitle: "\(title) Panorama")
                         .midiLearnParameter(ids[1])
                     HStack(spacing: 5) {
@@ -140,8 +141,8 @@ private func mixerFlags(_ state: TR909State) -> AnyPublisher<MixerFlags, Never> 
             MixerBypassButtons(state: state, title: title, publisher: flags)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12).padding(.vertical, 14)
-        .frame(maxWidth: .infinity).frame(height: 390)
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .frame(maxWidth: .infinity).frame(height: 290)
         .background(RackDesign.darkChassisDeep)
         .clipShape(RoundedRectangle(cornerRadius: 4))
         .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.white.opacity(0.1)))
@@ -165,8 +166,8 @@ private func mixerFlags(_ state: TR909State) -> AnyPublisher<MixerFlags, Never> 
     var defaultValue: Float = 1
 
     var body: some View {
-        VStack(spacing: 4) {
-            RackKnob(title, value: value, publisher: publisher, diameter: 36, dark: true,
+        VStack(spacing: 3) {
+            RackKnob(title, value: value, publisher: publisher, diameter: 32, dark: true,
                      defaultValue: defaultValue, accessibilityTitle: accessibilityTitle)
                 .midiLearnParameter(parameter)
             MixerPercentReadout(initial: value.wrappedValue, publisher: publisher)
@@ -271,27 +272,24 @@ private func mixerFlags(_ state: TR909State) -> AnyPublisher<MixerFlags, Never> 
     let state: MasterFXState
     let meter: VUMeterState
     var body: some View {
-        VStack(spacing: 16) {
-            Text("MASTER").font(.system(size: 14, weight: .bold, design: .monospaced))
+        VStack(spacing: 8) {
+            Text("MASTER").font(.system(size: 13, weight: .bold, design: .monospaced))
                 .foregroundStyle(RackDesign.amber)
-            HStack(alignment: .top, spacing: 24) {
-                VStack(spacing: 5) {
-                    NativeLiveMeter(meter: meter, kind: .rackMaster).frame(width: 86, height: 145)
+            HStack(alignment: .top, spacing: 20) {
+                VStack(spacing: 4) {
+                    NativeLiveMeter(meter: meter, kind: .rackMaster).frame(width: 82, height: 112)
                         .accessibilityLabel("Master Stereo-Pegel")
-                    HStack { Text("L"); Spacer(); Text("R") }.frame(width: 82)
+                    HStack { Text("L"); Spacer(); Text("R") }.frame(width: 78)
                         .font(.system(size: 9, design: .monospaced))
                 }
                 RackFader("VOL", value: state.controlBinding(\.masterVolume),
-                          publisher: state.$masterVolume.eraseToAnyPublisher(), height: 132, showMixerGain: true)
+                          publisher: state.$masterVolume.eraseToAnyPublisher(), height: 104, showMixerGain: true)
                     .midiLearnParameter(.fxMasterVolume)
                     .accessibilityLabel("Master Lautstärke")
             }
             MixerGlobalPowerStatus(state: state)
-            Text("Globale Klangparameter\nim Effektbereich")
-                .font(.system(size: 10)).foregroundStyle(Color.gray)
-                .multilineTextAlignment(.center)
             Spacer(minLength: 0)
-        }.padding(.vertical, 14).frame(maxWidth: .infinity).frame(height: 390)
+        }.padding(.vertical, 8).frame(maxWidth: .infinity).frame(height: 290)
             .background(RackDesign.graphite).clipShape(RoundedRectangle(cornerRadius: 4))
             .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.white.opacity(0.1)))
     }

@@ -5,36 +5,59 @@ import RedbirdCore
 
 enum RackDesignLayout {
     static let width: CGFloat = 1476
-    static let headerHeight: CGFloat = 100
+    static let columnSpacing: CGFloat = 8
+    static let twoColumnWidth: CGFloat = width * 2 + columnSpacing
+    static let headerHeight: CGFloat = 76
+    static let twoColumnHeaderHeight: CGFloat = 46
     static let instrumentsWidth: CGFloat = 1232
     static let patternRailWidth: CGFloat = 160
-    static let synthHeight: CGFloat = 188
-    static let pianoHeight: CGFloat = 250
-    static let minPianoHeight: CGFloat = 208
+    static let synthHeight: CGFloat = 156
+    static let pianoHeight: CGFloat = 200
+    static let minPianoHeight: CGFloat = 168
     static let maxPianoHeight: CGFloat = 720
-    static func synthPanelHeight(expanded: Bool, editorHeight: CGFloat = pianoHeight) -> CGFloat {
-        synthHeight + (expanded ? editorHeight : 28)
+    static func canvasWidth(twoColumns: Bool) -> CGFloat {
+        twoColumns ? twoColumnWidth : width
     }
-    static let drumHeight: CGFloat = 258
-    static let drumGridHeight: CGFloat = 226
+    static func synthPanelHeight(expanded: Bool, editorHeight: CGFloat = pianoHeight) -> CGFloat {
+        synthHeight + (expanded ? editorHeight : 24)
+    }
+    static let drumHeight: CGFloat = 224
+    static let drumBodyHeight: CGFloat = 198
+    static let drumGridHeight: CGFloat = 192
 
-    static func scale(mode: String, available: CGSize, contentHeight: CGFloat) -> CGFloat {
-        if mode == "fit" { return max(0.1, min(available.width / width, available.height / max(1, contentHeight))) }
-        if mode == "width" { return max(0.1, available.width / width) }
+    static func scale(mode: String, available: CGSize, contentHeight: CGFloat, contentWidth: CGFloat = width) -> CGFloat {
+        let baseW = max(1, contentWidth)
+        if mode == "fit" { return max(0.1, min(available.width / baseW, available.height / max(1, contentHeight))) }
+        if mode == "width" { return max(0.1, available.width / baseW) }
         return max(0.1, CGFloat(Double(mode) ?? 1))
     }
 
     /// Determines the scale for rendering the rack canvas.
-    /// When mode is "fit" or "width", it scales to available width so the rack remains readable
-    /// and allows vertical scrolling when available vertical space does not suffice.
-    static func effectiveScale(mode: String, available: CGSize, contentHeight: CGFloat) -> CGFloat {
+    /// In fullscreen or two-column mode, "fit" scales to show the entire open rack at once so as many elements as possible are visible side by side.
+    /// In single-column windowed mode, "fit" scales down to window width on narrow windows (allowing vertical scroll) and avoids over-magnifying above 1x if vertical content would clip.
+    static func effectiveScale(
+        mode: String,
+        available: CGSize,
+        contentHeight: CGFloat,
+        contentWidth: CGFloat = width,
+        isFullScreen: Bool = false,
+        twoColumns: Bool = false
+    ) -> CGFloat {
+        let baseW = max(1, contentWidth)
         if mode == "fit" {
-            let widthScale = max(0.1, available.width / width)
-            // Scale to width; if the scaled content height exceeds available height,
-            // vertical space is insufficient and the ScrollView will scroll vertically.
+            let safeW = available.width.isFinite && available.width > 1 ? available.width : baseW
+            let safeH = available.height.isFinite && available.height > 1 ? available.height : max(1, contentHeight)
+            let widthScale = max(0.1, safeW / baseW)
+            let heightScale = max(0.1, safeH / max(1, contentHeight))
+            if isFullScreen || twoColumns {
+                return max(0.45, min(widthScale, heightScale))
+            }
+            if widthScale > 1.0 {
+                return max(1.0, min(widthScale, heightScale))
+            }
             return widthScale
         }
-        return scale(mode: mode, available: available, contentHeight: contentHeight)
+        return scale(mode: mode, available: available, contentHeight: contentHeight, contentWidth: baseW)
     }
 }
 
@@ -76,51 +99,23 @@ struct RackButtonStyle: ButtonStyle {
     var compact = false
     var height: CGFloat? = nil
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        let topColor = selected ? tint.opacity(0.98) : Color(white: 0.25)
+        let bottomColor = selected ? tint.opacity(0.78) : Color(white: 0.08)
+        return configuration.label
             .font(.system(size: compact ? 9.5 : 12, weight: .semibold, design: .monospaced))
             .lineLimit(1)
             .minimumScaleFactor(0.75)
             .foregroundStyle(selected ? Color.black : Color(white: 0.88))
-            .padding(.horizontal, compact ? 5 : 11).frame(height: height ?? (compact ? 23 : 30))
+            .padding(.horizontal, compact ? 5 : 9).frame(height: height ?? (compact ? 22 : 26))
             .background(
-                Group {
-                    if selected {
-                        LinearGradient(
-                            stops: [
-                                .init(color: tint.opacity(0.98), location: 0),
-                                .init(color: tint, location: 0.3),
-                                .init(color: tint.opacity(0.78), location: 1)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .shadow(color: tint.opacity(0.65), radius: 4)
-                    } else {
-                        LinearGradient(
-                            stops: [
-                                .init(color: Color(white: 0.26), location: 0),
-                                .init(color: Color(white: 0.18), location: 0.18),
-                                .init(color: Color(white: 0.11), location: 0.85),
-                                .init(color: Color(white: 0.07), location: 1)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    }
-                }
+                RoundedRectangle(cornerRadius: 3.5)
+                    .fill(LinearGradient(colors: [topColor, bottomColor], startPoint: .top, endPoint: .bottom))
             )
-            .clipShape(RoundedRectangle(cornerRadius: 3.5))
-            .overlay(RoundedRectangle(cornerRadius: 3.5).stroke(Color.black, lineWidth: 1.2))
             .overlay(
-                RoundedRectangle(cornerRadius: 3)
-                    .stroke(
-                        selected ? Color.white.opacity(0.4) : Color.white.opacity(configuration.isPressed ? 0.03 : 0.12),
-                        lineWidth: 1
-                    )
-                    .padding(1)
+                RoundedRectangle(cornerRadius: 3.5)
+                    .strokeBorder(selected ? tint : Color.black, lineWidth: 1.1)
             )
-            .scaleEffect(configuration.isPressed ? 0.96 : 1.0)
-            .opacity(configuration.isPressed ? 0.85 : 1)
+            .opacity(configuration.isPressed ? 0.82 : 1)
     }
 }
 
@@ -136,62 +131,40 @@ struct RackPanelSurface: ViewModifier {
                 }
             }
             .overlay {
-                // Subtle horizontal hairline brushed texture
+                // Fast batched horizontal brushed lines + 4 corner mounting screws in a single Canvas (1 node instead of 265)
                 Canvas { context, size in
-                    for row in 0..<Int(size.height * 2) {
-                        let brightness = sin(Double(row) * 12.9898) * 0.5 + 0.5
-                        let alpha = metal ? (brightness * 0.07) : (brightness * 0.035)
-                        context.fill(Path(CGRect(x: 0, y: CGFloat(row) / 2, width: size.width, height: 0.35)), with: .color(Color.white.opacity(alpha)))
+                    var lines = Path()
+                    var y: CGFloat = 1.5
+                    while y < size.height {
+                        lines.move(to: CGPoint(x: 0, y: y))
+                        lines.addLine(to: CGPoint(x: size.width, y: y))
+                        y += 3.0
                     }
+                    context.stroke(lines, with: .color(Color.white.opacity(metal ? 0.045 : 0.022)), lineWidth: 0.5)
+
+                    let centers = [
+                        CGPoint(x: 12.5, y: 12.5),
+                        CGPoint(x: size.width - 12.5, y: 12.5),
+                        CGPoint(x: 12.5, y: size.height - 12.5),
+                        CGPoint(x: size.width - 12.5, y: size.height - 12.5)
+                    ]
+                    var holes = Path()
+                    var heads = Path()
+                    var slots = Path()
+                    for c in centers {
+                        holes.addEllipse(in: CGRect(x: c.x - 6.5, y: c.y - 6.5, width: 13, height: 13))
+                        heads.addEllipse(in: CGRect(x: c.x - 5, y: c.y - 5, width: 10, height: 10))
+                        slots.move(to: CGPoint(x: c.x - 2.6, y: c.y + 1.8))
+                        slots.addLine(to: CGPoint(x: c.x + 2.6, y: c.y - 1.8))
+                    }
+                    context.fill(holes, with: .color(Color.black.opacity(0.85)))
+                    context.fill(heads, with: .color(Color(white: 0.35)))
+                    context.stroke(heads, with: .color(Color(white: 0.52)), lineWidth: 1.0)
+                    context.stroke(slots, with: .color(Color.black.opacity(0.92)), lineWidth: 1.4)
                 }.allowsHitTesting(false)
             }
             .clipShape(RoundedRectangle(cornerRadius: 4))
             .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.black.opacity(0.9), lineWidth: 1.2))
-            .overlay(
-                RoundedRectangle(cornerRadius: 3)
-                    .stroke(
-                        LinearGradient(
-                            colors: [Color.white.opacity(metal ? 0.28 : 0.14), Color.clear, Color.black.opacity(0.5)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        lineWidth: 1
-                    )
-                    .padding(1)
-            )
-            // 4 corner rack mounting screws
-            .overlay(alignment: .topLeading) { screw.padding(6) }
-            .overlay(alignment: .topTrailing) { screw.padding(6) }
-            .overlay(alignment: .bottomLeading) { screw.padding(6) }
-            .overlay(alignment: .bottomTrailing) { screw.padding(6) }
-    }
-    
-    private var screw: some View {
-        ZStack {
-            // Dark recessed outer hole
-            Circle().fill(Color.black.opacity(0.85)).frame(width: 13, height: 13)
-            // Specular machined washer rim
-            Circle().stroke(
-                LinearGradient(
-                    colors: [Color(white: 0.55), Color(white: 0.15), Color(white: 0.40)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ),
-                lineWidth: 1.2
-            ).frame(width: 12, height: 12)
-            // Convex screw head
-            Circle().fill(
-                LinearGradient(
-                    colors: [Color(white: 0.50), Color(white: 0.20), Color(white: 0.36)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            ).frame(width: 10, height: 10)
-            // Screw slot with depth highlight & shadow
-            Rectangle().fill(Color.black.opacity(0.95)).frame(width: 6.5, height: 1.4).rotationEffect(.degrees(-35))
-            Rectangle().fill(Color.white.opacity(0.4)).frame(width: 6.5, height: 0.5).offset(y: -0.6).rotationEffect(.degrees(-35))
-        }
-        .allowsHitTesting(false)
     }
 }
 
@@ -206,7 +179,6 @@ struct RackPanelSurface: ViewModifier {
     let accessibilityTitle: String
     @StateObject private var observer: ParameterValueObserver
     @State private var tracking = false
-    @State private var hovering = false
 
     init(_ title: String, value: Binding<Float>, publisher: AnyPublisher<Float, Never>, diameter: CGFloat = 48, tint: Color = RackDesign.cyan, dark: Bool = false, defaultValue: Float = 0.5, formatter: ((Float) -> String)? = nil, accessibilityTitle: String? = nil) {
         self.title = title; self.binding = value; self.diameter = diameter; self.tint = tint
@@ -216,11 +188,11 @@ struct RackPanelSurface: ViewModifier {
     }
 
     var body: some View {
-        VStack(spacing: diameter < 30 ? 3 : 7) {
-            Text(title).font(.system(size: diameter < 30 ? 7.5 : 10.5, weight: .bold, design: .monospaced))
+        VStack(spacing: diameter < 30 ? 2 : 4) {
+            Text(title).font(.system(size: diameter < 30 ? 7.5 : 10, weight: .bold, design: .monospaced))
                 .foregroundStyle(dark ? Color(white: 0.85) : Color(white: 0.15)).lineLimit(1).minimumScaleFactor(0.75)
             RackKnobFace(value: observer.value, diameter: diameter, tint: tint).equatable()
-                .overlay(NativeControlSurface(kind: .knob, logicalHeight: diameter, value: Binding(get: { observer.value }, set: { binding.wrappedValue = $0 }), defaultValue: defaultValue, onTrackingChanged: { tracking = $0 }, onHoverChanged: { hovering = $0 }))
+                .overlay(NativeControlSurface(kind: .knob, logicalHeight: diameter, value: Binding(get: { observer.value }, set: { binding.wrappedValue = $0 }), defaultValue: defaultValue, onTrackingChanged: { tracking = $0 }))
                 .overlay(alignment: .top) {
                     if tracking {
                         Text(formatter?(observer.value) ?? "\(Int((observer.value * 100).rounded())) %")
@@ -248,56 +220,45 @@ struct RackKnobFace: View, Equatable {
     let diameter: CGFloat
     let tint: Color
     var body: some View {
-        ZStack {
-            // Tactile drop shadow
-            Circle().fill(Color.black.opacity(0.65)).frame(width: diameter, height: diameter).offset(y: 2)
-            
-            // Machined knurled fluted rim (dark metallic ridges)
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [Color(white: 0.22), Color(white: 0.08), Color(white: 0.16)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .frame(width: diameter, height: diameter)
-                .overlay(
-                    Circle().stroke(Color.black, lineWidth: 1.2)
-                )
-            
-            // LED Value indicator arc with soft bloom
-            Circle().trim(from: 0, to: 0.75).stroke(Color.black.opacity(0.85), lineWidth: max(2, diameter * 0.08)).rotationEffect(.degrees(135)).padding(diameter * 0.06)
-            Circle().trim(from: 0, to: CGFloat(max(0, min(1, value))) * 0.75)
-                .stroke(tint, style: StrokeStyle(lineWidth: max(2, diameter * 0.08), lineCap: .round))
-                .shadow(color: tint.opacity(0.75), radius: 2.5)
-                .rotationEffect(.degrees(135))
-                .padding(diameter * 0.06)
-            
-            // Spun aluminum rotor face
-            Circle()
-                .fill(
-                    LinearGradient(
-                        colors: [Color(white: 0.42), Color(white: 0.28), Color(white: 0.16), Color(white: 0.32)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .padding(diameter * 0.14)
-                .overlay(
-                    Circle().stroke(Color.black.opacity(0.9), lineWidth: 1).padding(diameter * 0.14)
-                )
-                .overlay(
-                    Circle().stroke(Color.white.opacity(0.18), lineWidth: 0.8).padding(diameter * 0.17)
-                )
-            
-            // High-visibility glowing red notch indicator (inspired by Redbird potentiometer)
-            Capsule()
-                .fill(RackDesign.red)
-                .shadow(color: RackDesign.red.opacity(0.85), radius: 1.5)
-                .frame(width: max(1.8, diameter * 0.065), height: diameter * 0.26)
-                .offset(y: -diameter * 0.22)
-                .rotationEffect(.degrees(-135 + Double(value) * 270))
+        Canvas { context, size in
+            let d = min(size.width, size.height)
+            let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+            let outerRect = CGRect(x: center.x - d * 0.5, y: center.y - d * 0.5, width: d, height: d)
+
+            // Drop shadow & outer rim
+            context.fill(Path(ellipseIn: outerRect.offsetBy(dx: 0, dy: 1.5)), with: .color(Color.black.opacity(0.6)))
+            context.fill(Path(ellipseIn: outerRect), with: .color(Color(white: 0.15)))
+            context.stroke(Path(ellipseIn: outerRect.insetBy(dx: 0.6, dy: 0.6)), with: .color(.black), lineWidth: 1.1)
+
+            // Value arc
+            let arcRadius = d * 0.44
+            let trackStroke = max(2, d * 0.08)
+            var trackArc = Path()
+            trackArc.addArc(center: center, radius: arcRadius, startAngle: .degrees(135), endAngle: .degrees(45), clockwise: false)
+            context.stroke(trackArc, with: .color(Color.black.opacity(0.85)), style: StrokeStyle(lineWidth: trackStroke, lineCap: .round))
+
+            let clamped = Double(max(0, min(1, value)))
+            if clamped > 0.001 {
+                var valArc = Path()
+                valArc.addArc(center: center, radius: arcRadius, startAngle: .degrees(135), endAngle: .degrees(135 + clamped * 270), clockwise: false)
+                context.stroke(valArc, with: .color(tint), style: StrokeStyle(lineWidth: trackStroke, lineCap: .round))
+            }
+
+            // Inner rotor face
+            let inset = d * 0.14
+            let innerRect = outerRect.insetBy(dx: inset, dy: inset)
+            context.fill(Path(ellipseIn: innerRect), with: .color(Color(white: 0.28)))
+            context.stroke(Path(ellipseIn: innerRect), with: .color(Color.black.opacity(0.9)), lineWidth: 1)
+            context.stroke(Path(ellipseIn: innerRect.insetBy(dx: 1, dy: 1)), with: .color(Color.white.opacity(0.16)), lineWidth: 0.8)
+
+            // Indicator notch
+            let angle = (-135.0 + clamped * 270.0 - 90.0) * .pi / 180.0
+            let rStart = d * 0.10
+            let rEnd = d * 0.34
+            var notch = Path()
+            notch.move(to: CGPoint(x: center.x + CGFloat(cos(angle)) * rStart, y: center.y + CGFloat(sin(angle)) * rStart))
+            notch.addLine(to: CGPoint(x: center.x + CGFloat(cos(angle)) * rEnd, y: center.y + CGFloat(sin(angle)) * rEnd))
+            context.stroke(notch, with: .color(RackDesign.red), style: StrokeStyle(lineWidth: max(1.8, d * 0.065), lineCap: .round))
         }
         .frame(width: diameter, height: diameter)
     }

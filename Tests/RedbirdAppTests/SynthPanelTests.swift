@@ -82,9 +82,9 @@ import RedbirdCore
         withExtendedLifetime(token) {}
     }
     func testFixedPanelHeightIncludesIndependentEditor() {
-        XCTAssertEqual(RackDesignLayout.synthHeight, 188)
+        XCTAssertEqual(RackDesignLayout.synthHeight, 156)
         XCTAssertEqual(RackDesignLayout.synthPanelHeight(expanded: true), RackDesignLayout.synthHeight + RackDesignLayout.pianoHeight)
-        XCTAssertEqual(RackDesignLayout.synthPanelHeight(expanded: false), 216)
+        XCTAssertEqual(RackDesignLayout.synthPanelHeight(expanded: false), 180)
     }
     func testActualBound303LimitsPreserveTrackAndTelemetrySendsNoCommands() {
         let host = AudioEngine(startDevice: false, startPolling: false)

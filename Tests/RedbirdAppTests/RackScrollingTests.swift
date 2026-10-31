@@ -37,7 +37,7 @@ import RedbirdCore
         XCTAssertEqual(scrolls.count, 1, "Mixer and editors must share one vertical scroll area")
         let scroll = try XCTUnwrap(scrolls.first)
         let document = try XCTUnwrap(scroll.documentView)
-        XCTAssertGreaterThan(document.bounds.height, 1500 * 980 / RackDesignLayout.width,
+        XCTAssertGreaterThan(document.bounds.height, 1300 * 980 / RackDesignLayout.width,
                              "The scroll document must include the expanded mixer and the full instrument column")
         XCTAssertGreaterThan(document.bounds.height, scroll.contentView.bounds.height + 100)
         let expandedHeight = document.bounds.height
@@ -46,7 +46,7 @@ import RedbirdCore
         view.layoutSubtreeIfNeeded()
         if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) { view.cacheDisplay(in: view.bounds, to: bitmap) }
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-        XCTAssertLessThan(document.bounds.height, expandedHeight - 200,
+        XCTAssertLessThan(document.bounds.height, expandedHeight - 175,
                           "Collapsing the mixer must update the scroll extent")
         defaults.set(true, forKey: "rackMixerExpanded")
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))

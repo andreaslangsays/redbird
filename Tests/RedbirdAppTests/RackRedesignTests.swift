@@ -112,7 +112,64 @@ import RedbirdCore
 
         let stripCompact = NSHostingView(rootView: RackMixerStrip(state: engine.tr808State, solo: engine.soloState, unit: 2, compact: true).environmentObject(RackMIDILearnSession()))
         XCTAssertEqual(stripCompact.fittingSize.width, 106, accuracy: 0.5)
-        XCTAssertEqual(stripCompact.fittingSize.height, 226, accuracy: 0.5)
+        XCTAssertEqual(stripCompact.fittingSize.height, RackDesignLayout.drumBodyHeight, accuracy: 0.5)
+    }
+
+    func testFullScreenFitScaleFitsMaximumElementsSimultaneously() {
+        let fullScreenViewport = CGSize(width: 2560, height: 1440)
+        let expandedRackHeight: CGFloat = 1780
+        let fullScreenScale = RackDesignLayout.effectiveScale(
+            mode: "fit",
+            available: fullScreenViewport,
+            contentHeight: expandedRackHeight,
+            isFullScreen: true
+        )
+        XCTAssertLessThanOrEqual(RackDesignLayout.width * fullScreenScale, fullScreenViewport.width + 0.01)
+        XCTAssertLessThanOrEqual(expandedRackHeight * fullScreenScale, fullScreenViewport.height + 0.01)
+        XCTAssertEqual(fullScreenScale, 1440.0 / 1780.0, accuracy: 0.0001)
+
+        // In 2-column layout, width is 2960 and height is ~1000, filling the full 2560px screen width!
+        let twoColHeight: CGFloat = 1004
+        let twoColScale = RackDesignLayout.effectiveScale(
+            mode: "fit",
+            available: fullScreenViewport,
+            contentHeight: twoColHeight,
+            contentWidth: RackDesignLayout.twoColumnWidth,
+            isFullScreen: true,
+            twoColumns: true
+        )
+        XCTAssertEqual(RackDesignLayout.twoColumnWidth, 2960)
+        XCTAssertEqual(RackDesignLayout.twoColumnWidth * twoColScale, fullScreenViewport.width, accuracy: 0.01)
+        XCTAssertLessThanOrEqual(twoColHeight * twoColScale, fullScreenViewport.height + 0.01)
+        XCTAssertGreaterThan(twoColScale, fullScreenScale, "Two-column layout utilizes widescreen displays at a much larger, clearer scale")
+    }
+
+    func testSwitchingBetweenOneAndTwoColumnLayoutsIsFastWithoutRebuildingViews() throws {
+        let defaults = UserDefaults.standard
+        let oldCol = defaults.object(forKey: "rackAUTwoColumnLayout")
+        defer {
+            if let oldCol { defaults.set(oldCol, forKey: "rackAUTwoColumnLayout") }
+            else { defaults.removeObject(forKey: "rackAUTwoColumnLayout") }
+        }
+        let unit = try RackAudioUnit(componentDescription: RackAudioUnit.componentDescription)
+        let engine = AudioEngine(startDevice: false, startPolling: false, audioUnit: unit)
+        defer { engine.shutdown() }
+        let view = NSHostingView(rootView: AudioUnitRackView(engine: engine, unit: unit))
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 1920, height: 1080),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = view
+        window.orderBack(nil)
+        defer { window.orderOut(nil) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        view.layoutSubtreeIfNeeded()
+
+        let start = CFAbsoluteTimeGetCurrent()
+        for i in 0..<6 {
+            defaults.set(i % 2 == 0, forKey: "rackAUTwoColumnLayout")
+            view.layoutSubtreeIfNeeded()
+        }
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
+        XCTAssertLessThan(elapsedMs, 550.0, "6 consecutive 1-col/2-col switches must complete well under 550ms in Debug builds (was \(elapsedMs)ms)")
     }
 
     func testRackScrollsVerticallyWhenVerticalSpaceIsInsufficient() {

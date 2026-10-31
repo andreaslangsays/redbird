@@ -245,3 +245,35 @@ test('synth panels show LEDs, drum panel steps edit only the selected voice and 
  }
  assert.deepEqual(p.errors,[]);await p.close();
 });
+
+test('4-track visual timeline supports adding, repeating, moving and deleting blocks; desktop .redbirdsong export/import works',async()=>{
+ const p=await page();
+ assert.equal(await p.locator('#song-timeline .tl-row').count(),4);
+ const firstBlock=p.locator('#song-timeline .tl-row[data-unit="0"] .tl-block').first();
+ await firstBlock.click();
+ await p.locator('.tl-inspector [data-action="tl-rep"][data-delta="-1"]').click();
+ let s=await saveState(p);
+ assert.equal(s.arrangement.tracks[0][0].durationBeats,12);
+ await p.locator('.tl-inspector [data-action="tl-delete"]').click();
+ s=await saveState(p);
+ assert.equal(s.arrangement.tracks[0][0].startBeat,16);
+ const t1CountBefore=s.arrangement.tracks[1].length;
+ await p.locator('#song-timeline .tl-row[data-unit="1"] .tl-block-remove').first().click();
+ s=await saveState(p);
+ assert.equal(s.arrangement.tracks[1].length,t1CountBefore-1);
+ await p.fill('#session-title','iPad Desktop Bridge');
+ const pending=p.waitForEvent('download');
+ await p.click('#export-desktop');
+ const download=await pending;
+ assert.match(download.suggestedFilename(),/\.redbirdsong$/);
+ const raw=await fs.readFile(await download.path());
+ const doc=JSON.parse(raw);
+ assert.equal(doc.format,'Redbird.song');
+ assert.equal(doc.version,6);
+ await p.click('#new');
+ await p.setInputFiles('#file-input',{name:'bridge.redbirdsong',mimeType:'application/json',buffer:raw});
+ await p.waitForTimeout(150);
+ s=await state(p);
+ assert.equal(s.arrangement.tracks[1].length,t1CountBefore-1);
+ assert.deepEqual(p.errors,[]);await p.close();
+});

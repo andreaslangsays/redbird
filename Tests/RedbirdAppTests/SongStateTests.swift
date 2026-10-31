@@ -113,7 +113,7 @@ import RedbirdCore
         engine.songState.playheadBeat = 3
         let view = NSHostingView(rootView: SongArrangementPanel(engine: engine)
             .environmentObject(RackMIDILearnSession()))
-        let size = NSSize(width: 1476, height: 390)
+        let size = NSSize(width: 1476, height: SongArrangementPanel.expandedHeight)
         let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10000, y: -10000), size: size),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = view
@@ -122,7 +122,7 @@ import RedbirdCore
         RunLoop.main.run(until: Date().addingTimeInterval(0.15))
         view.layoutSubtreeIfNeeded()
         XCTAssertEqual(view.fittingSize.width, 1476, accuracy: 1)
-        XCTAssertEqual(view.fittingSize.height, 390, accuracy: 1)
+        XCTAssertEqual(view.fittingSize.height, SongArrangementPanel.expandedHeight, accuracy: 1)
         func scrollViews(_ node: NSView) -> [NSScrollView] {
             ((node as? NSScrollView).map { [$0] } ?? []) + node.subviews.flatMap(scrollViews)
         }

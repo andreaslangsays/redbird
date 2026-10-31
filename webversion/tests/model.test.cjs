@@ -53,4 +53,39 @@ if (fs.existsSync(file)) {
    }
    assert.notDeepEqual(M.demo(0),M.demo(1));
  });
+ test('desktop .redbirdsong export and import roundtrip preserves arrangement, patterns and parameters', () => {
+   const s = M.demo(0);
+   s.title = 'iPad Acid Sketch';
+   s.arrangement = {
+     loop: false,
+     tracks: [
+       [{id: 1, pattern: 0, startBeat: 0, durationBeats: 8}, {id: 2, pattern: 2, startBeat: 8, durationBeats: 4}],
+       [{id: 3, pattern: 1, startBeat: 4, durationBeats: 4}],
+       [{id: 4, pattern: 0, startBeat: 0, durationBeats: 12}],
+       []
+     ]
+   };
+   const doc = M.toDesktopSong(s);
+   assert.equal(doc.format, 'Redbird.song');
+   assert.equal(doc.version, 6);
+   assert.equal(doc.patterns303One.length, 32);
+   assert.equal(doc.patterns808.length, 32);
+   assert.equal(doc.parameters.length, 119);
+   assert.equal(doc.arrangement.tracks.length, 4);
+
+   const imported = M.fromDesktopSong(doc);
+   assert.equal(imported.title, 'iPad Acid Sketch');
+   assert.equal(imported.tempo, s.tempo);
+   assert.deepEqual(imported.tracks[0].patterns[0], s.tracks[0].patterns[0]);
+   assert.deepEqual(imported.tracks[3].patterns[0], s.tracks[3].patterns[0]);
+   assert.deepEqual(
+     imported.tracks[2].patterns[0].map(r => r.map(Boolean)),
+     s.tracks[2].patterns[0].map(r => r.map(Boolean))
+   );
+   assert.equal(M.trackPatternAtBar(imported, 0, 0), 0);
+   assert.equal(M.trackPatternAtBar(imported, 0, 2), 2);
+   assert.equal(M.trackPatternAtBar(imported, 1, 0), null);
+   assert.equal(M.trackPatternAtBar(imported, 1, 1), 1);
+   assert.equal(M.trackPatternAtBar(imported, 3, 0), null);
+ });
 }

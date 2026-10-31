@@ -95,22 +95,22 @@ import RedbirdCore
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(title).font(.system(size: 22, weight: .heavy, design: .rounded))
+                Text(title).font(.system(size: 18, weight: .heavy, design: .rounded))
                     .foregroundStyle(dark ? RackDesign.orange : Color(white: 0.2))
                 RackPopupMenu(engine.builtinModID(unit: unit).flatMap(BuiltinModCatalog.preset)?.name ?? "Werkssamples", width:135, items:[RackPopupItem("Werkssamples"){engine.openBuiltinMod(nil,unit:unit)}] + BuiltinModCatalog.presets.map { preset in RackPopupItem(preset.name,id:preset.id){engine.openBuiltinMod(preset,unit:unit)} }).accessibilityLabel("\(title) Klangset")
                 Spacer()
                 Text("RHYTHM COMPOSER").font(.system(size: 8, weight: .bold, design: .monospaced)).foregroundStyle(dark ? Color(white: 0.6) : Color(white: 0.35))
-            }.padding(.horizontal, 16).frame(height: 32)
+            }.padding(.horizontal, 16).frame(height: 26)
             HStack(alignment: .top, spacing: 0) {
-                rail().frame(height: 226)
-                VStack(spacing: 3) {
+                rail().frame(height: RackDesignLayout.drumBodyHeight)
+                VStack(spacing: 2) {
                     HStack(alignment: .top, spacing: 0) {
                         ForEach(channels) { channel in
-                            VStack(spacing: 3) {
+                            VStack(spacing: 2) {
                                 Button(channelTitle(channel.id)) { selected = channel.id; audition(channel.id) }
                                     .font(.system(size: 9, weight: .heavy, design: .monospaced))
                                     .foregroundStyle(selected == channel.id ? RackDesign.orange : dark ? Color(white: 0.85) : Color(white: 0.15))
-                                    .buttonStyle(.plain).frame(height: 20)
+                                    .buttonStyle(.plain).frame(height: 16)
                                     .accessibilityLabel("\(title) \(channelTitle(channel.id)) auswählen und vorhören")
                                 ForEach(channel.controls) { control in
                                     RackDescriptorKnob(state: state, control: control, dark: dark)
@@ -118,26 +118,26 @@ import RedbirdCore
                                 if let binding = variant(channel.id) {
                                     Button { binding.wrappedValue.toggle() } label: {
                                         Text(binding.wrappedValue ? "ALT" : "STD").font(.system(size: 7, weight: .bold))
-                                            .padding(3).background(binding.wrappedValue ? RackDesign.orange : Color.gray.opacity(0.3)).foregroundStyle(Color.black)
+                                            .padding(2).background(binding.wrappedValue ? RackDesign.orange : Color.gray.opacity(0.3)).foregroundStyle(Color.black)
                                     }.buttonStyle(.plain).accessibilityLabel("\(title) \(channel.title) Variante")
                                 }
-                            }.frame(maxWidth: .infinity).frame(height: 150, alignment: .top)
+                            }.frame(maxWidth: .infinity).frame(height: 126, alignment: .top)
                                 .background(selected == channel.id ? RackDesign.orange.opacity(0.08) : Color.clear)
                         }
                     }
                     if let flam {
                         HStack {
-                            Button("FLAM") { flam.wrappedValue.toggle() }.buttonStyle(RackButtonStyle(selected: flam.wrappedValue, compact: true))
+                            Button("FLAM") { flam.wrappedValue.toggle() }.buttonStyle(RackButtonStyle(selected: flam.wrappedValue, compact: true, height: 16))
                             Text("⌘ Hit · ⌥ Accent · ⌘⌥ Flam").font(.system(size: 8)).foregroundStyle(Color(white: 0.3))
                             Spacer()
-                        }.frame(height: 20)
+                        }.frame(height: 16)
                     } else {
-                        HStack { Text("\(channelTitle(selected)) · STEP SEQUENCER").font(.system(size: 8, weight: .bold, design: .monospaced)).foregroundStyle(Color(white: 0.7)); Spacer() }.frame(height: 20)
+                        HStack { Text("\(channelTitle(selected)) · STEP SEQUENCER").font(.system(size: 8, weight: .bold, design: .monospaced)).foregroundStyle(Color(white: 0.7)); Spacer() }.frame(height: 16)
                     }
                     CompactStepPagePicker(page: $stepPage)
                     stepKeys
                 }.padding(.horizontal, 6)
-                RackMixerStrip(state: state, solo: engine.soloState, unit: unit, compact: true).frame(height: 226)
+                RackMixerStrip(state: state, solo: engine.soloState, unit: unit, compact: true).frame(height: RackDesignLayout.drumBodyHeight)
             }
         }
         .background {
@@ -149,15 +149,13 @@ import RedbirdCore
         HStack(spacing: 3) {
             ForEach(0..<16, id: \.self) { local in
                 let index = stepPage * 16 + local
-                VStack(spacing: 3) {
+                VStack(spacing: 2) {
                     PlaybackLED(playback: playback, step: index, color: .yellow, diameter: 3)
                     Button { stepAction(index) } label: {
                         Text(stepValues[index] == 3 ? "F" : "\(index + 1)").font(.system(size: 7, weight: .medium))
-                            .foregroundStyle(Color.black.opacity(0.8)).frame(maxWidth: .infinity).frame(height: 26)
-                            .background(LinearGradient(colors:[stepColor(index).opacity(0.8),stepColor(index)],startPoint:.top,endPoint:.bottom))
-                            .clipShape(RoundedRectangle(cornerRadius: 2))
-                            .overlay(RoundedRectangle(cornerRadius: 2).stroke(stepValues[index] > 0 ? RackDesign.orange : Color.black, lineWidth: 1))
-                            .overlay(alignment:.top){RoundedRectangle(cornerRadius:1).fill(Color.black.opacity(0.6)).frame(width:5,height:2).padding(.top,3)}
+                            .foregroundStyle(Color.black.opacity(0.8)).frame(maxWidth: .infinity).frame(height: 22)
+                            .background(RoundedRectangle(cornerRadius: 2).fill(stepColor(index)))
+                            .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(stepValues[index] > 0 ? RackDesign.orange : Color.black, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                     .disabled(index >= length)
@@ -166,7 +164,7 @@ import RedbirdCore
                 }
             }
         }
-        .padding(.bottom, 5)
+        .padding(.bottom, 3)
         .overlay(
             StepRowDragSurface(
                 stepPage: stepPage,

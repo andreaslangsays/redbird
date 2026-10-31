@@ -2,18 +2,23 @@ import RedbirdCore
 import SwiftUI
 
 @MainActor struct SongAutomationPanel: View {
-    static let collapsedHeight: CGFloat = 44
+    static let collapsedHeight: CGFloat = 30
     @ObservedObject var state: SongAutomationState
-    @AppStorage("rackSongAutomationExpanded") private var expanded = false
+    @State private var expanded: Bool = {
+        UserDefaults.standard.object(forKey: "rackSongAutomationExpanded") as? Bool ?? false
+    }()
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 14) {
-                Button { expanded.toggle() } label: {
-                    HStack(spacing: 8) {
+                Button {
+                    expanded.toggle()
+                    UserDefaults.standard.set(expanded, forKey: "rackSongAutomationExpanded")
+                } label: {
+                    HStack(spacing: 6) {
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
                         Text("Song Automation")
-                    }.font(.system(size: 14, weight: .bold, design: .monospaced))
+                    }.font(.system(size: 13, weight: .bold, design: .monospaced))
                 }
                 .buttonStyle(.plain)
                 .accessibilityValue(expanded ? "aufgeklappt" : "eingeklappt")
@@ -21,25 +26,25 @@ import SwiftUI
                     .foregroundStyle(state.activeMask != 0 ? RackDesign.red : RackDesign.amber)
                 Spacer(minLength: 8)
                 Button("Rückgängig") { state.undo() }
-                    .buttonStyle(RackButtonStyle(compact: true, height: 26))
+                    .buttonStyle(RackButtonStyle(compact: true, height: 22))
                     .disabled(!state.canUndo || state.editingBlocked)
                     .accessibilityLabel("Automation rückgängig")
                 Button("Wiederholen") { state.redo() }
-                    .buttonStyle(RackButtonStyle(compact: true, height: 26))
+                    .buttonStyle(RackButtonStyle(compact: true, height: 22))
                     .disabled(!state.canRedo || state.editingBlocked)
                     .accessibilityLabel("Automation wiederholen")
             }.padding(.horizontal, 24).frame(height: Self.collapsedHeight)
 
             if expanded {
-                VStack(alignment: .leading, spacing: 7) {
+                VStack(alignment: .leading, spacing: 5) {
                     Text("REC vorbereiten, Song starten und Regler bewegen. Ein Durchlauf bis Stop oder Song-Ende – auch bei Loop.")
-                        .font(.system(size: 11)).foregroundStyle(Color.gray)
+                        .font(.system(size: 10.5)).foregroundStyle(Color.gray)
                     ForEach(state.areas) { area in
                         SongAutomationAreaRow(state: state, area: area)
                     }
                     Text("Nur bewegte Regler werden aufgenommen. AUTO schaltet gespeicherte Automation unabhängig je Bereich ein oder aus.")
                         .font(.system(size: 10)).foregroundStyle(Color.gray)
-                }.padding(.horizontal, 24).padding(.bottom, 14)
+                }.padding(.horizontal, 24).padding(.bottom, 10)
             }
             if let problem = state.problem {
                 HStack(spacing: 10) {

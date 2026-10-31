@@ -72,7 +72,7 @@ import RedbirdCore
     }
     
     func openSong() {
-        let panel = NSOpenPanel(); panel.allowedContentTypes = ["redbirdsong", "rb338song", "rbs"].map { UTType(filenameExtension: $0) ?? .data }
+        let panel = NSOpenPanel(); panel.allowedContentTypes = ["redbirdsong", "rb338song", "redbirdweb", "rbs", "json"].map { UTType(filenameExtension: $0) ?? .data }
         panel.allowsMultipleSelection = false; panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
         openSongFile(from: url)

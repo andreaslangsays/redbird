@@ -22,7 +22,7 @@
         this.noise=this.ctx.createBuffer(1,this.ctx.sampleRate*2,this.ctx.sampleRate);
         const d=this.noise.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
       }
-      await this.ctx.resume();
+      if(this.ctx.state==='suspended'||this.ctx.state==='interrupted')await this.ctx.resume();
       if(!this.graph)this.build();
     }
     build() {
@@ -97,8 +97,13 @@
       while(this.next<this.ctx.currentTime+.1) {
         const s=this.getSession(),position=M.songPosition(s.song,this.bar);
         const duration=M.stepDuration(s.tempo,s.swing,this.step);
+        const trackPatterns=[0,1,2,3].map(i=>s.mode==='song'?M.trackPatternAtBar(s,i,this.bar):s.tracks[i].pattern);
         s.tracks.forEach((track,i)=>{
-          const pattern=s.mode==='song'?position.pattern:track.pattern;
+          const pattern=trackPatterns[i];
+          if(pattern===null||pattern===undefined) {
+            if(i<2)this.bass(i,{on:false,note:36,accent:false,slide:false},this.next,duration);
+            return;
+          }
           if(i<2)this.bass(i,track.patterns[pattern][this.step],this.next,duration);
           else track.patterns[pattern].forEach((row,v)=>{if(row[this.step])this.drum(i,v,row[this.step]===2?1:.68,this.next);});
         });
@@ -107,7 +112,7 @@
           const value=Math.max(.02,Math.min(1,f.pcfCutoff+(level-.5)*f.pcfDepth));
           this.pcf.frequency.setTargetAtTime(cutoff(value),this.next,.012);
         }
-        this.pending.push({time:this.next,step:this.step,bar:this.bar,position});
+        this.pending.push({time:this.next,step:this.step,bar:this.bar,position,trackPatterns});
         this.next+=duration;this.step++;
         if(this.step===16){this.step=0;this.bar++;}
       }

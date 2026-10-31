@@ -30,16 +30,22 @@ public struct WoodCheekView: View {
             )
             .overlay {
                 Canvas { context, size in
-                    for strand in 0..<Int(width * 3) {
-                        var grain = Path()
-                        for segment in 0...32 {
-                            let position = CGFloat(segment) * size.height / 32
-                            let horizontal = CGFloat(strand) / 3 + sin(position / 90 + CGFloat(strand) * 1.7) * 0.7
-                            if segment == 0 { grain.move(to: CGPoint(x: horizontal, y: position)) }
-                            else { grain.addLine(to: CGPoint(x: horizontal, y: position)) }
+                    var darkGrain = Path()
+                    var lightGrain = Path()
+                    let strands = max(4, Int(width))
+                    for strand in 0..<strands {
+                        var path = Path()
+                        for segment in 0...8 {
+                            let position = CGFloat(segment) * size.height / 8
+                            let horizontal = CGFloat(strand) + sin(position / 90 + CGFloat(strand) * 1.7) * 0.7
+                            if segment == 0 { path.move(to: CGPoint(x: horizontal, y: position)) }
+                            else { path.addLine(to: CGPoint(x: horizontal, y: position)) }
                         }
-                        context.stroke(grain, with: .color(Color.black.opacity(strand % 3 == 0 ? 0.2 : 0.08)), lineWidth: 0.4)
+                        if strand % 3 == 0 { darkGrain.addPath(path) }
+                        else { lightGrain.addPath(path) }
                     }
+                    context.stroke(darkGrain, with: .color(Color.black.opacity(0.2)), lineWidth: 0.5)
+                    context.stroke(lightGrain, with: .color(Color.black.opacity(0.08)), lineWidth: 0.4)
                 }.allowsHitTesting(false)
             }
             

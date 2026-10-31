@@ -1,0 +1,25 @@
+{
+  "name": "Redbird 338 Studio — Web & iPad Edition",
+  "short_name": "Redbird",
+  "description": "Eigenständige 303/808/909 Rack-Workstation für iPad & Browser mit Desktop-Export (.redbirdsong).",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e1012",
+  "theme_color": "#151719",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%23151719'/%3E%3Cpath fill='%23ef3024' d='M64 352 200 96l96 144 160-72-96 200-152-48-144 32Z'/%3E%3C/svg%3E",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%23151719'/%3E%3Cpath fill='%23ef3024' d='M64 352 200 96l96 144 160-72-96 200-152-48-144 32Z'/%3E%3C/svg%3E",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

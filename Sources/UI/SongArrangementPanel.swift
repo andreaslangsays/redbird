@@ -10,9 +10,9 @@ import SwiftUI
     var body: some View {
         HStack(spacing: 2) {
             Button("PATTERN") { state.setMode(.pattern) }
-                .buttonStyle(RackButtonStyle(selected: mode == .pattern, compact: true, height: 26))
+                .buttonStyle(RackButtonStyle(selected: mode == .pattern, compact: true, height: 22))
             Button("SONG") { state.setMode(.song) }
-                .buttonStyle(RackButtonStyle(selected: mode == .song, compact: true, height: 26))
+                .buttonStyle(RackButtonStyle(selected: mode == .song, compact: true, height: 22))
         }
         .accessibilityLabel("Wiedergabemodus")
         .onReceive(state.$arrangement.map(\.mode).removeDuplicates()) { mode = $0 }
@@ -20,18 +20,23 @@ import SwiftUI
 }
 
 @MainActor struct SongArrangementPanel: View {
-    static let collapsedHeight: CGFloat = 44
-    static let expandedHeight: CGFloat = 390
+    static let collapsedHeight: CGFloat = 32
+    static let expandedHeight: CGFloat = 326
     let engine: AudioEngine
-    @AppStorage("rackSongExpanded") private var expanded = true
+    @State private var expanded: Bool = {
+        UserDefaults.standard.object(forKey: "rackSongExpanded") as? Bool ?? true
+    }()
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
-                Button { expanded.toggle() } label: {
-                    HStack(spacing: 8) {
+            HStack(spacing: 12) {
+                Button {
+                    expanded.toggle()
+                    UserDefaults.standard.set(expanded, forKey: "rackSongExpanded")
+                } label: {
+                    HStack(spacing: 6) {
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
                         Text("Song Arrangement")
-                    }.font(.system(size: 14, weight: .bold, design: .monospaced))
+                    }.font(.system(size: 13, weight: .bold, design: .monospaced))
                 }.buttonStyle(.plain)
                     .accessibilityValue(expanded ? "aufgeklappt" : "eingeklappt")
                 SongModeControl(state: engine.songState)
@@ -76,7 +81,7 @@ import SwiftUI
             engine.tr909State.patterns.map { Double($0.stepCount) * ($0.isTriplet ? 1.0 / 6 : 0.25) }])
     }
     var body: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 4) {
             controls
             HStack(spacing: 0) {
                 VStack(spacing: 0) {
@@ -104,9 +109,16 @@ import SwiftUI
                                     .accessibilityLabel("\(names[unit]) Spur leeren")
                                     .help("Alle Blöcke auf dieser Spur entfernen")
                             }
-                            Picker("\(names[unit]) Quellpattern", selection: $patterns[unit]) {
-                                ForEach(0..<32, id: \.self) { Text(songPatternName($0)).tag($0) }
-                            }.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
+                            RackPopupMenu(
+                                songPatternName(patterns[unit]),
+                                width: 144,
+                                items: (0..<32).map { slot in
+                                    RackPopupItem(songPatternName(slot), id: "src_\(unit)_\(slot)") {
+                                        patterns[unit] = slot
+                                    }
+                                }
+                            )
+                            .accessibilityLabel("\(names[unit]) Quellpattern")
                         }.padding(.horizontal, 8).frame(width: 160, height: 52)
                     }
                 }.background(RackDesign.graphite)
@@ -122,14 +134,11 @@ import SwiftUI
                         SongTimelineInputSurface(interaction: interaction, layout: layout)
                             .frame(width: timelineWidth, height: 208).offset(y: 24)
                     }.frame(width: timelineWidth, height: 232, alignment: .topLeading)
-                }.frame(height: 248)
+                }.frame(height: 234)
             }
             inspector
-            Text(error ?? "Leere Spur anklicken zum Einsetzen · rechte Blockkante ziehen zum Wiederholen · Rechtsklick, ⌥-Klick oder ⌫ zum Entfernen")
-                .font(.system(size: 10)).foregroundStyle(error == nil ? Color.gray : RackDesign.red)
-                .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 24).padding(.bottom, 12)
+        .padding(.horizontal, 24).padding(.bottom, 6)
         .background(SongEditorKeyboardSurface(state: state))
         .onReceive(state.$arrangement) { arrangement = $0; interaction.reconcile($0) }
         .transaction { $0.animation = nil }
@@ -144,14 +153,14 @@ import SwiftUI
         .onReceive(engine.tr909State.$patterns.map { $0.map { Double($0.stepCount) * ($0.isTriplet ? 1.0 / 6 : 0.25) } }.removeDuplicates()) { lengths[3] = $0 }
     }
     private var controls: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Button("Aus aktuellen Patterns starten") {
                 state.seed(patterns: [engine.synth1State.activePatternIndex, engine.synth2State.activePatternIndex,
                                       engine.tr808State.activePatternIndex, engine.tr909State.activePatternIndex],
                            lengths: [engine.synth1State.currentPattern.durationBeats, engine.synth2State.currentPattern.durationBeats,
                                      Double(engine.tr808State.currentPattern.stepCount) * (engine.tr808State.currentPattern.isTriplet ? 1.0 / 6 : 0.25),
                                      Double(engine.tr909State.currentPattern.stepCount) * (engine.tr909State.currentPattern.isTriplet ? 1.0 / 6 : 0.25)])
-            }.buttonStyle(RackButtonStyle(compact: true, height: 25))
+            }.buttonStyle(RackButtonStyle(compact: true, height: 22))
             Button("Song leeren") { _ = state.clearAll() }
                 .disabled(arrangement.tracks.allSatisfy(\.isEmpty))
                 .accessibilityLabel("Song leeren")
@@ -160,12 +169,21 @@ import SwiftUI
             Button("Undo") { state.undo() }.disabled(!state.canUndo)
             Button("Redo") { state.redo() }.disabled(!state.canRedo)
             Spacer()
-            Picker("Raster", selection: $raster) {
-                Text("Takt").tag(4.0); Text("Beat").tag(1.0); Text("1/16").tag(0.25); Text("Triole").tag(1.0 / 6)
-            }.frame(width: 150)
+            Text("Raster").font(.system(size: 10))
+            RackPopupMenu(
+                raster == 4.0 ? "Takt" : raster == 1.0 ? "Beat" : raster == 0.25 ? "1/16" : "Triole",
+                width: 82,
+                items: [
+                    RackPopupItem("Takt", id: "r_4") { raster = 4.0 },
+                    RackPopupItem("Beat", id: "r_1") { raster = 1.0 },
+                    RackPopupItem("1/16", id: "r_025") { raster = 0.25 },
+                    RackPopupItem("Triole", id: "r_tri") { raster = 1.0 / 6 }
+                ]
+            )
+            .accessibilityLabel("Raster")
             Text("Zoom").font(.system(size: 10))
-            Slider(value: $pointsPerBeat, in: 12...96).frame(width: 110)
-        }.frame(height: 28).buttonStyle(RackButtonStyle(compact: true, height: 25))
+            Slider(value: $pointsPerBeat, in: 12...96).frame(width: 105)
+        }.frame(height: 24).buttonStyle(RackButtonStyle(compact: true, height: 22))
     }
     private var layout: SongTimelineLayout {
         SongTimelineLayout(arrangement: arrangement, pointsPerBeat: pointsPerBeat, raster: raster, patterns: patterns, lengths: lengths)
@@ -206,9 +224,16 @@ import SwiftUI
                 let length = patternLength(unit: source.unit, slot: source.block.pattern)
                 let reps = max(1, Int((source.block.durationBeats / length).rounded(.down)))
                 Text("\(names[source.unit]) · \(songPatternName(source.block.pattern))")
-                Picker("Pattern", selection: Binding(get: { source.block.pattern }, set: { state.setPattern(id: selected, pattern: $0) })) {
-                    ForEach(0..<32, id: \.self) { Text(songPatternName($0)).tag($0) }
-                }.frame(width: 120)
+                RackPopupMenu(
+                    songPatternName(source.block.pattern),
+                    width: 72,
+                    items: (0..<32).map { slot in
+                        RackPopupItem(songPatternName(slot), id: "insp_\(slot)") {
+                            state.setPattern(id: selected, pattern: slot)
+                        }
+                    }
+                )
+                .accessibilityLabel("Pattern")
                 Text("Start \(source.block.startBeat, specifier: "%.2f") · Länge \(source.block.durationBeats, specifier: "%.2f") Beats")
                 Button("Duplizieren") { state.duplicate(id: selected) }
                 Button("Wiederholung -1") {
@@ -224,12 +249,19 @@ import SwiftUI
                         Text("Entfernen")
                     }
                 }
-                .buttonStyle(RackButtonStyle(selected: true, tint: RackDesign.red, compact: true, height: 24))
+                .buttonStyle(RackButtonStyle(selected: true, tint: RackDesign.red, compact: true, height: 22))
                 .accessibilityLabel("Block entfernen")
-            } else { Text("Block auswählen zum Bearbeiten oder Entfernen · Rechtsklick oder ⌥-Klick auf einen Block löscht direkt.").foregroundStyle(Color.gray) }
+                if let error {
+                    Text(error).foregroundStyle(RackDesign.red).lineLimit(1)
+                }
+            } else {
+                Text(error ?? "Leere Spur anklicken zum Einsetzen · rechte Kante ziehen zum Wiederholen · Rechtsklick, ⌥-Klick oder ⌫ zum Entfernen")
+                    .foregroundStyle(error == nil ? Color.gray : RackDesign.red)
+                    .lineLimit(1)
+            }
             Spacer()
-        }.font(.system(size: 10, design: .monospaced)).frame(height: 24)
-            .buttonStyle(RackButtonStyle(compact: true, height: 24))
+        }.font(.system(size: 10, design: .monospaced)).frame(height: 22)
+            .buttonStyle(RackButtonStyle(compact: true, height: 22))
     }
     private func patternLength(unit: Int, slot: Int) -> Double {
         guard lengths.indices.contains(unit), lengths[unit].indices.contains(slot) else { return 4 }
@@ -248,12 +280,13 @@ private struct SongRuler: View {
     var body: some View {
         Canvas { context, size in
             let bars = Int(Double(size.width) / (4 * pointsPerBeat)) + 1
+            var ticks = Path()
             for bar in 0..<bars {
                 let x = CGFloat(Double(bar * 4) * pointsPerBeat)
                 context.draw(Text("\(bar + 1)").font(.system(size: 9, design: .monospaced)).foregroundColor(.gray), at: CGPoint(x: x + 10, y: 9))
-                var path = Path(); path.move(to: CGPoint(x: x, y: 18)); path.addLine(to: CGPoint(x: x, y: 24))
-                context.stroke(path, with: .color(.gray), lineWidth: 1)
+                ticks.move(to: CGPoint(x: x, y: 18)); ticks.addLine(to: CGPoint(x: x, y: 24))
             }
+            context.stroke(ticks, with: .color(.gray), lineWidth: 1)
         }.frame(width: width, height: 24).background(RackDesign.graphite).accessibilityLabel("Taktlineal in 4/4")
     }
 }
@@ -276,11 +309,20 @@ private struct SongLaneGrid: View {
         Canvas { context, size in
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(RackDesign.darkChassisDeep))
             let beats = Int(Double(size.width) / pointsPerBeat) + 1
+            var barLines = Path()
+            var beatLines = Path()
             for beat in 0..<beats {
                 let x = Double(beat) * pointsPerBeat
-                var path = Path(); path.move(to: CGPoint(x: x, y: 0)); path.addLine(to: CGPoint(x: x, y: size.height))
-                context.stroke(path, with: .color(.white.opacity(beat % 4 == 0 ? 0.21 : 0.065)), lineWidth: 1)
+                if beat % 4 == 0 {
+                    barLines.move(to: CGPoint(x: x, y: 0))
+                    barLines.addLine(to: CGPoint(x: x, y: size.height))
+                } else {
+                    beatLines.move(to: CGPoint(x: x, y: 0))
+                    beatLines.addLine(to: CGPoint(x: x, y: size.height))
+                }
             }
+            context.stroke(beatLines, with: .color(.white.opacity(0.065)), lineWidth: 1)
+            context.stroke(barLines, with: .color(.white.opacity(0.21)), lineWidth: 1)
             context.fill(Path(CGRect(x: 0, y: size.height - 1, width: size.width, height: 1)), with: .color(.white.opacity(0.12)))
         }
     }

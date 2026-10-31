@@ -41,11 +41,19 @@ import XCTest
         XCTAssertEqual(size.width, size.height * rack.width / rack.height, accuracy: 1.5)
         NotificationCenter.default.post(name: NSWindow.willEnterFullScreenNotification, object: window)
         XCTAssertEqual(window.contentAspectRatio, .zero)
+        XCTAssertEqual(window.resizeIncrements, NSSize(width: 1, height: 1))
+        NotificationCenter.default.post(name: NSWindow.didEnterFullScreenNotification, object: window)
+        NotificationCenter.default.post(name: NSWindow.willExitFullScreenNotification, object: window)
+        // Reconfiguring while exiting fullscreen must not re-apply aspect ratio mid-transition
+        controller.configure(rackSize: CGSize(width: 1476, height: 1200), zoomMode: "fit", fullScreenChanged: { _ in })
+        XCTAssertEqual(window.contentAspectRatio, .zero)
+        window.setFrame(NSRect(x: 40, y: 40, width: 1200, height: 800), display: true)
+        XCTAssertTrue(window.frame.width.isFinite && window.frame.height.isFinite)
         NotificationCenter.default.post(name: NSWindow.didExitFullScreenNotification, object: window)
-        XCTAssertEqual(window.contentAspectRatio, rack)
+        XCTAssertEqual(window.contentAspectRatio, CGSize(width: 1476, height: 1200))
         NotificationCenter.default.post(name: NSWindow.willEnterFullScreenNotification, object: window)
         controller.restoreAfterFailedFullScreenEntry()
-        XCTAssertEqual(window.contentAspectRatio, rack)
+        XCTAssertEqual(window.contentAspectRatio, CGSize(width: 1476, height: 1200))
         controller.attach(to: nil)
     }
 }

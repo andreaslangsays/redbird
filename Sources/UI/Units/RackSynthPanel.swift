@@ -11,23 +11,28 @@ import RedbirdCore
     @State private var lastSourceRequestID: UInt64?
     @State private var expanded: Bool
     @State private var stepPage = 0
-    @AppStorage("rackSynth1EditorHeight") private var synth1EditorHeight: Double = Double(RackDesignLayout.pianoHeight)
-    @AppStorage("rackSynth2EditorHeight") private var synth2EditorHeight: Double = Double(RackDesignLayout.pianoHeight)
+    @State private var editorHeight: CGFloat
     init(engine: AudioEngine, state: TB303State, playback: PlaybackIndicator, initiallyExpanded: Bool = false, initiallyScopeEnabled: Bool = false) {
         self.engine = engine; self.state = state; self.playback = playback
         _presentation = StateObject(wrappedValue: RackPresentationObserver.bass(state))
         _expanded = State(initialValue: initiallyExpanded)
         _scopeEnabled = State(initialValue: initiallyScopeEnabled)
+        let key = state.unitId == 1 ? "rackSynth1EditorHeight" : "rackSynth2EditorHeight"
+        let saved = UserDefaults.standard.object(forKey: key) as? Double ?? Double(RackDesignLayout.pianoHeight)
+        _editorHeight = State(initialValue: max(RackDesignLayout.minPianoHeight, CGFloat(saved)))
     }
     private var unit: Int { state.unitId - 1 }
     @State private var scopeEnabled = false
     private var editorHeightBinding: Binding<CGFloat> {
         Binding(
-            get: { max(RackDesignLayout.minPianoHeight, CGFloat(state.unitId == 1 ? synth1EditorHeight : synth2EditorHeight)) },
+            get: { max(RackDesignLayout.minPianoHeight, editorHeight) },
             set: { val in
                 let clamped = max(RackDesignLayout.minPianoHeight, min(RackDesignLayout.maxPianoHeight, val))
-                if state.unitId == 1 { synth1EditorHeight = Double(clamped) }
-                else { synth2EditorHeight = Double(clamped) }
+                if abs(editorHeight - clamped) > 0.5 {
+                    editorHeight = clamped
+                    let key = state.unitId == 1 ? "rackSynth1EditorHeight" : "rackSynth2EditorHeight"
+                    UserDefaults.standard.set(Double(clamped), forKey: key)
+                }
             }
         )
     }
@@ -48,7 +53,7 @@ import RedbirdCore
                         EditorResizeHandle(height: editorHeightBinding)
                     }
                 } else {
-                    Rectangle().fill(LinearGradient(colors: [Color(white: 0.29), Color(white: 0.2)], startPoint: .top, endPoint: .bottom)).frame(height: 28)
+                    Rectangle().fill(LinearGradient(colors: [Color(white: 0.29), Color(white: 0.2)], startPoint: .top, endPoint: .bottom)).frame(height: 24)
                         .overlay {
                             HStack(spacing: 5) {
                                 if state.currentPattern.mode == .pattern {
@@ -122,6 +127,7 @@ import RedbirdCore
             .frame(width: RackDesignLayout.instrumentsWidth - RackDesignLayout.patternRailWidth - 1)
         }
         .frame(width: RackDesignLayout.instrumentsWidth, height: RackDesignLayout.synthPanelHeight(expanded: expanded, editorHeight: currentEditorHeight))
+        .transaction { $0.animation = nil }
         .modifier(RackPanelSurface())
         .onReceive(engine.songState.$sourceEditorRequest.compactMap { $0 }.filter { $0.unit == unit }) { request in
             guard lastSourceRequestID != request.requestID else { return }
@@ -134,18 +140,18 @@ import RedbirdCore
         let palette = RackSynthCatalog.palette(kind: kind)
         let controls = RackSynthCatalog.controls(kind: kind, unit: unit)
         return HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .center, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 4) {
+                    VStack(alignment: .leading, spacing: 2) {
                         SynthEngineSelector(state: state, kind: state.engineKind, large: true)
-                        Text("Pattern-Engine").font(.system(size: 10, weight: .semibold))
+                        Text("Pattern-Engine").font(.system(size: 9.5, weight: .semibold))
                         RackPopupMenu(state.currentPattern.engineOverride?.title ?? "Spur-Engine verwenden", width: 200,
                             items: [RackPopupItem("Spur-Engine verwenden") { state.currentPattern.engineOverride = nil }] + SynthEngineKind.allCases.map { kind in
                                 RackPopupItem(kind.title) { state.currentPattern.engineOverride = kind }
                             })
                             .accessibilityLabel("Pattern-Engine Synth \(state.unitId)")
-                        Text(state.activeEngineText).font(.system(size: 11, weight: .bold)).lineLimit(1)
-                        Text(state.pendingEngineText ?? " ").font(.system(size: 10)).lineLimit(1)
+                        Text(state.activeEngineText).font(.system(size: 10, weight: .bold)).lineLimit(1)
+                        Text(state.pendingEngineText ?? " ").font(.system(size: 9.5)).lineLimit(1)
                     }
                     RackKnob(
                         "ENG PEGEL",
@@ -160,7 +166,7 @@ import RedbirdCore
                             }
                             .removeDuplicates()
                             .eraseToAnyPublisher(),
-                        diameter: 36,
+                        diameter: 34,
                         tint: palette.accent,
                         dark: palette.dark,
                         defaultValue: 0.5,
@@ -173,21 +179,21 @@ import RedbirdCore
                 }
                 HStack(spacing: 8) {
                     Button(scopeEnabled ? "Scope an" : "Scope aus") { scopeEnabled.toggle() }
-                        .buttonStyle(RackButtonStyle(selected: scopeEnabled, tint: palette.accent, compact: true, height: 23))
+                        .buttonStyle(RackButtonStyle(selected: scopeEnabled, tint: palette.accent, compact: true, height: 21))
                         .accessibilityLabel("Oszilloskop Synth \(state.unitId)")
                     ObservedSynthScope(engine: engine, unit: unit, enabled: scopeEnabled)
-                        .frame(width: 200, height: 35)
+                        .frame(width: 200, height: 28)
                         .accessibilityLabel("Linker Synthausgang vor Rack-Effekten")
                 }.help("Linker Synthausgang nach Filter, Hüllkurve und Chorus, vor Rack-Effekten und Mixer. Etwa 40 ms; Min-/Max-Hülle.")
             }.padding(.leading, 20).frame(width: 315, alignment: .leading)
-            VStack(spacing: 12) {
+            VStack(spacing: 6) {
                 controlRow(Array(controls.prefix(6)), kind: kind, palette: palette)
                 if kind == .tb303 {
                     HStack(spacing: 12) {
                         Text("WAVEFORM").font(.system(size: 11, weight: .semibold))
-                        Button("Saw") { state.waveform = .sawtooth }.buttonStyle(RackButtonStyle(selected: state.waveform == .sawtooth, tint: palette.accent, compact: true, height: 28))
-                        Button("Square") { state.waveform = .square }.buttonStyle(RackButtonStyle(selected: state.waveform == .square, tint: palette.accent, compact: true, height: 28))
-                    }.frame(height: 64)
+                        Button("Saw") { state.waveform = .sawtooth }.buttonStyle(RackButtonStyle(selected: state.waveform == .sawtooth, tint: palette.accent, compact: true, height: 24))
+                        Button("Square") { state.waveform = .square }.buttonStyle(RackButtonStyle(selected: state.waveform == .square, tint: palette.accent, compact: true, height: 24))
+                    }.frame(height: 48)
                 } else {
                     controlRow(Array(controls.dropFirst(6)), kind: kind, palette: palette)
                 }
@@ -203,7 +209,7 @@ import RedbirdCore
     private func controlRow(_ controls: [RackControlDescriptor<TB303State>], kind: SynthEngineKind, palette: RackSynthPalette) -> some View {
         HStack(spacing: 0) {
             ForEach(controls) { control in
-                RackKnob(control.title, value: state.controlBinding(control.path), publisher: state[keyPath: control.publisher].eraseToAnyPublisher(), diameter: 43, tint: palette.accent, dark: palette.dark, defaultValue: control.defaultValue,
+                RackKnob(control.title, value: state.controlBinding(control.path), publisher: state[keyPath: control.publisher].eraseToAnyPublisher(), diameter: 38, tint: palette.accent, dark: palette.dark, defaultValue: control.defaultValue,
                     formatter: { RackSynthCatalog.formattedValue(kind: kind, parameter: control.id, value: $0) },
                     accessibilityTitle: "\(kind.title) \(state.unitId) · \(control.title)")
                     .midiLearnParameter(control.id).frame(width: 80)

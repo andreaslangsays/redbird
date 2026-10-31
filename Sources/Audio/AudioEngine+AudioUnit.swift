@@ -135,17 +135,36 @@ extension AudioEngine {
     @State private var lastSourceRequestID: UInt64?
     @State private var drumEditorTarget: Int? = 2
     @State private var target = 0
-    @State private var canvasHeight: CGFloat = 1140
+    @State private var leftColumnHeight: CGFloat = 824
+    @State private var rightColumnHeight: CGFloat = 958
     @AppStorage("rackReferenceZoomMode") private var zoomMode: String = "fit"
+    @AppStorage("rackAUTwoColumnLayout") private var twoColumnLayout: Bool = false
     
+    private var activeCanvasWidth: CGFloat {
+        RackDesignLayout.canvasWidth(twoColumns: twoColumnLayout)
+    }
+    private var canvasHeight: CGFloat {
+        let colsHeight = twoColumnLayout
+            ? (RackDesignLayout.twoColumnHeaderHeight + max(leftColumnHeight, rightColumnHeight))
+            : (RackDesignLayout.headerHeight + leftColumnHeight + rightColumnHeight)
+        return 34 + colsHeight
+    }
+
     var body: some View {
         GeometryReader { geometry in
-            let scale = RackDesignLayout.effectiveScale(mode: zoomMode, available: geometry.size, contentHeight: canvasHeight)
+            let scale = RackDesignLayout.effectiveScale(
+                mode: zoomMode,
+                available: geometry.size,
+                contentHeight: canvasHeight,
+                contentWidth: activeCanvasWidth,
+                twoColumns: twoColumnLayout
+            )
             ScrollViewReader { proxy in
                 ScrollView([.horizontal, .vertical]) {
-                    designCanvas.id("rackTop").frame(width: RackDesignLayout.width)
+                    designCanvas.id("rackTop")
+                        .fixedSize()
                         .scaleEffect(scale, anchor: .topLeading)
-                        .frame(width: RackDesignLayout.width * scale, height: canvasHeight * scale, alignment: .topLeading)
+                        .frame(width: activeCanvasWidth * scale, height: canvasHeight * scale, alignment: .topLeading)
                         .frame(minWidth: geometry.size.width, minHeight: geometry.size.height, alignment: .top)
                 }
                 .background(Color(white: 0.05))
@@ -171,10 +190,10 @@ extension AudioEngine {
     }
 
     private var designCanvas: some View {
-        VStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 0) {
             // AU Control bar
             HStack(spacing: 12) {
-                Text("AUv3 · v1.3.2").font(.system(size: 10, weight: .bold, design: .monospaced))
+                Text("AUv3 · v1.3.4").font(.system(size: 10, weight: .bold, design: .monospaced))
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(RackDesign.cyan.opacity(0.2))
                     .foregroundColor(RackDesign.cyan)
@@ -197,50 +216,17 @@ extension AudioEngine {
                 Button("Panic") { engine.controller.livePanic() }.buttonStyle(RackButtonStyle(compact: true))
             }
             .padding(.horizontal, 16).padding(.vertical, 5)
+            .frame(width: activeCanvasWidth)
             .background(Color(white: 0.12))
             
-            RackReferenceHeader(engine: engine, zoomMode: $zoomMode).zIndex(10)
-            SongArrangementPanel(engine: engine)
-            SongAutomationPanel(state: engine.automationState)
-            RackMixerPanel(engine:engine)
-            
-            HStack(alignment: .top, spacing: 6) {
-                VStack(spacing: 4) {
-                    RackSynthPanel(engine: engine, state: engine.synth1State, playback: engine.playbackIndicators[0], initiallyExpanded: true)
-                    RackSynthPanel(engine: engine, state: engine.synth2State, playback: engine.playbackIndicators[1])
-                    HStack(spacing: 6) {
-                        Rack808Panel(engine: engine, editorTarget: $drumEditorTarget).frame(width: 672)
-                        Rack909Panel(engine: engine, editorTarget: $drumEditorTarget).frame(width: 554)
-                    }
-                    if let target = drumEditorTarget {
-                        Group {
-                            if target == 2 {
-                                DrumGridEditor(state808: engine.tr808State, playback: engine.playbackIndicators[2], audition: { engine.controller.liveNoteOn(unit: 2, note: $0, velocity: 0.8) }, columnWidth: 72, target: $drumEditorTarget)
-                            } else {
-                                DrumGridEditor(state909: engine.tr909State, playback: engine.playbackIndicators[3], audition: { engine.controller.liveNoteOn(unit: 3, note: $0, velocity: 0.8) }, columnWidth: 72, target: $drumEditorTarget)
-                            }
-                        }.id(SongSourceEditorRequest.anchorID(for: target)).modifier(RackPanelSurface())
-                    }
-                }.frame(width: RackDesignLayout.instrumentsWidth)
-
-                RackEffectsHost(engine: engine)
-            }
-            .padding(.horizontal, 24).padding(.top, 4).padding(.bottom, 8)
-            .background {
-                HStack(spacing: 0) {
-                    WoodCheekView(width: 20, isLeft: true)
-                    Color(white: 0.045)
-                    WoodCheekView(width: 20, isLeft: false)
-                }.allowsHitTesting(false)
+            RackReferenceHeader(engine: engine, zoomMode: $zoomMode, twoColumns: $twoColumnLayout).zIndex(10)
+            RackColumnsLayout(twoColumns: twoColumnLayout) {
+                RackLeftColumnHost(engine: engine).equatable()
+                RackRightColumnHost(engine: engine).equatable()
             }
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .background(GeometryReader { content in Color.clear.preference(key: AURackHeightPreference.self, value: content.size.height) })
-        .onPreferenceChange(AURackHeightPreference.self) { if abs(canvasHeight - $0) > 0.5 { canvasHeight = $0 } }
+        .transaction { $0.animation = nil }
+        .onPreferenceChange(RackLeftHeightPreference.self) { if abs(leftColumnHeight - $0) > 1.0 { leftColumnHeight = $0 } }
+        .onPreferenceChange(RackRightHeightPreference.self) { if abs(rightColumnHeight - $0) > 1.0 { rightColumnHeight = $0 } }
     }
-}
-
-private struct AURackHeightPreference: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }

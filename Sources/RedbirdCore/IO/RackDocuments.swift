@@ -110,6 +110,10 @@ public enum RackDocumentCodec {
     }
     public static func decodeSong(_ data: Data) throws -> RackSongDocument {
         guard data.count <= maximumDocumentBytes else { throw RackDocumentError.invalid("Song-Datei ist zu groß.") }
+        if let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           raw["format"] == nil, raw["tracks"] is [Any], raw["song"] is [Any] {
+            return try WebSessionBridge.decodeWebSession(data)
+        }
         let value = try JSONDecoder().decode(RackSongDocument.self, from: data); try value.validate(); return value
     }
     public static func decodePattern(_ data: Data) throws -> RackPatternDocument {
