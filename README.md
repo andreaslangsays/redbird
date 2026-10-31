@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Swift-5.9-orange?style=flat&logo=swift" alt="Swift 5.9">
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20%7C%20Intel-blue?style=flat" alt="Universal Binary">
   <img src="https://img.shields.io/badge/Plugin-AUv3-green?style=flat" alt="AUv3">
-  <img src="https://img.shields.io/badge/Version-1.2.1-crimson?style=flat" alt="v1.2.1">
+  <img src="https://img.shields.io/badge/Version-1.2.2-crimson?style=flat" alt="v1.2.2">
   <img src="https://img.shields.io/badge/License-Proprietary-lightgrey?style=flat" alt="License">
 </p>
 
@@ -64,6 +64,10 @@ editable and save as normal Redbird songs.
 | Afterhours Keys | House | 124 | Mini-3 + Juno DCO |
 | Echo Harbour | Dub | 92 | Acid Bass + Wavetable |
 | Glass Skyline | Melodic | 108 | Supersaw + FM 2 |
+
+## Song timeline editing (1.2.2)
+
+Move and resize blocks using a stable snapped preview; release the mouse to commit one undoable edit. Clicking empty space places the source pattern in the containing grid cell. Click a block for its A1–D8 pattern chooser, or double-click to open its source editor. Hover previews show placement and resize affordances; each pattern slot has its own consistent color. Pattern replacement preserves the block's position and duration.
 
 ## Cyclic pattern shift (1.2.1)
 

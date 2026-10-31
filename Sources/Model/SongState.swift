@@ -17,6 +17,8 @@ struct SongSourceEditorRequest: Equatable {
     @Published var playheadBeat: Double = 0
     @Published private(set) var sourceEditorRequest: SongSourceEditorRequest?
     private var sourceRequestID: UInt64 = 0
+    /// UI edit sessions must not survive replacing a document, even with equal blocks.
+    private(set) var documentGeneration: UInt64 = 0
     private var undoHistory: [SongArrangement] = []
     private var redoHistory: [SongArrangement] = []
     private var nextID: UInt32 = 1
@@ -43,6 +45,7 @@ struct SongSourceEditorRequest: Equatable {
     }
     @discardableResult func load(_ value: SongArrangement) -> Bool {
         guard value.isValid else { return reject() }
+        documentGeneration &+= 1
         undoHistory.removeAll(); redoHistory.removeAll()
         selectedBlockID = nil; error = nil
         arrangement = value

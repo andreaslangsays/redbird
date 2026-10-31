@@ -36,7 +36,7 @@ import SwiftUI
                     .accessibilityValue(expanded ? "aufgeklappt" : "eingeklappt")
                 SongModeControl(state: engine.songState)
                 Spacer()
-                Text("Pattern-Verweise · Doppelklick öffnet Quelle · Löschen: ⌘⌫")
+                Text("Pattern-Verweise · Klick wechselt Pattern · Doppelklick öffnet Quelle · Löschen: ⌘⌫")
                     .font(.system(size: 10)).foregroundStyle(Color.gray)
             }.padding(.horizontal, 24).frame(height: Self.collapsedHeight)
             if expanded { SongArrangementEditor(engine: engine).frame(height: Self.expandedHeight - Self.collapsedHeight) }
@@ -49,6 +49,7 @@ import SwiftUI
 
 @MainActor private struct SongArrangementEditor: View {
     let engine: AudioEngine
+    @StateObject private var interaction: SongTimelineInteraction
     @State private var arrangement: SongArrangement
     @State private var selected: UInt32?
     @State private var error: String?
@@ -61,6 +62,12 @@ import SwiftUI
     private var timelineWidth: CGFloat { max(1228, CGFloat((arrangement.durationBeats + 8) * pointsPerBeat)) }
     init(engine: AudioEngine) {
         self.engine = engine
+        let interaction = SongTimelineInteraction(state: engine.songState)
+        interaction.onOpenSource = { [weak engine] id in
+            guard let engine, let source = engine.songState.block(id: id) else { return }
+            engine.openSongPattern(unit: source.unit, pattern: source.block.pattern)
+        }
+        _interaction = StateObject(wrappedValue: interaction)
         _arrangement = State(initialValue: engine.songState.arrangement)
         _selected = State(initialValue: engine.songState.selectedBlockID)
         _error = State(initialValue: engine.songState.error)
@@ -98,6 +105,8 @@ import SwiftUI
                             }
                         }
                         SongPlayhead(state: state, pointsPerBeat: pointsPerBeat)
+                        SongTimelineInputSurface(interaction: interaction, layout: layout)
+                            .frame(width: timelineWidth, height: 208).offset(y: 24)
                     }.frame(width: timelineWidth, height: 232, alignment: .topLeading)
                 }.frame(height: 248)
             }
@@ -108,9 +117,13 @@ import SwiftUI
         }
         .padding(.horizontal, 24).padding(.bottom, 12)
         .background(SongEditorKeyboardSurface(state: state))
-        .onReceive(state.$arrangement) { arrangement = $0 }
+        .onReceive(state.$arrangement) { arrangement = $0; interaction.reconcile($0) }
+        .transaction { $0.animation = nil }
         .onReceive(state.$selectedBlockID) { selected = $0 }
         .onReceive(state.$error) { error = $0 }
+        .onChange(of: pointsPerBeat) { _ in interaction.cancel() }
+        .onChange(of: raster) { _ in interaction.cancel() }
+        .onDisappear { interaction.cancel() }
         .onReceive(engine.synth1State.$patterns.map { $0.map(\.durationBeats) }.removeDuplicates()) { lengths[0] = $0 }
         .onReceive(engine.synth2State.$patterns.map { $0.map(\.durationBeats) }.removeDuplicates()) { lengths[1] = $0 }
         .onReceive(engine.tr808State.$patterns.map { $0.map { Double($0.stepCount) * ($0.isTriplet ? 1.0 / 6 : 0.25) } }.removeDuplicates()) { lengths[2] = $0 }
@@ -137,18 +150,37 @@ import SwiftUI
             Slider(value: $pointsPerBeat, in: 12...96).frame(width: 110)
         }.frame(height: 28).buttonStyle(RackButtonStyle(compact: true, height: 25))
     }
+    private var layout: SongTimelineLayout {
+        SongTimelineLayout(arrangement: arrangement, pointsPerBeat: pointsPerBeat, raster: raster, patterns: patterns, lengths: lengths)
+    }
     private func lane(unit: Int) -> some View {
         ZStack(alignment: .leading) {
-            RackDesign.darkChassisDeep
-                .overlay(alignment: .bottom) { Rectangle().fill(Color.white.opacity(0.12)).frame(height: 1) }
-                .contentShape(Rectangle())
-                .gesture(SpatialTapGesture().onEnded { add(unit: unit, beat: snap(Double($0.location.x) / pointsPerBeat)) })
+            SongLaneGrid(pointsPerBeat: pointsPerBeat)
             ForEach(arrangement.tracks[unit]) { block in
-                SongBlockView(block: block, siblings: arrangement.tracks[unit], selected: selected == block.id,
-                              patternLength: patternLength(unit: unit, slot: block.pattern), pointsPerBeat: pointsPerBeat,
-                              raster: raster, state: state, open: { engine.openSongPattern(unit: unit, pattern: block.pattern) })
+                let preview = interaction.preview.flatMap { $0.unit == unit && $0.block.id == block.id ? $0 : nil }
+                let presented = preview?.block ?? block
+                SongBlockView(block: presented, selected: selected == block.id,
+                              hovered: isHovered(block.id), valid: preview?.valid ?? true,
+                              patternLength: patternLength(unit: unit, slot: block.pattern), pointsPerBeat: pointsPerBeat)
+                    .accessibilityAction(named: "Pattern wechseln") { interaction.onEditPattern?(block.id) }
+                    .accessibilityAction(named: "Quelle öffnen") { engine.openSongPattern(unit: unit, pattern: block.pattern) }
             }
-        }.frame(width: timelineWidth, height: 52)
+            if let preview = interaction.preview, preview.unit == unit, preview.inserting {
+                SongBlockView(block: preview.block, selected: true, hovered: false, valid: preview.valid,
+                              patternLength: patternLength(unit: unit, slot: preview.block.pattern), pointsPerBeat: pointsPerBeat)
+                    .opacity(0.85)
+            } else if interaction.preview == nil, case let .empty(track, beat) = interaction.hovered, track == unit {
+                let block = SongBlock(id: 0, pattern: patterns[unit], startBeat: beat,
+                                      durationBeats: patternLength(unit: unit, slot: patterns[unit]))
+                SongBlockView(block: block, selected: false, hovered: true, valid: layout.accepts(block, unit: unit),
+                              patternLength: block.durationBeats, pointsPerBeat: pointsPerBeat)
+                    .opacity(0.42).accessibilityHidden(true)
+            }
+        }.frame(width: timelineWidth, height: 52).allowsHitTesting(false)
+    }
+    private func isHovered(_ id: UInt32) -> Bool {
+        if case let .block(hoveredID, _) = interaction.hovered { return hoveredID == id }
+        return false
     }
     @ViewBuilder private var inspector: some View {
         HStack(spacing: 12) {
@@ -174,13 +206,12 @@ import SwiftUI
         guard lengths.indices.contains(unit), lengths[unit].indices.contains(slot) else { return 4 }
         return max(1.0 / 64, lengths[unit][slot])
     }
-    private func snap(_ beat: Double) -> Double { max(0, (beat / raster).rounded() * raster) }
     private func add(unit: Int, beat: Double) {
         state.insert(unit: unit, pattern: patterns[unit], startBeat: beat, durationBeats: patternLength(unit: unit, slot: patterns[unit]))
     }
 }
 
-private func songPatternName(_ slot: Int) -> String { "\(String(UnicodeScalar(65 + slot / 8)!))\(slot % 8 + 1)" }
+func songPatternName(_ slot: Int) -> String { "\(String(UnicodeScalar(65 + slot / 8)!))\(slot % 8 + 1)" }
 
 private struct SongRuler: View {
     let width: CGFloat
@@ -210,57 +241,45 @@ private struct SongRuler: View {
     }
 }
 
-@MainActor private struct SongBlockView: View {
-    let block: SongBlock
-    let siblings: [SongBlock]
-    let selected: Bool
-    let patternLength: Double
+private struct SongLaneGrid: View {
     let pointsPerBeat: Double
-    let raster: Double
-    let state: SongState
-    let open: () -> Void
-    @State private var previewStart: Double?
-    @State private var previewDuration: Double?
-    private var start: Double { previewStart ?? block.startBeat }
-    private var duration: Double { previewDuration ?? block.durationBeats }
-    private var valid: Bool {
-        start >= 0 && duration > 0 && start + duration <= 65536 && !siblings.contains {
-            $0.id != block.id && start < $0.endBeat && start + duration > $0.startBeat
+    var body: some View {
+        Canvas { context, size in
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(RackDesign.darkChassisDeep))
+            let beats = Int(Double(size.width) / pointsPerBeat) + 1
+            for beat in 0..<beats {
+                let x = Double(beat) * pointsPerBeat
+                var path = Path(); path.move(to: CGPoint(x: x, y: 0)); path.addLine(to: CGPoint(x: x, y: size.height))
+                context.stroke(path, with: .color(.white.opacity(beat % 4 == 0 ? 0.21 : 0.065)), lineWidth: 1)
+            }
+            context.fill(Path(CGRect(x: 0, y: size.height - 1, width: size.width, height: 1)), with: .color(.white.opacity(0.12)))
         }
     }
+}
+
+/// Presentation only: pointer handling belongs to the fixed lane input surface.
+private struct SongBlockView: View {
+    let block: SongBlock
+    let selected: Bool
+    let hovered: Bool
+    let valid: Bool
+    let patternLength: Double
+    let pointsPerBeat: Double
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(songPatternName(block.pattern)).font(.system(size: 11, weight: .bold, design: .monospaced))
-                Text("×\(duration / patternLength, specifier: "%.2g")").font(.system(size: 9, design: .monospaced))
+                Text("×\(block.durationBeats / patternLength, specifier: "%.2g")").font(.system(size: 9, design: .monospaced))
             }.padding(.leading, 6).frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture(count: 2) { state.select(id: block.id); open() }
-                .onTapGesture { state.select(id: block.id) }
-                .gesture(DragGesture(minimumDistance: 3).onChanged {
-                    state.select(id: block.id)
-                    previewStart = max(0, ((block.startBeat + Double($0.translation.width) / pointsPerBeat) / raster).rounded() * raster)
-                }.onEnded { _ in
-                    if let previewStart { state.move(id: block.id, startBeat: previewStart) }; previewStart = nil
-                })
-            Rectangle().fill(Color.white.opacity(0.3)).frame(width: 7)
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 1).onChanged {
-                    state.select(id: block.id)
-                    previewDuration = max(raster, ((block.durationBeats + Double($0.translation.width) / pointsPerBeat) / raster).rounded() * raster)
-                }.onEnded { _ in
-                    if let previewDuration { state.resize(id: block.id, durationBeats: previewDuration) }; previewDuration = nil
-                })
-                .accessibilityLabel("Blocklänge ändern")
+            Rectangle().fill(Color.white.opacity(hovered ? 0.7 : 0.3)).frame(width: 7)
         }
-        .foregroundStyle(Color.black).frame(width: max(10, CGFloat(duration * pointsPerBeat)), height: 42)
-        .background(valid ? RackDesign.amber.opacity(selected ? 1 : 0.68) : RackDesign.red)
+        .foregroundStyle(Color.black).frame(width: max(10, CGFloat(block.durationBeats * pointsPerBeat)), height: 42)
+        .background(valid ? SongPatternTint(slot: block.pattern).color.opacity(selected || hovered ? 1 : 0.8) : RackDesign.red)
         .clipShape(RoundedRectangle(cornerRadius: 3))
-        .overlay(RoundedRectangle(cornerRadius: 3).stroke(selected ? Color.white : Color.black, lineWidth: selected ? 2 : 1))
-        .offset(x: CGFloat(start * pointsPerBeat))
+        .overlay(RoundedRectangle(cornerRadius: 3).stroke(selected || hovered ? Color.white : Color.black, lineWidth: selected ? 2 : 1))
+        .offset(x: CGFloat(block.startBeat * pointsPerBeat))
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Pattern \(songPatternName(block.pattern)), Start \(start), Länge \(duration) Beats")
-        .accessibilityAction(named: "Quelle öffnen", open)
+        .accessibilityLabel("Pattern \(songPatternName(block.pattern)), Start \(block.startBeat), Länge \(block.durationBeats) Beats")
     }
 }
 
