@@ -146,13 +146,29 @@ import RedbirdCore
         .help("16-Step Sequencer Aktivitätsanzeige")
     }
 
+    private var zoomMenuTitle: String {
+        switch zoomMode {
+        case "fit": return "Einpassen"
+        case "width": return "Breite"
+        case "0.85": return "85 %"
+        case "1.0": return "100 %"
+        case "1.5": return "150 %"
+        case "2.0": return "200 %"
+        default:
+            if let val = Double(zoomMode) {
+                return "\(Int((val * 100).rounded())) %"
+            }
+            return "Zoom"
+        }
+    }
+
     @ViewBuilder private var zoomAndLayoutControls: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 6) {
             if let twoColumns {
                 Button {
                     twoColumns.wrappedValue.toggle()
                 } label: {
-                    HStack(spacing: 3) {
+                    HStack(spacing: 4) {
                         Image(systemName: twoColumns.wrappedValue ? "rectangle.split.2x1.fill" : "rectangle.split.1x2")
                         Text(twoColumns.wrappedValue ? "2 Spalten" : "1 Spalte")
                     }
@@ -161,15 +177,21 @@ import RedbirdCore
                 .accessibilityLabel("Spaltenlayout umschalten")
                 .help("Zwischen 2-Spalten-Breitbildansicht und 1-Spalten-Ansicht wechseln")
             }
-            Button("Breite") { zoomMode = "width" }.buttonStyle(RackButtonStyle(selected: zoomMode == "width", tint: RackDesign.amber, compact: true))
-            ForEach(["0.85", "1.0", "1.5", "2.0"], id: \.self) { mode in
-                Button(mode == "0.85" ? "0,85×" : mode == "1.0" ? "1×" : mode == "1.5" ? "1,5×" : "2×") { zoomMode = mode }
-                    .buttonStyle(RackButtonStyle(selected: zoomMode == mode, tint: RackDesign.amber, compact: true))
-            }
-            Button { zoomMode = "fit" } label: { Image(systemName: "arrow.down.right.and.arrow.up.left") }
-                .buttonStyle(RackButtonStyle(selected: zoomMode == "fit", tint: RackDesign.amber, compact: true)).help("Gesamten Entwurf einpassen (maximale Elementübersicht)")
+            RackPopupMenu(
+                zoomMenuTitle,
+                width: 96,
+                items: [
+                    RackPopupItem("Einpassen (optimal)", id: "zoom_fit") { zoomMode = "fit" },
+                    RackPopupItem("Fensterbreite", id: "zoom_width") { zoomMode = "width" },
+                    RackPopupItem("100 % (1×)", id: "zoom_1") { zoomMode = "1.0" },
+                    RackPopupItem("85 % (0,85×)", id: "zoom_085") { zoomMode = "0.85" },
+                    RackPopupItem("150 % (1,5×)", id: "zoom_15") { zoomMode = "1.5" },
+                    RackPopupItem("200 % (2×)", id: "zoom_2") { zoomMode = "2.0" }
+                ]
+            )
+            .accessibilityLabel("Zoom-Modus")
+            .help("Ansichtsskalierung auswählen")
         }
-        Button { NSApp.keyWindow?.toggleFullScreen(nil) } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }.accessibilityLabel("Vollbild")
     }
     private func toggle(_ next: Panel) { panel = panel == next ? nil : next }
     private func advanceKit(_ direction: Int) {
