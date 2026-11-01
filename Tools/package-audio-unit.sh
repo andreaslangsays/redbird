@@ -21,8 +21,8 @@ cat > "$RB_EXTENSION/Contents/Info.plist" <<PLIST
 <key>CFBundleName</key><string>Redbird AU</string>
 <key>CFBundleDisplayName</key><string>Redbird AU</string>
 <key>CFBundlePackageType</key><string>XPC!</string>
-<key>CFBundleShortVersionString</key><string>1.4.0</string>
-<key>CFBundleVersion</key><string>35</string>
+<key>CFBundleShortVersionString</key><string>1.4.1</string>
+<key>CFBundleVersion</key><string>36</string>
 <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSExtension</key><dict>
