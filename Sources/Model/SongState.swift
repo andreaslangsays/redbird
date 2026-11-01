@@ -15,6 +15,7 @@ struct SongSourceEditorRequest: Equatable {
     @Published private(set) var selectedBlockID: UInt32?
     @Published private(set) var error: String?
     @Published var playheadBeat: Double = 0
+    @Published var activeDrumEditorUnit: Int? = 2
     @Published private(set) var sourceEditorRequest: SongSourceEditorRequest?
     private var sourceRequestID: UInt64 = 0
     /// UI edit sessions must not survive replacing a document, even with equal blocks.
@@ -29,6 +30,9 @@ struct SongSourceEditorRequest: Equatable {
 
     func requestSourceEditor(unit: Int) {
         guard (0..<4).contains(unit) else { return }
+        if unit >= 2 {
+            activeDrumEditorUnit = unit
+        }
         sourceRequestID &+= 1
         sourceEditorRequest = SongSourceEditorRequest(unit: unit, requestID: sourceRequestID)
     }

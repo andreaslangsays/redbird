@@ -119,32 +119,25 @@ import AppKit
     private func rackChassisBackground(twoColumns: Bool, headerHeight: CGFloat, minHeight: CGFloat) -> some View {
         if twoColumns {
             HStack(spacing: RackDesignLayout.columnSpacing) {
-                HStack(spacing: 0) {
-                    WoodCheekView(width: 20, isLeft: true)
-                    Color(white: 0.045)
-                    WoodCheekView(width: 20, isLeft: false)
-                }
-                .frame(width: RackDesignLayout.width, height: minHeight)
-
-                HStack(spacing: 0) {
-                    WoodCheekView(width: 20, isLeft: true)
-                    Color(white: 0.045)
-                    WoodCheekView(width: 20, isLeft: false)
-                }
-                .frame(width: RackDesignLayout.width, height: minHeight)
+                rackColumnChassis(height: minHeight)
+                rackColumnChassis(height: minHeight)
             }
             .offset(y: headerHeight)
             .allowsHitTesting(false)
         } else {
-            HStack(spacing: 0) {
-                WoodCheekView(width: 20, isLeft: true)
-                Color(white: 0.045)
-                WoodCheekView(width: 20, isLeft: false)
-            }
-            .frame(width: RackDesignLayout.width, height: minHeight)
-            .offset(y: headerHeight)
-            .allowsHitTesting(false)
+            rackColumnChassis(height: minHeight)
+                .offset(y: headerHeight)
+                .allowsHitTesting(false)
         }
+    }
+
+    private func rackColumnChassis(height: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            WoodCheekView(width: 20, isLeft: true)
+            RackBayChassisBackground()
+            WoodCheekView(width: 20, isLeft: false)
+        }
+        .frame(width: RackDesignLayout.width, height: height)
     }
 
     private func designCanvas(isTwoColumns: Bool, activeWidth: CGFloat) -> some View {
@@ -241,48 +234,99 @@ struct RackColumnsLayout: Layout {
 
 @MainActor private struct RackInstrumentsColumn: View {
     let engine: AudioEngine
-    @State private var drumEditorTarget: Int? = 2
+    @ObservedObject private var songState: SongState
     @State private var lastSourceRequestID: UInt64?
+
+    init(engine: AudioEngine) {
+        self.engine = engine
+        self.songState = engine.songState
+    }
 
     var body: some View {
         VStack(spacing: 3) {
             RackSynthPanel(engine: engine, state: engine.synth1State, playback: engine.playbackIndicators[0], initiallyExpanded: true)
             RackSynthPanel(engine: engine, state: engine.synth2State, playback: engine.playbackIndicators[1])
             HStack(spacing: 6) {
-                Rack808Panel(engine: engine, editorTarget: $drumEditorTarget).frame(width: 672)
-                Rack909Panel(engine: engine, editorTarget: $drumEditorTarget).frame(width: 554)
+                Rack808Panel(engine: engine, editorTarget: $songState.activeDrumEditorUnit).frame(width: 672)
+                Rack909Panel(engine: engine, editorTarget: $songState.activeDrumEditorUnit).frame(width: 554)
             }
-            if let target = drumEditorTarget {
+            if let target = songState.activeDrumEditorUnit {
                 DrumGridEditor(
                     state808: target == 2 ? engine.tr808State : nil,
                     state909: target == 2 ? nil : engine.tr909State,
                     playback: engine.playbackIndicators[target == 2 ? 2 : 3],
                     audition: { engine.controller.liveNoteOn(unit: target == 2 ? 2 : 3, note: $0, velocity: 0.8) },
                     columnWidth: 72,
-                    target: $drumEditorTarget,
+                    target: $songState.activeDrumEditorUnit,
                     extraObserved808: engine.tr808State,
                     extraObserved909: engine.tr909State
                 )
                 .id(SongSourceEditorRequest.anchorID(for: target))
                 .modifier(RackPanelSurface())
+            } else {
+                RackCollapsedDrumRail(activeUnit: $songState.activeDrumEditorUnit)
             }
         }
         .frame(width: RackDesignLayout.instrumentsWidth)
         .padding(.horizontal, 24)
         .padding(.vertical, 3)
         .frame(width: RackDesignLayout.width)
-        .background {
-            HStack(spacing: 0) {
-                WoodCheekView(width: 20, isLeft: true)
-                Color(white: 0.045)
-                WoodCheekView(width: 20, isLeft: false)
-            }.allowsHitTesting(false)
-        }
-        .onReceive(engine.songState.$sourceEditorRequest.compactMap { $0 }) { request in
+        .onReceive(songState.$sourceEditorRequest.compactMap { $0 }) { request in
             guard lastSourceRequestID != request.requestID else { return }
             lastSourceRequestID = request.requestID
-            if request.unit >= 2 { drumEditorTarget = request.unit }
+            if request.unit >= 2 { songState.activeDrumEditorUnit = request.unit }
         }
+    }
+}
+
+struct RackBayChassisBackground: View {
+    var body: some View {
+        ZStack(alignment: .leading) {
+            RackDesign.chassisGradient
+
+            // Rack ear mounting rails on left and right
+            HStack(spacing: 0) {
+                rackRailStrip(isLeft: true)
+                Spacer(minLength: 0)
+                rackRailStrip(isLeft: false)
+            }
+
+            // Subtle horizontal 1U rack separator grooves
+            Canvas { context, size in
+                let step: CGFloat = 44
+                var y: CGFloat = step
+                var path = Path()
+                while y < size.height {
+                    path.move(to: CGPoint(x: 20, y: y))
+                    path.addLine(to: CGPoint(x: size.width - 20, y: y))
+                    y += step
+                }
+                context.stroke(path, with: .color(Color.black.opacity(0.35)), lineWidth: 1)
+            }
+        }
+    }
+
+    private func rackRailStrip(isLeft: Bool) -> some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(white: 0.16), Color(white: 0.10), Color(white: 0.08)],
+                startPoint: isLeft ? .leading : .trailing,
+                endPoint: isLeft ? .trailing : .leading
+            )
+            // Screw holes spaced every 44 pt
+            Canvas { context, size in
+                let step: CGFloat = 44
+                var y: CGFloat = 22
+                while y < size.height {
+                    let rect = CGRect(x: 7, y: y - 3, width: 6, height: 6)
+                    context.fill(Path(ellipseIn: rect), with: .color(Color(white: 0.04)))
+                    context.stroke(Path(ellipseIn: rect), with: .color(Color.black.opacity(0.9)), lineWidth: 0.8)
+                    context.stroke(Path(ellipseIn: rect.insetBy(dx: 0.5, dy: 0.5)), with: .color(Color.white.opacity(0.12)), lineWidth: 0.5)
+                    y += step
+                }
+            }
+        }
+        .frame(width: 20)
     }
 }
 struct RackLeftHeightPreference: PreferenceKey {

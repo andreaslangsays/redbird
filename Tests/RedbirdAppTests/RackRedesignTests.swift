@@ -197,6 +197,27 @@ import RedbirdCore
         }
     }
 
+    func testDrumRailFittingSizeAndToggle() {
+        var target: Int? = 2
+        let rail = RackPatternRail(title: "PATTERN", bank: .constant(0), pattern: .constant(0), length: .constant(16), editorTitle: "Raster", editorActive: target == 2, toggleEditor: { target = target == 2 ? nil : 2 }, randomize: {}, clear: {}, copy: {}, paste: {}, load: {}, save: {}, compact: true)
+        let host = NSHostingView(rootView: rail)
+        print("DEBUG_RAIL_FITTING_SIZE: \(host.fittingSize)")
+        XCTAssertLessThanOrEqual(host.fittingSize.height, RackDesignLayout.drumBodyHeight)
+    }
+
+    func testRackCollapsedDrumRailFittingSizeAndActions() {
+        var unit: Int? = nil
+        let binding = Binding<Int?>(get: { unit }, set: { unit = $0 })
+        let view = RackCollapsedDrumRail(activeUnit: binding)
+        let host = NSHostingView(rootView: view)
+        XCTAssertEqual(host.fittingSize.height, 24)
+
+        binding.wrappedValue = 2
+        XCTAssertEqual(unit, 2)
+        binding.wrappedValue = 3
+        XCTAssertEqual(unit, 3)
+    }
+
     private func verifyBindings<State: ObservableObject>(_ state: State, controls: [RackControlDescriptor<State>]) {
         for control in controls {
             let previous = controls.map { state[keyPath: $0.path] }

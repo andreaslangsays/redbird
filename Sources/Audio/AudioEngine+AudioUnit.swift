@@ -133,7 +133,6 @@ extension AudioEngine {
     let unit: RackAudioUnit
     @StateObject private var learn = RackMIDILearnSession()
     @State private var lastSourceRequestID: UInt64?
-    @State private var drumEditorTarget: Int? = 2
     @State private var target = 0
     @State private var leftColumnHeight: CGFloat = 958
     @State private var rightColumnHeight: CGFloat = 824
@@ -186,7 +185,6 @@ extension AudioEngine {
                 .onReceive(engine.songState.$sourceEditorRequest.compactMap { $0 }) { request in
                     guard lastSourceRequestID != request.requestID else { return }
                     lastSourceRequestID = request.requestID
-                    if request.unit >= 2 { drumEditorTarget = request.unit }
                     // Allow the requested editor and the measured rack height to lay out first.
                     DispatchQueue.main.async {
                         DispatchQueue.main.async {
@@ -206,32 +204,25 @@ extension AudioEngine {
     private func rackChassisBackground(twoColumns: Bool, headerHeight: CGFloat, minHeight: CGFloat) -> some View {
         if twoColumns {
             HStack(spacing: RackDesignLayout.columnSpacing) {
-                HStack(spacing: 0) {
-                    WoodCheekView(width: 20, isLeft: true)
-                    Color(white: 0.045)
-                    WoodCheekView(width: 20, isLeft: false)
-                }
-                .frame(width: RackDesignLayout.width, height: minHeight)
-
-                HStack(spacing: 0) {
-                    WoodCheekView(width: 20, isLeft: true)
-                    Color(white: 0.045)
-                    WoodCheekView(width: 20, isLeft: false)
-                }
-                .frame(width: RackDesignLayout.width, height: minHeight)
+                rackColumnChassis(height: minHeight)
+                rackColumnChassis(height: minHeight)
             }
             .offset(y: headerHeight)
             .allowsHitTesting(false)
         } else {
-            HStack(spacing: 0) {
-                WoodCheekView(width: 20, isLeft: true)
-                Color(white: 0.045)
-                WoodCheekView(width: 20, isLeft: false)
-            }
-            .frame(width: RackDesignLayout.width, height: minHeight)
-            .offset(y: headerHeight)
-            .allowsHitTesting(false)
+            rackColumnChassis(height: minHeight)
+                .offset(y: headerHeight)
+                .allowsHitTesting(false)
         }
+    }
+
+    private func rackColumnChassis(height: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            WoodCheekView(width: 20, isLeft: true)
+            RackBayChassisBackground()
+            WoodCheekView(width: 20, isLeft: false)
+        }
+        .frame(width: RackDesignLayout.width, height: height)
     }
 
     private func designCanvas(isTwoColumns: Bool, activeWidth: CGFloat) -> some View {

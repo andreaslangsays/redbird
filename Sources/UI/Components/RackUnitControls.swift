@@ -202,7 +202,14 @@ struct RackMenuLabel: View {
             if !condensed {
                 RackPopupMenu("\(length) Steps", width: compact ? 96 : 140, items: (1...64).map { count in RackPopupItem("\(count) Steps") { length = count } }).accessibilityLabel("\(title) Patternlänge")
                 HStack(spacing: 5) {
-                    Button(editorTitle, action: toggleEditor).buttonStyle(RackButtonStyle(selected: editorActive, compact: true, height: 23)).accessibilityLabel("\(title) \(editorTitle)")
+                    Button(action: toggleEditor) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "circle.grid.2x2").font(.system(size: 8))
+                            Text(editorTitle)
+                        }
+                    }
+                    .buttonStyle(RackButtonStyle(selected: editorActive, compact: true, height: 23))
+                    .accessibilityLabel("\(title) \(editorTitle)")
                     actions.frame(width: 24)
                 }
                 Spacer(minLength: 0)

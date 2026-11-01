@@ -330,3 +330,49 @@ import RedbirdCore
     }
 }
 
+@MainActor struct RackCollapsedDrumRail: View {
+    @Binding var activeUnit: Int?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "circle.grid.2x2.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(RackDesign.orange)
+            Text("DRUM PATTERN-RASTER")
+                .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                .foregroundStyle(Color(white: 0.75))
+            Text("·  TR-808 & TR-909 Step-Grid")
+                .font(.system(size: 9.5))
+                .foregroundStyle(Color(white: 0.45))
+            Spacer(minLength: 0)
+            Button {
+                activeUnit = 2
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+                    Text("Drum 1 (TR-808) Raster")
+                }
+            }
+            .buttonStyle(RackButtonStyle(selected: false, compact: true, height: 20))
+            .accessibilityLabel("Drum 1 TR-808 Raster öffnen")
+
+            Button {
+                activeUnit = 3
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+                    Text("Drum 2 (TR-909) Raster")
+                }
+            }
+            .buttonStyle(RackButtonStyle(selected: false, compact: true, height: 20))
+            .accessibilityLabel("Drum 2 TR-909 Raster öffnen")
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 24)
+        .background(RackDesign.graphite)
+        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.black, lineWidth: 1))
+    }
+}
+
+

@@ -188,4 +188,23 @@ import RedbirdCore
         XCTAssertEqual(state.arrangement.tracks[1].count, 1)
     }
 
+    func testActiveDrumEditorUnitTogglingAndSourceRequest() {
+        let state = SongState()
+        XCTAssertEqual(state.activeDrumEditorUnit, 2)
+        state.activeDrumEditorUnit = nil
+        XCTAssertNil(state.activeDrumEditorUnit)
+        state.requestSourceEditor(unit: 3)
+        XCTAssertEqual(state.activeDrumEditorUnit, 3)
+        XCTAssertEqual(state.sourceEditorRequest?.unit, 3)
+
+        state.requestSourceEditor(unit: 2)
+        XCTAssertEqual(state.activeDrumEditorUnit, 2)
+        XCTAssertEqual(state.sourceEditorRequest?.unit, 2)
+
+        // Synth unit requests shouldn't change activeDrumEditorUnit
+        state.requestSourceEditor(unit: 0)
+        XCTAssertEqual(state.activeDrumEditorUnit, 2)
+        XCTAssertEqual(state.sourceEditorRequest?.unit, 0)
+    }
+
 }
