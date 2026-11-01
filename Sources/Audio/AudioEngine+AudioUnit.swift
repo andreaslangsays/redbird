@@ -139,49 +139,62 @@ extension AudioEngine {
     @State private var rightColumnHeight: CGFloat = 824
     @AppStorage("rackReferenceZoomMode") private var zoomMode: String = "fit"
     @AppStorage("rackAUTwoColumnLayout") private var twoColumnLayout: Bool = false
-    
-    private var activeCanvasWidth: CGFloat {
-        RackDesignLayout.canvasWidth(twoColumns: twoColumnLayout)
-    }
-    private var canvasHeight: CGFloat {
-        let colsHeight = twoColumnLayout
-            ? (RackDesignLayout.twoColumnHeaderHeight + max(leftColumnHeight, rightColumnHeight))
-            : (RackDesignLayout.headerHeight + leftColumnHeight + rightColumnHeight)
-        return 34 + colsHeight
+    @AppStorage("rackAUColumnLayoutMode") private var columnLayoutMode: String = "auto"
+
+    private func resolveTwoColumns(for width: CGFloat) -> Bool {
+        switch columnLayoutMode {
+        case "two": return true
+        case "one": return false
+        default: return width >= 1600
+        }
     }
 
     var body: some View {
         GeometryReader { geometry in
+            let isTwoColumns = resolveTwoColumns(for: geometry.size.width)
+            let activeCanvasWidth = RackDesignLayout.canvasWidth(twoColumns: isTwoColumns)
+            let contentColumnsHeight = isTwoColumns
+                ? max(leftColumnHeight, rightColumnHeight)
+                : (leftColumnHeight + rightColumnHeight)
+            let headerH = isTwoColumns ? RackDesignLayout.twoColumnHeaderHeight : RackDesignLayout.headerHeight
+            let baseCanvasHeight = 34 + headerH + contentColumnsHeight
             let scale = RackDesignLayout.effectiveScale(
                 mode: zoomMode,
                 available: geometry.size,
-                contentHeight: canvasHeight,
+                contentHeight: baseCanvasHeight,
                 contentWidth: activeCanvasWidth,
-                twoColumns: twoColumnLayout
+                twoColumns: isTwoColumns
             )
+            let availableUnscaledHeight = geometry.size.height / max(0.01, scale)
+            let effectiveCanvasHeight = max(baseCanvasHeight, availableUnscaledHeight)
+
             ScrollViewReader { proxy in
                 ScrollView([.horizontal, .vertical]) {
-                    designCanvas.id("rackTop")
-                        .fixedSize()
-                        .scaleEffect(scale, anchor: .topLeading)
-                        .frame(width: activeCanvasWidth * scale, height: canvasHeight * scale, alignment: .topLeading)
-                        .frame(minWidth: geometry.size.width, minHeight: geometry.size.height, alignment: .top)
+                    ZStack(alignment: .topLeading) {
+                        rackChassisBackground(twoColumns: isTwoColumns, headerHeight: 34 + headerH, minHeight: effectiveCanvasHeight - (34 + headerH))
+                        designCanvas(isTwoColumns: isTwoColumns, activeWidth: activeCanvasWidth)
+                    }
+                    .id("rackTop")
+                    .fixedSize()
+                    .scaleEffect(scale, anchor: .topLeading)
+                    .frame(width: activeCanvasWidth * scale, height: effectiveCanvasHeight * scale, alignment: .topLeading)
+                    .frame(minWidth: geometry.size.width, minHeight: geometry.size.height, alignment: .top)
                 }
-                .background(Color(white: 0.05))
+                .background(Color(white: 0.045))
                 .scrollIndicators(.automatic)
                 .onAppear { DispatchQueue.main.async { proxy.scrollTo("rackTop", anchor: .top) } }
-                    .onReceive(engine.songState.$sourceEditorRequest.compactMap { $0 }) { request in
-                        guard lastSourceRequestID != request.requestID else { return }
-                        lastSourceRequestID = request.requestID
-                        if request.unit >= 2 { drumEditorTarget = request.unit }
-                        // Allow the requested editor and the measured rack height to lay out first.
+                .onReceive(engine.songState.$sourceEditorRequest.compactMap { $0 }) { request in
+                    guard lastSourceRequestID != request.requestID else { return }
+                    lastSourceRequestID = request.requestID
+                    if request.unit >= 2 { drumEditorTarget = request.unit }
+                    // Allow the requested editor and the measured rack height to lay out first.
+                    DispatchQueue.main.async {
                         DispatchQueue.main.async {
-                            DispatchQueue.main.async {
-                                guard engine.songState.sourceEditorRequest?.requestID == request.requestID else { return }
-                                proxy.scrollTo(request.anchorID, anchor: .top)
-                            }
+                            guard engine.songState.sourceEditorRequest?.requestID == request.requestID else { return }
+                            proxy.scrollTo(request.anchorID, anchor: .top)
                         }
                     }
+                }
             }
         }
         .environmentObject(learn)
@@ -189,7 +202,39 @@ extension AudioEngine {
         .onAppear { target = unit.midiTarget }
     }
 
-    private var designCanvas: some View {
+    @ViewBuilder
+    private func rackChassisBackground(twoColumns: Bool, headerHeight: CGFloat, minHeight: CGFloat) -> some View {
+        if twoColumns {
+            HStack(spacing: RackDesignLayout.columnSpacing) {
+                HStack(spacing: 0) {
+                    WoodCheekView(width: 20, isLeft: true)
+                    Color(white: 0.045)
+                    WoodCheekView(width: 20, isLeft: false)
+                }
+                .frame(width: RackDesignLayout.width, height: minHeight)
+
+                HStack(spacing: 0) {
+                    WoodCheekView(width: 20, isLeft: true)
+                    Color(white: 0.045)
+                    WoodCheekView(width: 20, isLeft: false)
+                }
+                .frame(width: RackDesignLayout.width, height: minHeight)
+            }
+            .offset(y: headerHeight)
+            .allowsHitTesting(false)
+        } else {
+            HStack(spacing: 0) {
+                WoodCheekView(width: 20, isLeft: true)
+                Color(white: 0.045)
+                WoodCheekView(width: 20, isLeft: false)
+            }
+            .frame(width: RackDesignLayout.width, height: minHeight)
+            .offset(y: headerHeight)
+            .allowsHitTesting(false)
+        }
+    }
+
+    private func designCanvas(isTwoColumns: Bool, activeWidth: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             // AU Control bar
             HStack(spacing: 12) {
@@ -216,11 +261,16 @@ extension AudioEngine {
                 Button("Panic") { engine.controller.livePanic() }.buttonStyle(RackButtonStyle(compact: true))
             }
             .padding(.horizontal, 16).padding(.vertical, 5)
-            .frame(width: activeCanvasWidth)
+            .frame(width: activeWidth)
             .background(Color(white: 0.12))
             
-            RackReferenceHeader(engine: engine, zoomMode: $zoomMode, twoColumns: $twoColumnLayout).zIndex(10)
-            RackColumnsLayout(twoColumns: twoColumnLayout) {
+            RackReferenceHeader(
+                engine: engine,
+                zoomMode: $zoomMode,
+                layoutMode: $columnLayoutMode,
+                isTwoColumnsOverride: isTwoColumns
+            ).zIndex(10)
+            RackColumnsLayout(twoColumns: isTwoColumns) {
                 RackLeftColumnHost(engine: engine).equatable()
                 RackRightColumnHost(engine: engine).equatable()
             }

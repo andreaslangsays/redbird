@@ -3,13 +3,12 @@ import SwiftUI
 
 enum RackWindowSizing {
     static func contentSize(rack: CGSize, preferredWidth: CGFloat, available: CGSize) -> CGSize {
-        let safeRackW = rack.width.isFinite && rack.width > 1 ? rack.width : 1476
-        let safeRackH = rack.height.isFinite && rack.height > 1 ? rack.height : 920
-        let safeAvailW = available.width.isFinite && available.width > 1 ? available.width : safeRackW
-        let safeAvailH = available.height.isFinite && available.height > 1 ? available.height : safeRackH
+        let safeAvailW = available.width.isFinite && available.width > 1 ? available.width : 1476
+        let safeAvailH = available.height.isFinite && available.height > 1 ? available.height : 920
         let safePrefW = preferredWidth.isFinite && preferredWidth > 1 ? preferredWidth : safeAvailW
-        let scale = max(0.1, min(safePrefW / safeRackW, safeAvailW / safeRackW, safeAvailH / safeRackH))
-        return CGSize(width: safeRackW * scale, height: safeRackH * scale)
+        let width = min(safeAvailW, max(760, safePrefW))
+        let height = safeAvailH
+        return CGSize(width: width, height: height)
     }
 }
 
@@ -52,18 +51,18 @@ struct RackWindowHost: NSViewRepresentable {
     }
 
     func configure(rackSize: CGSize, zoomMode: String, fullScreenChanged: @escaping (Bool) -> Void) {
-        let sizeChanged = self.rackSize != rackSize
         let zoomChanged = self.zoomMode != zoomMode
         self.rackSize = rackSize
         self.zoomMode = zoomMode
         self.fullScreenChanged = fullScreenChanged
-        if sizeChanged || zoomChanged {
-            DispatchQueue.main.async { [weak self] in self?.fitWindow(useZoom: zoomChanged) }
+        if zoomChanged {
+            DispatchQueue.main.async { [weak self] in self?.fitWindow(useZoom: true) }
         }
     }
 
-    /// Clears NSWindow's internal aspect-ratio constraint safely without leaving a 0:0 divisor active during AppKit fullscreen transitions.
+    /// Clears NSWindow's internal aspect-ratio constraint so the window height and width can resize freely.
     private func releaseAspectRatio(for window: NSWindow) {
+        window.contentAspectRatio = .zero
         window.resizeIncrements = NSSize(width: 1, height: 1)
     }
 
@@ -163,10 +162,11 @@ struct RackWindowHost: NSViewRepresentable {
             : (current.width.isFinite && current.width >= 320 ? min(current.width, windowedWidth) : windowedWidth)
         let desiredWidth = preferredWidth ?? (useZoom ? Double(zoomMode).map { rackSize.width * CGFloat($0) } ?? available.width : fallbackWidth)
         let size = RackWindowSizing.contentSize(rack: rackSize, preferredWidth: desiredWidth, available: available)
-        let minSize = RackWindowSizing.contentSize(rack: rackSize, preferredWidth: 760, available: available)
+        let minSize = CGSize(width: min(available.width, 640), height: min(available.height, 400))
         guard size.width.isFinite, size.height.isFinite, size.width >= 200, size.height >= 150 else { return }
         releaseAspectRatio(for: window)
         window.contentMinSize = minSize
+        window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
         let currentMidX = window.frame.midX.isFinite ? window.frame.midX : visible.midX
         let currentMaxY = window.frame.maxY.isFinite ? window.frame.maxY : visible.maxY
@@ -180,6 +180,6 @@ struct RackWindowHost: NSViewRepresentable {
                 window.setFrame(frame, display: false)
             }
         }
-        window.contentAspectRatio = rackSize
+        releaseAspectRatio(for: window)
     }
 }

@@ -33,8 +33,8 @@ enum RackDesignLayout {
     }
 
     /// Determines the scale for rendering the rack canvas.
-    /// In fullscreen or two-column mode, "fit" scales to show the entire open rack at once so as many elements as possible are visible side by side.
-    /// In single-column windowed mode, "fit" scales down to window width on narrow windows (allowing vertical scroll) and avoids over-magnifying above 1x if vertical content would clip.
+    /// In "fit" or "width" mode, the app scales to fill the entire width of the window whenever possible.
+    /// In single-column fullscreen, it avoids vertical clipping if the content is taller than the screen.
     static func effectiveScale(
         mode: String,
         available: CGSize,
@@ -44,16 +44,13 @@ enum RackDesignLayout {
         twoColumns: Bool = false
     ) -> CGFloat {
         let baseW = max(1, contentWidth)
-        if mode == "fit" {
+        if mode == "fit" || mode == "width" {
             let safeW = available.width.isFinite && available.width > 1 ? available.width : baseW
-            let safeH = available.height.isFinite && available.height > 1 ? available.height : max(1, contentHeight)
             let widthScale = max(0.1, safeW / baseW)
-            let heightScale = max(0.1, safeH / max(1, contentHeight))
-            if isFullScreen || twoColumns {
+            if isFullScreen && !twoColumns {
+                let safeH = available.height.isFinite && available.height > 1 ? available.height : max(1, contentHeight)
+                let heightScale = max(0.1, safeH / max(1, contentHeight))
                 return max(0.45, min(widthScale, heightScale))
-            }
-            if widthScale > 1.0 {
-                return max(1.0, min(widthScale, heightScale))
             }
             return widthScale
         }

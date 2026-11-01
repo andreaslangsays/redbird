@@ -7,9 +7,44 @@ import RedbirdCore
     @ObservedObject private var recentStore = RecentFilesStore.shared
     @Binding var zoomMode: String
     var twoColumns: Binding<Bool>? = nil
+    var layoutMode: Binding<String>? = nil
+    var isTwoColumnsOverride: Bool? = nil
     @State private var panel: Panel?
     private enum Panel { case library, settings }
-    private var isTwoColumns: Bool { twoColumns?.wrappedValue ?? false }
+    private var isTwoColumns: Bool {
+        if let isTwoColumnsOverride { return isTwoColumnsOverride }
+        if let layoutMode {
+            switch layoutMode.wrappedValue {
+            case "two": return true
+            case "one": return false
+            default: return false
+            }
+        }
+        return twoColumns?.wrappedValue ?? false
+    }
+    private var currentLayoutMode: String {
+        layoutMode?.wrappedValue ?? (twoColumns?.wrappedValue == true ? "two" : "one")
+    }
+    private var columnButtonIcon: String {
+        switch currentLayoutMode {
+        case "auto":
+            return isTwoColumns ? "rectangle.split.2x1.fill" : "rectangle.split.1x2"
+        case "two":
+            return "rectangle.split.2x1.fill"
+        default:
+            return "rectangle.split.1x2"
+        }
+    }
+    private var columnButtonTitle: String {
+        switch currentLayoutMode {
+        case "auto":
+            return isTwoColumns ? "Auto (2 Sp.)" : "Auto (1 Sp.)"
+        case "two":
+            return "2 Spalten"
+        default:
+            return "1 Spalte"
+        }
+    }
     private var activeWidth: CGFloat { RackDesignLayout.canvasWidth(twoColumns: isTwoColumns) }
     private var activeHeight: CGFloat { isTwoColumns ? RackDesignLayout.twoColumnHeaderHeight : RackDesignLayout.headerHeight }
     private var kitTitle: String {
@@ -164,18 +199,42 @@ import RedbirdCore
 
     @ViewBuilder private var zoomAndLayoutControls: some View {
         HStack(spacing: 6) {
-            if let twoColumns {
+            if layoutMode != nil || twoColumns != nil {
                 Button {
-                    twoColumns.wrappedValue.toggle()
+                    if let layoutMode {
+                        switch layoutMode.wrappedValue {
+                        case "auto":
+                            layoutMode.wrappedValue = "two"
+                        case "two":
+                            layoutMode.wrappedValue = "one"
+                        default:
+                            layoutMode.wrappedValue = "auto"
+                        }
+                    } else if let twoColumns {
+                        twoColumns.wrappedValue.toggle()
+                    }
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: twoColumns.wrappedValue ? "rectangle.split.2x1.fill" : "rectangle.split.1x2")
-                        Text(twoColumns.wrappedValue ? "2 Spalten" : "1 Spalte")
+                        Image(systemName: columnButtonIcon)
+                        Text(columnButtonTitle)
                     }
                 }
-                .buttonStyle(RackButtonStyle(selected: twoColumns.wrappedValue, tint: RackDesign.amber, compact: true))
+                .buttonStyle(RackButtonStyle(selected: isTwoColumns, tint: RackDesign.amber, compact: true))
                 .accessibilityLabel("Spaltenlayout umschalten")
-                .help("Zwischen 2-Spalten-Breitbildansicht und 1-Spalten-Ansicht wechseln")
+                .help("Zwischen Auto-Responsiv, 2-Spalten- und 1-Spalten-Ansicht wechseln")
+                .contextMenu {
+                    Button("Auto (Responsive)") {
+                        if let layoutMode { layoutMode.wrappedValue = "auto" }
+                    }
+                    Button("2 Spalten erzwingen") {
+                        if let layoutMode { layoutMode.wrappedValue = "two" }
+                        else if let twoColumns { twoColumns.wrappedValue = true }
+                    }
+                    Button("1 Spalte erzwingen") {
+                        if let layoutMode { layoutMode.wrappedValue = "one" }
+                        else if let twoColumns { twoColumns.wrappedValue = false }
+                    }
+                }
             }
             RackPopupMenu(
                 zoomMenuTitle,

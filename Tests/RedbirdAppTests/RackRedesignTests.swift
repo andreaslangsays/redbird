@@ -184,6 +184,19 @@ import RedbirdCore
         XCTAssertGreaterThan(scaledHeight, smallHeightViewport.height)
     }
 
+    func testAppScalesToFillFullWindowWidthEdgeToEdge() {
+        for width: CGFloat in [1000, 1280, 1440, 1680, 1920, 2560] {
+            let available = CGSize(width: width, height: 900)
+            // In 1-column mode:
+            let scale1Col = RackDesignLayout.effectiveScale(mode: "fit", available: available, contentHeight: 1200, contentWidth: RackDesignLayout.width, twoColumns: false)
+            XCTAssertEqual(RackDesignLayout.width * scale1Col, width, accuracy: 0.01)
+            
+            // In 2-column mode:
+            let scale2Col = RackDesignLayout.effectiveScale(mode: "fit", available: available, contentHeight: 1004, contentWidth: RackDesignLayout.twoColumnWidth, twoColumns: true)
+            XCTAssertEqual(RackDesignLayout.twoColumnWidth * scale2Col, width, accuracy: 0.01)
+        }
+    }
+
     private func verifyBindings<State: ObservableObject>(_ state: State, controls: [RackControlDescriptor<State>]) {
         for control in controls {
             let previous = controls.map { state[keyPath: $0.path] }
