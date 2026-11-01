@@ -6,8 +6,8 @@ import AppKit
     @StateObject private var audioEngine = AudioEngine(backend: .cxxDirect, settings: .shared)
     @State private var lastSourceRequestID: UInt64?
     @State private var showAudioError = false
-    @State private var leftColumnHeight: CGFloat = 824
-    @State private var rightColumnHeight: CGFloat = 958
+    @State private var leftColumnHeight: CGFloat = 958
+    @State private var rightColumnHeight: CGFloat = 824
     @State private var isFullScreen = false
     @State private var hasRestoredProject = false
     @AppStorage("rackReferenceZoomMode") private var zoomMode: String = "fit"
@@ -161,13 +161,8 @@ struct RackColumnsLayout: Layout {
         lhs.engine === rhs.engine
     }
     var body: some View {
-        VStack(spacing: 0) {
-            SongArrangementPanel(engine: engine)
-            SongAutomationPanel(state: engine.automationState)
-            RackMixerPanel(engine: engine)
-        }
-        .frame(width: RackDesignLayout.width)
-        .background(GeometryReader { g in Color.clear.preference(key: RackLeftHeightPreference.self, value: g.size.height) })
+        RackInstrumentsColumn(engine: engine)
+            .background(GeometryReader { g in Color.clear.preference(key: RackLeftHeightPreference.self, value: g.size.height) })
     }
 }
 
@@ -179,56 +174,61 @@ struct RackColumnsLayout: Layout {
     }
 
     var body: some View {
-        RackRightColumnContent(engine: engine)
-            .background(GeometryReader { g in Color.clear.preference(key: RackRightHeightPreference.self, value: g.size.height) })
+        VStack(spacing: 0) {
+            SongArrangementPanel(engine: engine)
+            SongAutomationPanel(state: engine.automationState)
+            RackMixerPanel(engine: engine)
+            RackHorizontalEffectsBar(engine: engine)
+        }
+        .frame(width: RackDesignLayout.width)
+        .background(GeometryReader { g in Color.clear.preference(key: RackRightHeightPreference.self, value: g.size.height) })
     }
 }
 
-@MainActor private struct RackRightColumnContent: View {
+@MainActor private struct RackInstrumentsColumn: View {
     let engine: AudioEngine
     @State private var drumEditorTarget: Int? = 2
     @State private var lastSourceRequestID: UInt64?
 
     var body: some View {
-        HStack(alignment: .top, spacing: 6) {
-            VStack(spacing: 3) {
-                RackSynthPanel(engine: engine, state: engine.synth1State, playback: engine.playbackIndicators[0], initiallyExpanded: true)
-                RackSynthPanel(engine: engine, state: engine.synth2State, playback: engine.playbackIndicators[1])
-                HStack(spacing: 6) {
-                    Rack808Panel(engine: engine, editorTarget: $drumEditorTarget).frame(width: 672)
-                    Rack909Panel(engine: engine, editorTarget: $drumEditorTarget).frame(width: 554)
-                }
-                if let target = drumEditorTarget {
-                    DrumGridEditor(
-                        state808: target == 2 ? engine.tr808State : nil,
-                        state909: target == 2 ? nil : engine.tr909State,
-                        playback: engine.playbackIndicators[target == 2 ? 2 : 3],
-                        audition: { engine.controller.liveNoteOn(unit: target == 2 ? 2 : 3, note: $0, velocity: 0.8) },
-                        columnWidth: 72,
-                        target: $drumEditorTarget,
-                        extraObserved808: engine.tr808State,
-                        extraObserved909: engine.tr909State
-                    )
-                    .id(SongSourceEditorRequest.anchorID(for: target))
-                    .modifier(RackPanelSurface())
-                }
-            }.frame(width: RackDesignLayout.instrumentsWidth)
-
-            RackEffectsHost(engine: engine)
-        }.padding(.horizontal, 24).padding(.vertical, 3)
-            .frame(width: RackDesignLayout.width)
-            .background {
-                HStack(spacing: 0) {
-                    WoodCheekView(width: 20, isLeft: true)
-                    Color(white: 0.045)
-                    WoodCheekView(width: 20, isLeft: false)
-                }.allowsHitTesting(false)
+        VStack(spacing: 3) {
+            RackSynthPanel(engine: engine, state: engine.synth1State, playback: engine.playbackIndicators[0], initiallyExpanded: true)
+            RackSynthPanel(engine: engine, state: engine.synth2State, playback: engine.playbackIndicators[1])
+            HStack(spacing: 6) {
+                Rack808Panel(engine: engine, editorTarget: $drumEditorTarget).frame(width: 672)
+                Rack909Panel(engine: engine, editorTarget: $drumEditorTarget).frame(width: 554)
             }
-            .onReceive(engine.songState.$sourceEditorRequest.compactMap { $0 }) { request in
-                guard lastSourceRequestID != request.requestID else { return }
-                lastSourceRequestID = request.requestID
-                if request.unit >= 2 { drumEditorTarget = request.unit }
+            if let target = drumEditorTarget {
+                DrumGridEditor(
+                    state808: target == 2 ? engine.tr808State : nil,
+                    state909: target == 2 ? nil : engine.tr909State,
+                    playback: engine.playbackIndicators[target == 2 ? 2 : 3],
+                    audition: { engine.controller.liveNoteOn(unit: target == 2 ? 2 : 3, note: $0, velocity: 0.8) },
+                    columnWidth: 72,
+                    target: $drumEditorTarget,
+                    extraObserved808: engine.tr808State,
+                    extraObserved909: engine.tr909State
+                )
+                .id(SongSourceEditorRequest.anchorID(for: target))
+                .modifier(RackPanelSurface())
             }
+        }
+        .frame(width: RackDesignLayout.instrumentsWidth)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 3)
+        .frame(width: RackDesignLayout.width)
+        .background {
+            HStack(spacing: 0) {
+                WoodCheekView(width: 20, isLeft: true)
+                Color(white: 0.045)
+                WoodCheekView(width: 20, isLeft: false)
+            }.allowsHitTesting(false)
+        }
+        .onReceive(engine.songState.$sourceEditorRequest.compactMap { $0 }) { request in
+            guard lastSourceRequestID != request.requestID else { return }
+            lastSourceRequestID = request.requestID
+            if request.unit >= 2 { drumEditorTarget = request.unit }
+        }
     }
 }
 struct RackLeftHeightPreference: PreferenceKey {

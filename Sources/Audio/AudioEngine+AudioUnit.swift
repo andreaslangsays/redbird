@@ -135,8 +135,8 @@ extension AudioEngine {
     @State private var lastSourceRequestID: UInt64?
     @State private var drumEditorTarget: Int? = 2
     @State private var target = 0
-    @State private var leftColumnHeight: CGFloat = 824
-    @State private var rightColumnHeight: CGFloat = 958
+    @State private var leftColumnHeight: CGFloat = 958
+    @State private var rightColumnHeight: CGFloat = 824
     @AppStorage("rackReferenceZoomMode") private var zoomMode: String = "fit"
     @AppStorage("rackAUTwoColumnLayout") private var twoColumnLayout: Bool = false
     
@@ -193,7 +193,7 @@ extension AudioEngine {
         VStack(alignment: .leading, spacing: 0) {
             // AU Control bar
             HStack(spacing: 12) {
-                Text("AUv3 · v1.3.4").font(.system(size: 10, weight: .bold, design: .monospaced))
+                Text("AUv3 · v1.4.0").font(.system(size: 10, weight: .bold, design: .monospaced))
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(RackDesign.cyan.opacity(0.2))
                     .foregroundColor(RackDesign.cyan)

@@ -273,8 +273,16 @@ private func mixerFlags(_ state: TR909State) -> AnyPublisher<MixerFlags, Never> 
     let meter: VUMeterState
     var body: some View {
         VStack(spacing: 8) {
-            Text("MASTER").font(.system(size: 13, weight: .bold, design: .monospaced))
-                .foregroundStyle(RackDesign.amber)
+            HStack {
+                Text("MASTER").font(.system(size: 13, weight: .bold, design: .monospaced))
+                    .foregroundStyle(RackDesign.amber)
+                Spacer()
+                Button("COMP") { state.masterCompOn.toggle() }
+                    .buttonStyle(RackButtonStyle(selected: state.masterCompOn, compact: true, height: 20))
+                    .help("Kompressor auf Master-Summe schalten")
+                    .accessibilityLabel("Master Kompressor")
+                    .accessibilityValue(state.masterCompOn ? "an" : "aus")
+            }.padding(.horizontal, 10)
             HStack(alignment: .top, spacing: 20) {
                 VStack(spacing: 4) {
                     NativeLiveMeter(meter: meter, kind: .rackMaster).frame(width: 82, height: 112)

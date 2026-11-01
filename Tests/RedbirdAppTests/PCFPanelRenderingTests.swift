@@ -65,4 +65,36 @@ import AVFoundation
             try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: URL(fileURLWithPath: path))
         }
     }
+
+    func testHorizontalEffectsBarFitsRackWidthAndReflectsBindings() throws {
+        let engine = AudioEngine(startDevice: false, startPolling: false)
+        defer { engine.shutdown() }
+        let defaults = UserDefaults.standard
+        let oldExp = defaults.object(forKey: "rackEffectsExpanded")
+        defaults.set(true, forKey: "rackEffectsExpanded")
+        defer {
+            if let oldExp { defaults.set(oldExp, forKey: "rackEffectsExpanded") }
+            else { defaults.removeObject(forKey: "rackEffectsExpanded") }
+        }
+        let root = RackHorizontalEffectsBar(engine: engine)
+            .environmentObject(RackMIDILearnSession())
+        let view = NSHostingView(rootView: root)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: Int(RackDesignLayout.width), height: 300),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = view
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        view.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(view.fittingSize.width, RackDesignLayout.width, accuracy: 1)
+        XCTAssertGreaterThan(view.fittingSize.height, 100)
+        XCTAssertLessThanOrEqual(view.fittingSize.height, 220)
+
+        // Collapsed height check
+        defaults.set(false, forKey: "rackEffectsExpanded")
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(view.fittingSize.height, RackHorizontalEffectsBar.collapsedHeight, accuracy: 1)
+    }
 }

@@ -66,7 +66,7 @@ import AppKit
         let selected = try snapshot()
         XCTAssertNotEqual(before, selected)
         try selected.write(to: URL(fileURLWithPath: "/tmp/redbird-solo-panels.png"))
-        XCTAssertEqual(view.fittingSize.height, 226, accuracy: 0.5)
+        XCTAssertEqual(view.fittingSize.height, RackDesignLayout.drumBodyHeight, accuracy: 0.5)
     }
 
     func testSoloDoesNotRewriteSavedMixAndResetsOnSongLoad() throws {

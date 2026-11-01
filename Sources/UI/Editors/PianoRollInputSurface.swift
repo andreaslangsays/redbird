@@ -105,72 +105,33 @@ enum PianoRollDeleteShortcut {
         var onViewportChange: (() -> Void)?
         private var offsetToken: NSObjectProtocol?
         private var token: NSObjectProtocol?
-        private var lastOriginX: CGFloat = .nan
-        private var lastSize: CGSize = .zero
-        private var pendingUpdate = false
-
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            teardownObservers()
-            guard window != nil else { return }
-            DispatchQueue.main.async { [weak self] in
-                self?.attachToEnclosingScrollView()
-            }
-        }
-
-        private func teardownObservers() {
             if let token { NotificationCenter.default.removeObserver(token) }
             token = nil
             if let offsetToken { NotificationCenter.default.removeObserver(offsetToken) }
             offsetToken = nil
+            guard window != nil else { return }
+            offsetToken = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: nil, queue: .main) { [weak self] notification in
+                guard let self, let clip = notification.object as? NSClipView,
+                      let scroll = clip.superview as? NSScrollView, self.ownsTimeline(scroll) else { return }
+                self.onViewportChange?()
+                if (scroll.documentView?.frame.width ?? 0) > scroll.contentView.bounds.width + 1 {
+                    self.onOffset?(clip.bounds.origin.x)
+                }
+            }
+            token = NotificationCenter.default.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: nil, queue: .main) { [weak self] notification in
+                guard let self, let scroll = notification.object as? NSScrollView, self.ownsTimeline(scroll) else { return }
+                self.onScroll?()
+            }
         }
 
-        private func findTimelineScrollView() -> NSScrollView? {
-            var current: NSView? = self
-            while let view = current {
-                if let scroll = view as? NSScrollView, scroll.hasHorizontalScroller {
-                    return scroll
-                }
-                current = view.superview
-            }
-            return enclosingScrollView
-        }
-
-        private func attachToEnclosingScrollView() {
-            teardownObservers()
-            guard window != nil, let scroll = findTimelineScrollView() else { return }
-            let clip = scroll.contentView
-            clip.postsBoundsChangedNotifications = true
-            lastOriginX = clip.bounds.origin.x
-            lastSize = clip.bounds.size
-
-            offsetToken = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self, weak scroll] _ in
-                guard let self, let scroll else { return }
-                let bounds = scroll.contentView.bounds
-                let originChanged = abs(bounds.origin.x - self.lastOriginX) > 0.5
-                let sizeChanged = abs(bounds.width - self.lastSize.width) > 0.5 || abs(bounds.height - self.lastSize.height) > 0.5
-                guard originChanged || sizeChanged else { return }
-                self.lastOriginX = bounds.origin.x
-                self.lastSize = bounds.size
-                let hasHorizScroll = (scroll.documentView?.frame.width ?? 0) > bounds.width + 1
-                let newX = bounds.origin.x
-                guard !self.pendingUpdate else { return }
-                self.pendingUpdate = true
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    self.pendingUpdate = false
-                    self.onViewportChange?()
-                    if hasHorizScroll {
-                        self.onOffset?(newX)
-                    }
-                }
-            }
-            token = NotificationCenter.default.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: scroll, queue: .main) { [weak self] _ in
-                guard let self else { return }
-                DispatchQueue.main.async { [weak self] in
-                    self?.onScroll?()
-                }
-            }
+        private func ownsTimeline(_ scroll: NSScrollView) -> Bool {
+            guard let window, scroll.window === window,
+                  ((scroll.documentView?.frame.width ?? 0) > scroll.contentView.bounds.width + 1 ||
+                   (scroll.documentView?.frame.height ?? 0) > scroll.contentView.bounds.height + 1) else { return false }
+            let timelineFrame = scroll.convert(scroll.bounds, to: nil)
+            return convert(visibleRect, to: nil).intersects(timelineFrame)
         }
 
         nonisolated deinit {
