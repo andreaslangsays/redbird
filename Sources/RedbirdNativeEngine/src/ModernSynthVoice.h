@@ -1,5 +1,6 @@
 #pragma once
 #include "SynthResonance.h"
+#include "SynthCharacter.h"
 #include <array>
 #include <algorithm>
 #include <cmath>
@@ -41,6 +42,7 @@ struct SynthVoiceControls {
     const SynthResonanceTable* resonance_table=&synth_resonance_table();
     double sr=44100,lfo=0,base_cutoff=30;
     int mode=0;
+    OscillatorCharacter character;
     float smoothing=.004f,glide=.001f,highpass_pole=0;
     float filter_slope_mix=1, resonance_scale=1;
     float attack_coeff=.01f,decay_coeff=.001f,release_coeff=.001f,env_coeff=.001f;
@@ -130,24 +132,30 @@ struct ModernSynthVoice {
         else if(stage==3)envelope+=(x[2]-envelope)*decay_coeff;
         else if(stage==4){envelope*=1-release_coeff;if(envelope<1e-6f){envelope=0;stage=0;}}
         if(stage!=1)filter_env*=env_coeff;
-        double dt=std::min(.2,frequency/sr), spread=x[4];float osc=0, stereo=0;
+        const auto& character = c.character;
+        const double dt = std::min(.2, frequency / sr * character.pitch_ratio), spread = x[4];
+        auto saw_wave = [&](double p, double step) { return saw(character.phase(p), character.step(p, step)); };
+        auto pulse_wave = [&](double p, double step, double width) {
+            return pulse(character.phase(p), character.step(p, step), width);
+        };
+        float osc=0, stereo=0;
         // Seven-saw topology inspired by the JP-8000; these are our own
         // asymmetric spacings and cubic detune taper, not measured Roland data.
         const double offsets[7]={0,-.18,.19,-.58,.57,-1,1};
         if(mode==1){ // Three VCOs, oscillator mixer and saturating four-pole feedback filter.
             const double detune=spread*(.002+.014*spread);
-            for(int i=0;i<3;++i){double step=dt*(i==2?.5*(1+detune*.25):1+(i==0?-1:1)*detune);advance(i,step);float v=saw(phase[i],step)*(1-x[3])+pulse(phase[i],step,.22)*x[3];osc+=v*(i==2?1.35f*x[5]:1.f);}
+            for(int i=0;i<3;++i){double step=dt*(i==2?.5*(1+detune*.25):1+(i==0?-1:1)*detune);advance(i,step);float v=saw_wave(phase[i],step)*(1-x[3])+pulse_wave(phase[i],step,.22)*x[3];osc+=v*(i==2?1.35f*x[5]:1.f);}
             osc/=2.f+.45f*x[5];
         } else if(mode==2){ // DCO saw/pulse, octave sub and a stereo modulated delay.
             advance(0,dt);advance(1,dt*.5);
-            osc=(saw(phase[0],dt)*.5f+pulse(phase[0],dt,.1+.8*x[3])*.5f+pulse(phase[1],dt*.5,.5)*spread*1.15f)/(1.f+spread*.45f);
+            osc=(saw_wave(phase[0],dt)*.5f+pulse_wave(phase[0],dt,.1+.8*x[3])*.5f+pulse_wave(phase[1],dt*.5,.5)*spread*1.15f)/(1.f+spread*.45f);
             // Remove PWM DC before the resonant OTA-inspired filter.
             highpass_memory+=(osc-highpass_memory)*highpass_pole;osc-=highpass_memory;
         } else if(mode==3){
             const double detune=spread*(.0015+.026*spread*spread);
             for(int i=0;i<7;++i){phase[i]+=dt*(1+offsets[i]*detune);phase[i]-=std::floor(phase[i]);}
             const float center_gain=.25f+1.15f*x[3], side_gain=.72f-.34f*x[3];
-            for(int i=0;i<7;++i){const double step=dt*(1+offsets[i]*detune);float v=saw(phase[i],step);float gain=i==0?center_gain:side_gain;osc+=v*gain;stereo+=v*float(offsets[i])*x[5]*.26f;}
+            for(int i=0;i<7;++i){const double step=dt*(1+offsets[i]*detune);float v=saw_wave(phase[i],step);float gain=i==0?center_gain:side_gain;osc+=v*gain;stereo+=v*float(offsets[i])*x[5]*.26f;}
             osc/=3.5f;
         } else if(mode==4){ // Two-operator phase modulation; bounded index at high pitches.
             // Carson-style sideband budget accounts for modulator frequency.
@@ -158,13 +166,14 @@ struct ModernSynthVoice {
             advance(0,dt);phase[1]+=dt*ratio;phase[1]-=std::floor(phase[1]);
             double index=std::min(9.0*spread*(.25+.75*filter_env),std::max(0.0,(.45/dt-1)/ratio-1));
             const double harm=x[5]*(.28*sine(phase[1]*2)+.22*sine(phase[0]*2));
-            osc=sine(phase[0]+sine(phase[1]+harm)*index/6.28318530718+harm*.6);
+            osc=sine(character.phase(phase[0])+sine(character.phase(phase[1])+harm)*index/6.28318530718+harm*.6);
         } else if(mode==5){
             advance(0,dt);advance(1,dt*.5);
             // Track the previous bank rather than searching from zero. Check
             // every sample: wide upward glides can outrun a 32-sample cache.
-            while(wavetable_level>0&&(1<<wavetable_level)*dt>=.4)--wavetable_level;
-            while(wavetable_level<8&&(1<<(wavetable_level+1))*dt<.4)++wavetable_level;
+            const double table_dt = dt * (1 + std::abs(character.skew));
+            while(wavetable_level>0&&(1<<wavetable_level)*table_dt>=.4)--wavetable_level;
+            while(wavetable_level<8&&(1<<(wavetable_level+1))*table_dt<.4)++wavetable_level;
             const int level=wavetable_level;
             const float mod=(sine(lfo)*.42f+(filter_env-.35f)*.28f)*x[5];
             float position=std::clamp(x[3]+mod,0.f,1.f)*3;int a=std::min(2,int(position));float f=position-a;
@@ -172,21 +181,28 @@ struct ModernSynthVoice {
             // At each bank change both sides meet at the same lower table.
             // Crossfade over the last 1/8 of the safe band. Away from a band
             // boundary, only the two morph endpoints need table reads.
-            const float blend=level?float(std::clamp((.4-(1<<level)*dt)/.05,0.0,1.0)):1;
-            const double table_position=phase[0]*SynthTables::size;const int index=int(table_position);const float fraction=float(table_position-index);
+            const float blend=level?float(std::clamp((.4-(1<<level)*table_dt)/.05,0.0,1.0)):1;
+            const double table_position=character.phase(phase[0])*SynthTables::size;const int index=int(table_position);const float fraction=float(table_position-index);
             auto sample=[&](int w,int band){const auto& t=tables->waves[w][band];return t[index]+fraction*(t[index+1]-t[index]);};
             auto wave=[&](int w){const float high=sample(w,level);return level&&blend<1?sample(w,level-1)*(1-blend)+high*blend:high;};
             osc=wave(a)*(1-f)+wave(a+1)*f;
             osc=(osc+spread*1.15f*sine(phase[1]))/(1.f+spread*.55f);
         }
         const float drive=mode==1?.45f:mode==2?.18f:.28f;
-        float input=run_ladder(filter,osc*(mode==1?1.25f:1.f),drive,c.filter_slope_mix);
-        if(mode==3)stereo=run_ladder(side_filter,stereo,drive,c.filter_slope_mix);
         const float voice_level=current[5]*(.9f+current[5]);
-        float out=input*envelope*velocity*voice_level;
-
-        left=right=out;
-        if(mode==3){const float side=stereo*envelope*velocity*voice_level;left+=side;right-=side;}
+        const float order=character.filter_after_vca;
+        const float amp=envelope*velocity*voice_level;
+        if(order>0){
+            const float before=1+(amp-1)*order;
+            osc*=before;stereo*=before;
+        }
+        const float input=run_ladder(filter,osc*(mode==1?1.25f:1.f),drive,c.filter_slope_mix);
+        if(mode==3)stereo=run_ladder(side_filter,stereo,drive,c.filter_slope_mix);
+        const auto amplify = [&](float sample) {
+            return order>0 ? sample*(amp+(1-amp)*order) : sample*envelope*velocity*voice_level;
+        };
+        left=right=amplify(input);
+        if(mode==3){const float side=amplify(stereo);left+=side;right-=side;}
         // A bounded 2ms sample ramp conceals steals without a sixth/tail voice.
         if(steal_remaining){const float mix=float(steal_remaining)/steal_length;left=left*(1-mix)+steal_l*mix;right=right*(1-mix)+steal_r*mix;--steal_remaining;}
         last_l=left;last_r=right;

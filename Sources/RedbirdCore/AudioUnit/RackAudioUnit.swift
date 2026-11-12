@@ -321,9 +321,13 @@ import RealtimeSupport
         }
         var result = fallback
         for (i, kit) in (document.drumKitIDs ?? [nil, nil]).enumerated() {
-            if let kit, let preset = BuiltinModCatalog.preset(id: kit) {
+            let family: InstrumentFamily = i == 0 ? .tr808 : .tr909
+            if let kit, let uuid = UserDrumKits.uuid(for: kit) {
+                let urls = try UserDrumKits.sampleURLs(for: uuid, family: family, fallback: fallback)
+                for id in family.sampleIDs { result[id] = urls[id] }
+            } else if let kit, let preset = BuiltinModCatalog.preset(id: kit) {
                 let urls = try preset.sampleURLs(fallback: fallback)
-                for id in (i == 0 ? InstrumentFamily.tr808 : .tr909).sampleIDs { result[id] = urls[id] }
+                for id in family.sampleIDs { result[id] = urls[id] }
             }
         }
         return result

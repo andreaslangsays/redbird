@@ -107,11 +107,12 @@ import RedbirdCore
 
     func testOldSettingsMigrateToNeutralFiltersAndMiddlePeakProtection() throws {
         let old = try JSONSerialization.jsonObject(with: JSONEncoder().encode(SettingsProfile())) as! [String: Any]
-        let migrated = try JSONDecoder().decode(SettingsProfile.self, from: JSONSerialization.data(withJSONObject: old.filter { !["peakProtection", "synthFilterSlopes", "synthResonanceScales"].contains($0.key) }))
+        let migrated = try JSONDecoder().decode(SettingsProfile.self, from: JSONSerialization.data(withJSONObject: old.filter { !["peakProtection", "synthFilterSlopes", "synthResonanceScales", "synthCharacters"].contains($0.key) }))
         let stored = try JSONSerialization.jsonObject(with: JSONEncoder().encode(migrated)) as! [String: Any]
         XCTAssertEqual(stored["peakProtection"] as? Double, 0.5)
         XCTAssertEqual(stored["synthFilterSlopes"] as? [Int], Array(repeating: 24, count: 6))
         XCTAssertEqual(stored["synthResonanceScales"] as? [Double], Array(repeating: 1, count: 6))
+        XCTAssertEqual(migrated.synthCharacters, SettingsProfile().synthCharacters)
     }
 
     func testSettingsSurviveReloadAndRejectCorruptProfile() throws {
@@ -121,6 +122,9 @@ import RedbirdCore
         let store = SettingsStore(defaults: defaults)
         store.profile.peakProtection = 0.72
         store.profile.synthFilterSlopes[2] = 12
+        store.profile.synthCharacters[2].waveSkew = -0.35
+        store.profile.synthCharacters[2].analogDrift = 0.7
+        store.profile.synthCharacters[2].filterAfterVCA = true
         store.profile.synthResonanceScales[2] = 0.85
         store.profile.unitTrims[2] = 4.5
         store.profile.bassRanges[1] = .init(minimum: 0.2, maximum: 0.7)
@@ -134,6 +138,9 @@ import RedbirdCore
         profile.peakProtection = 0.7
         profile.synthFilterSlopes[2] = 12
         profile.synthResonanceScales[2] = 1.2
+        profile.synthCharacters[2].waveSkew = -0.35
+        profile.synthCharacters[2].analogDrift = 0.7
+        profile.synthCharacters[2].filterAfterVCA = true
         let engine = AudioEngine(startDevice: false, startPolling: false)
         defer { engine.shutdown() }
         engine.applySettings(profile)
@@ -145,6 +152,9 @@ import RedbirdCore
         XCTAssertEqual(parameters[ParameterID.peakProtection.rawValue], 0.7)
         XCTAssertEqual(parameters[ParameterID.slopeEngineJunoDCO.rawValue], 12)
         XCTAssertEqual(parameters[ParameterID.resonanceEngineJunoDCO.rawValue], 1.2)
+        XCTAssertEqual(parameters[ParameterID.waveSkewJunoDCO.rawValue], -0.35)
+        XCTAssertEqual(parameters[ParameterID.analogDriftJunoDCO.rawValue], 0.7)
+        XCTAssertEqual(parameters[ParameterID.filterOrderJunoDCO.rawValue], 1)
         profile.peakProtection = .nan; XCTAssertFalse(profile.isValid)
         profile.peakProtection = 0.7; profile.synthFilterSlopes[0] = 18; XCTAssertFalse(profile.isValid)
         profile.synthFilterSlopes[0] = 24; profile.synthResonanceScales[0] = 1.6; XCTAssertFalse(profile.isValid)

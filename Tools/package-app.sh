@@ -53,12 +53,20 @@ cat > "$RB_APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Redbird</string>
 <key>CFBundleDisplayName</key><string>Redbird</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.4.1</string>
-<key>CFBundleVersion</key><string>36</string>
+<key>CFBundleShortVersionString</key><string>1.5.0</string>
+<key>CFBundleVersion</key><string>37</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>UTExportedTypeDeclarations</key><array><dict>
+  <key>UTTypeIdentifier</key><string>local.redbird.drumkit</string>
+  <key>UTTypeDescription</key><string>Redbird Drumkit</string>
+  <key>UTTypeConformsTo</key><array><string>com.apple.package</string></array>
+  <key>UTTypeTagSpecification</key><dict>
+    <key>public.filename-extension</key><array><string>redbirdkit</string></array>
+  </dict>
+</dict></array>
 </dict></plist>
 PLIST
 if [ -f "$RB_ROOT/Assets/AppIcon.icns" ]; then
@@ -74,7 +82,7 @@ sh "$RB_ROOT/Tools/package-audio-unit.sh" "$RB_APP" "$RB_PRODUCTS" "$RB_IDENTIFI
 RB_DESTINATION="$RB_ROOT/.build/$RB_NAME.app"
 if [ -e "$RB_DESTINATION" ]; then mv "$RB_DESTINATION" "$RB_STAGE/previous.app"; fi
 mv "$RB_APP" "$RB_DESTINATION"
-RB_VERSION="1.4.1"
+RB_VERSION="1.5.0"
 sh "$RB_ROOT/Tools/package-installer.sh" "$RB_DESTINATION" "$RB_ROOT/.build/$RB_NAME-Installer.pkg" "$RB_IDENTIFIER" "$RB_VERSION"
 cp "$RB_ROOT/.build/$RB_NAME-Installer.pkg" "$RB_ROOT/.build/$RB_NAME-v$RB_VERSION-Installer.pkg"
 # Post-build cleanup of temporary files and stale artifacts

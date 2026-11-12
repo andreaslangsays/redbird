@@ -10,7 +10,7 @@ import RedbirdCore
     private enum Panel { case presets, settings }
     private var kitTitle: String {
         let names = (2...3).map { unit in
-            engine.builtinModID(unit: unit).flatMap(BuiltinModCatalog.preset)?.name ?? "Werkssamples"
+            engine.drumKitTitle(unit: unit)
         }
         return names[0] == names[1] ? names[0] : "808: \(names[0]) · 909: \(names[1])"
     }
@@ -27,6 +27,9 @@ import RedbirdCore
                         Menu("Sichern") {
                             Button("Song sichern") { engine.saveSong(saveAs: false) }
                             Button("Sichern unter …") { engine.saveSong(saveAs: true) }
+                            if engine.audioUnitHost == nil {
+                                Button("Audio exportieren …") { engine.showsAudioExport = true }
+                            }
                         }.menuStyle(.borderlessButton).fixedSize().padding(7).background(Color.white.opacity(0.08)).clipShape(RoundedRectangle(cornerRadius: 4))
                         Button { advanceKit(-1) } label: { Image(systemName: "chevron.left") }.help("Vorheriges Drum-Klangset für beide Maschinen").disabled(engine.isLoadingBuiltinMod)
                         Button { panel = panel == .presets ? nil : .presets } label: {
@@ -63,9 +66,7 @@ import RedbirdCore
                         Spacer()
                         Button { panel = nil } label: { Image(systemName: "xmark") }.accessibilityLabel("Einstellungen schließen")
                     }.padding(12)
-                    ScrollView(.vertical) {
-                        SettingsView(store: .shared, audioUnit: engine.audioUnitHost).frame(maxWidth: .infinity)
-                    }.frame(height: 330)
+                    SettingsView(store: .shared, audioUnit: engine.audioUnitHost).frame(height: 415)
                 }.background(Color(white: 0.16))
             }
             Divider()
@@ -157,6 +158,9 @@ import RedbirdCore
                         }.frame(width: 250)
                         Button("Laden …") { engine.openSoundPreset(unit: unit) }
                         Button("Sichern …") { engine.saveSoundPreset(unit: unit) }
+                        if engine.audioUnitHost == nil && engine.soundEngineBackend == .cxxDirect {
+                            Button("Drumkit-Editor …") { engine.showsDrumKitEditor = true }
+                        }
                     }
                     Text("Dateiformat: .rb338preset · Patterns und Tempo werden nicht ersetzt.").font(.caption).foregroundStyle(.secondary)
                     Spacer()

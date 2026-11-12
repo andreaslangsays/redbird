@@ -48,7 +48,7 @@ public struct RackSongDocument: Codable, Equatable {
         }
         if let patches = synthPatches { guard patches.count == 2 else { throw RackDocumentError.invalid("Ungültige Synth-Auswahl.") }; for patch in patches { try patch.validate() } }
         if let kits = drumKitIDs {
-            guard kits.count == 2, kits.allSatisfy({ $0 == nil || BuiltinModCatalog.preset(id: $0!) != nil }) else { throw RackDocumentError.invalid("Unbekanntes internes Klangset.") }
+            guard kits.count == 2, kits.compactMap({ $0 }).allSatisfy({ BuiltinModCatalog.preset(id: $0) != nil || UserDrumKits.uuid(for: $0) != nil }) else { throw RackDocumentError.invalid("Unbekanntes internes Klangset.") }
         }
         for p in patterns303One + patterns303Two {
             guard version >= 3 || !p.requiresExtendedFormat else { throw RackDocumentError.invalid("Erweiterte Patterns benötigen Dokumentversion 3.") }

@@ -59,16 +59,16 @@ public:
         tick=0;
     }
     void note_off(int n){int i=pool.find(legacy_token);if(i>=0&&(n==pool.voices[i].note||n==0||n==255))pool.voices[i].note_off();}
-    void render(float& left,float& right){
+    void render(float& left,float& right,const OscillatorCharacter& character, float lfo_rate){
         auto& current=controls.current;auto& x=controls.smooth_extra;
         const double sr=controls.sr;const float smoothing=controls.smoothing;
         for(int i=0;i<6;++i){current[i]+=(common[i]-current[i])*smoothing;x[i]+=(extra[i]-x[i])*smoothing;}
         bool tune_changed=false;
         if((tick++&7)==0)tune_changed=update_coefficients();
-        controls.mode=mode;left=right=0;
+        controls.mode=mode;controls.character=character;left=right=0;
         for(auto& voice:pool.voices)if(voice.stage!=0){float l,r;voice.render(l,r,controls,tune_changed);left+=l;right+=r;}
         auto& lfo=controls.lfo;
-        if(mode==2||mode==5){lfo+=(.15+x[5]*1.4)/sr;if(lfo>=1)lfo-=1;}
+        if(mode==2||mode==5){lfo+=(.15+x[5]*1.4)*lfo_rate/sr;if(lfo>=1)lfo-=1;}
         if(mode==2){const float out=left;chorus[write]=out;double base=sr*.009,depth=sr*.003;
             const double modulation=1-4*std::abs(lfo-.5);
             chorus_lp_l+=(read_delay(base+depth*modulation)-chorus_lp_l)*chorus_pole;

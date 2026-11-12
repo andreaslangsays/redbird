@@ -242,4 +242,24 @@ final class SynthLevelBalanceTests: XCTestCase {
         }
     }
 
+    func testFirstOfflineBlockUsesRestoredTrimWithoutRamp() throws {
+        func render(trim: Float) throws -> [Float] {
+            let engine = try XCTUnwrap(redbird_engine_create(44_100, 64))
+            defer { redbird_engine_destroy(engine) }
+            redbird_engine_set_parameter(engine, 0x1007, 0.1)
+            redbird_engine_set_parameter(engine, 0x7000, trim)
+            redbird_engine_settle_offline_controls(engine)
+            redbird_engine_trigger_bass(engine, 0, 48, 1, false, false)
+            var left = [Float](repeating: 0, count: 64), right = left
+            redbird_engine_render(engine, 64, &left, &right)
+            return left
+        }
+        let neutral = try render(trim: 0)
+        let attenuated = try render(trim: -12)
+        XCTAssertGreaterThan(neutral.map(abs).max() ?? 0, 0.00001)
+        let gain = Float(pow(10.0, -12.0 / 20))
+        for (dry, trimmed) in zip(neutral, attenuated) {
+            XCTAssertEqual(trimmed, dry * gain, accuracy: 0.000001)
+        }
+    }
 }

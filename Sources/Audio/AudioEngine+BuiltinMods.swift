@@ -4,6 +4,12 @@ import RedbirdCore
 @MainActor extension AudioEngine {
     func builtinModID(unit: Int) -> String? { (2...3).contains(unit) ? loadedModIDs[unit - 2] : nil }
 
+    func drumKitTitle(unit: Int) -> String {
+        guard let id = builtinModID(unit: unit) else { return "Werkssamples" }
+        if UserDrumKits.uuid(for: id) != nil { return "Eigenes Kit" }
+        return BuiltinModCatalog.preset(id: id)?.name ?? "Werkssamples"
+    }
+
     /// Decode and verify away from UI/render threads; a failed preparation preserves the rack.
     func loadBuiltinMod(_ preset: BuiltinModPreset?, unit: Int?) async throws {
         guard soundEngineBackend == .cxxDirect, unit == nil || unit == 2 || unit == 3 else {
@@ -33,12 +39,15 @@ import RedbirdCore
         guard ids.count == 2 else { throw RackDocumentError.invalid("Ungültige Kit-Auswahl.") }
         var result = current
         for i in 0..<2 where unit == nil || unit == i + 2 {
+            let family: InstrumentFamily = i == 0 ? .tr808 : .tr909
             let source: [Int: URL]
-            if let id = ids[i] {
+            if let id = ids[i], let uuid = UserDrumKits.uuid(for: id) {
+                source = try UserDrumKits.sampleURLs(for: uuid, family: family, fallback: fallback)
+            } else if let id = ids[i] {
                 guard let mod = BuiltinModCatalog.preset(id: id) else { throw RackDocumentError.invalid("Unbekanntes Klangset: \(id)") }
                 source = try mod.sampleURLs(fallback: fallback)
             } else { source = fallback }
-            for id in (i == 0 ? InstrumentFamily.tr808 : .tr909).sampleIDs { result[id] = source[id] }
+            for id in family.sampleIDs { result[id] = source[id] }
         }
         return result
     }

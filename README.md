@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Swift-5.9-orange?style=flat&logo=swift" alt="Swift 5.9">
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20%7C%20Intel-blue?style=flat" alt="Universal Binary">
   <img src="https://img.shields.io/badge/Plugin-AUv3-green?style=flat" alt="AUv3">
-  <img src="https://img.shields.io/badge/Version-1.3.2-crimson?style=flat" alt="v1.3.2">
+  <img src="https://img.shields.io/badge/Version-1.5.0-crimson?style=flat" alt="v1.5.0">
   <img src="https://img.shields.io/badge/License-Proprietary-lightgrey?style=flat" alt="License">
 </p>
 
@@ -29,6 +29,12 @@
 Open **Song Automation** below the song arrangement. Each synth, drum machine, and FX/Master area has its own **AUTO** playback and **REC** arm control. Arm the desired areas, start Song playback, and move controls. A take ends at Stop or the first Song end, including when looping. Only touched parameters are replaced; untouched automation remains. Automation is saved with the song and AU state, including saves during recording. Delete and Undo/Redo are available in the panel; a curve editor is not included yet. Recalling a preset in the AU finishes the current automation take before importing its controls.
 
 In standalone **Settings → Audio**, choose an output device or **Systemstandard**, and see the active device, sample rate, and buffer size. Device selection is saved independently of songs. Switching stops playback while the audio engine is prepared again. A disconnected preferred device falls back to the system output and is selected again when reconnected. AU output devices are managed by the DAW.
+
+## Audio export, drum kits and synth character
+
+- In the standalone app, choose **Ablage → Audio exportieren …** (⇧⌘E) for a 24-bit stereo WAV at 44.1 kHz. Song mode renders the arrangement once with an optional effect tail. Pattern mode renders the active patterns for the chosen number of bars. The export uses the current mixer, effects and solo selection.
+- Choose **Presets → Drumkit-Editor …** to build a TR-808 or TR-909 kit. Each sample slot accepts a mono or stereo file and has preview, level, high-pass and low-pass controls. Saving bakes the processing into mono samples and creates a portable `.redbirdkit` package. Songs refer to the kit installed in the local library. On another Mac, import the same package before opening the song.
+- Open **Einstellungen → Synth-Engines** for the oscillator, modulation and signal path of all six engines. Phase shape, analog drift, VCF/VCA order and the LFO rate multiplier for Juno DCO and Wavetable apply to both synth tracks whenever the selected engine plays. These settings live in the app preferences, or in the plugin state for an Audio Unit.
 
 ## 🎛 The Rack Architecture
 

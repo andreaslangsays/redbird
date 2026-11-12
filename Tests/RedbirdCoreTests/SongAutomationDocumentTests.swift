@@ -18,7 +18,9 @@ final class SongAutomationDocumentTests: XCTestCase {
         XCTAssertTrue(empty.tracks.allSatisfy { !$0.enabled && $0.lanes.isEmpty })
         XCTAssertTrue(empty.isValid)
         XCTAssertEqual(empty.totalPointCount, 0)
-        let excluded = Set([ParameterID.tempo, .shuffle, .trim303One, .trim303Two, .trim808, .trim909, .peakProtection] + ParameterID.engineTrimIDs + ParameterID.filterSlopeIDs + ParameterID.resonanceScaleIDs)
+        let excluded = Set([ParameterID.tempo, .shuffle, .trim303One, .trim303Two, .trim808, .trim909, .peakProtection]
+            + ParameterID.engineTrimIDs + ParameterID.filterSlopeIDs + ParameterID.resonanceScaleIDs
+            + ParameterID.waveSkewIDs + ParameterID.analogDriftIDs + ParameterID.filterOrderIDs + ParameterID.lfoRateIDs)
         var addresses = Set<UInt32>()
         for id in ParameterID.allCases {
             if excluded.contains(id) {

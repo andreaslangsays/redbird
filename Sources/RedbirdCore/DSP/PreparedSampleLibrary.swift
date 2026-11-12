@@ -49,6 +49,33 @@ public final class PreparedSampleLibrary {
 
 }
 
+/// Some PCM readers return an aligned prefix before the final partial packet.
+public func readSamplePCM(from file: AVAudioFile, frameCount: AVAudioFrameCount) throws -> AVAudioPCMBuffer {
+    let format = file.processingFormat
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount),
+          let channels = buffer.floatChannelData, !format.isInterleaved else {
+        throw RackDocumentError.invalid("Float-PCM-Puffer konnte nicht angelegt werden.")
+    }
+    try file.read(into: buffer, frameCount: frameCount)
+    var read = buffer.frameLength
+    if read == frameCount { return buffer }
+
+    guard let tail = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: min(frameCount - read, 4096)),
+          let tailChannels = tail.floatChannelData else {
+        throw RackDocumentError.invalid("Sample enthält unvollständige PCM-Daten.")
+    }
+    while read < frameCount {
+        try file.read(into: tail, frameCount: min(tail.frameCapacity, frameCount - read))
+        guard tail.frameLength > 0 else { throw RackDocumentError.invalid("Sample enthält unvollständige PCM-Daten.") }
+        for channel in 0..<Int(format.channelCount) {
+            channels[channel].advanced(by: Int(read)).update(from: tailChannels[channel], count: Int(tail.frameLength))
+        }
+        read += tail.frameLength
+    }
+    buffer.frameLength = read
+    return buffer
+}
+
 public func prepareSamples(urls: [Int: URL]) throws -> PreparedSampleLibrary {
     var decoded: [(UnsafeMutablePointer<Float>, Int, Double)] = []
     do {
@@ -58,12 +85,11 @@ public func prepareSamples(urls: [Int: URL]) throws -> PreparedSampleLibrary {
                 let file = try AVAudioFile(forReading: url)
                 guard file.length > 0, file.length <= 10_000_000,
                       file.processingFormat.channelCount == 1,
-                      file.processingFormat.sampleRate.isFinite, file.processingFormat.sampleRate > 0,
-                      let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)) else {
+                      file.processingFormat.sampleRate.isFinite, file.processingFormat.sampleRate > 0 else {
                     throw SamplePreparationError.invalid(id, "leeres, zu großes oder nicht monophones Sample")
                 }
-                try file.read(into: buffer)
-                guard Int(buffer.frameLength) == Int(file.length), let channel = buffer.floatChannelData?[0] else {
+                let buffer = try readSamplePCM(from: file, frameCount: AVAudioFrameCount(file.length))
+                guard let channel = buffer.floatChannelData?[0] else {
                     throw SamplePreparationError.invalid(id, "unvollständige PCM-Daten")
                 }
                 let count = Int(buffer.frameLength)

@@ -228,6 +228,7 @@ public:
 
     DiodeLadder filter;
     float filter_slope_mix = 1, resonance_scale = 1;
+    OscillatorCharacter character;
     double sample_rate = 44100.0;
     float trim_smoothing = 0.004525f;
     double glide = 0.999;
@@ -355,25 +356,27 @@ public:
         }
 
         // Phase advance
-        float dt = static_cast<float>(frequency / sample_rate);
+        float dt = std::min(.45f, static_cast<float>(frequency / sample_rate) * character.pitch_ratio);
         phase += dt;
         if (phase >= 1.0) phase -= 1.0;
         if (phase < 0.0) phase = 0.0;
 
+        const auto wave_phase = character.phase(phase);
+        const auto wave_step = static_cast<float>(character.step(phase, dt));
         float osc = 0.0f;
         if (param_waveform == 0) {
             // Sawtooth
-            float saw = 2.0f * static_cast<float>(phase) - 1.0f;
-            saw -= poly_blep(static_cast<float>(phase), dt);
+            float saw = 2.0f * static_cast<float>(wave_phase) - 1.0f;
+            saw -= poly_blep(static_cast<float>(wave_phase), wave_step);
             osc = -saw;
         } else {
             // 303 Square with asymmetric duty cycle (52%) and RC decay droop
-            float raw_sq = (phase < 0.52) ? 1.0f : -1.0f;
-            raw_sq += poly_blep(static_cast<float>(phase), dt);
-            float half_p = static_cast<float>(std::fmod(phase + 0.48, 1.0));
-            raw_sq -= poly_blep(half_p, dt);
+            float raw_sq = (wave_phase < 0.52) ? 1.0f : -1.0f;
+            raw_sq += poly_blep(static_cast<float>(wave_phase), wave_step);
+            float half_p = static_cast<float>(std::fmod(wave_phase + 0.48, 1.0));
+            raw_sq -= poly_blep(half_p, wave_step);
 
-            if (phase < 0.52) {
+            if (wave_phase < 0.52) {
                 square_rc_decay += (0.6f - square_rc_decay) * (1.0f - square_rc_coefficient);
                 osc = raw_sq - square_rc_decay;
             } else {
@@ -406,13 +409,15 @@ public:
         }
         double res = std::min(1.0, static_cast<double>(param_resonance) * resonance_scale);
 
-        double filtered = filter.process(osc, cached_cutoff, res, sample_rate, filter_slope_mix);
         float amp = envelope * velocity;
         if (accented) {
             amp *= (1.0f + filter_envelope * param_accent * 0.5f);
         }
 
-        return static_cast<float>(filtered) * amp;
+        const auto order = character.filter_after_vca;
+        const float filter_input = order > 0 ? osc * (1 + (amp - 1) * order) : osc;
+        const double filtered = filter.process(filter_input, cached_cutoff, res, sample_rate, filter_slope_mix);
+        return static_cast<float>(filtered) * (order > 0 ? amp + (1 - amp) * order : amp);
     }
 };
 
@@ -865,6 +870,9 @@ struct RedbirdNativeEngine {
     redbird::PCFCoefficients pcf_coefficients;
     float filter_slope_target[6]{1,1,1,1,1,1}, filter_slope_mix[6]{1,1,1,1,1,1};
     float resonance_scale_target[6]{1,1,1,1,1,1}, resonance_scale[6]{1,1,1,1,1,1};
+    redbird::SynthCharacter synth_character[6];
+    redbird::SynthDrift synth_drift[2];
+    bool settle_route_on_next_sample = false;
     float engine_trim_db[6]{};
     float engine_trim_gain[6]{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
     float engine_trim_target[6]{1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
@@ -903,6 +911,12 @@ RedbirdNativeEngine* redbird_engine_create(double sample_rate, int max_frames) {
 
     engine->bass[0].init(sample_rate);
     engine->bass[1].init(sample_rate);
+    for (int unit = 0; unit < 2; ++unit) {
+        auto& drift = engine->synth_drift[unit];
+        drift.seed = 0x9E3779B9u + uint32_t(unit) * 0x85EBCA6Bu;
+        drift.interval = std::max(1u, uint32_t(sample_rate * .075));
+        drift.smoothing = float(1 - std::exp(-1 / (sample_rate * .025)));
+    }
     for(int u=0;u<2;++u){engine->synth[u].init(sample_rate);engine->synth[u].pool.next_token=uint64_t(u+1);engine->synth[u].pool.token_stride=2;}
     for(auto& scope:engine->scope)scope.prepare(sample_rate);
     engine->synth_transition_coefficient=float(std::exp(-1/(sample_rate*.003)));
@@ -979,6 +993,17 @@ void redbird_engine_reset(RedbirdNativeEngine* engine) {
     engine->channel_delay.reset();
 }
 
+void redbird_engine_settle_offline_controls(RedbirdNativeEngine* engine) {
+    if (!engine) return;
+    for (int mode = 0; mode < 6; ++mode) {
+        engine->filter_slope_mix[mode] = engine->filter_slope_target[mode];
+        engine->resonance_scale[mode] = engine->resonance_scale_target[mode];
+        engine->engine_trim_gain[mode] = engine->engine_trim_target[mode];
+    }
+    for (auto& unit : engine->units) unit.trim_gain = unit.trim_target;
+    engine->settle_route_on_next_sample = true;
+}
+
 void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id, float value) {
     if (!engine || !std::isfinite(value)) return;
 
@@ -1011,6 +1036,18 @@ void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id
     }
     if (param_id >= 0x7040 && param_id <= 0x7045) {
         engine->resonance_scale_target[param_id - 0x7040] = std::clamp(value, 0.f, 1.5f); return;
+    }
+    if (param_id >= 0x7050 && param_id <= 0x7055) {
+        engine->synth_character[param_id - 0x7050].shape = std::clamp(value, -1.f, 1.f); return;
+    }
+    if (param_id >= 0x7060 && param_id <= 0x7065) {
+        engine->synth_character[param_id - 0x7060].drift = std::clamp(value, 0.f, 1.f); return;
+    }
+    if (param_id >= 0x7070 && param_id <= 0x7075) {
+        engine->synth_character[param_id - 0x7070].filter_after_vca = value >= .5f ? 1.f : 0.f; return;
+    }
+    if (param_id == 0x7082 || param_id == 0x7085) {
+        engine->synth_character[param_id - 0x7080].lfo_rate = std::clamp(value, .25f, 4.f); return;
     }
     if (param_id == 0x7020) { engine->peak_protection.set_strength(std::clamp(value, 0.f, 1.f)); return; }
     if((param_id>=0x7100&&param_id<=0x7106)||(param_id>=0x7200&&param_id<=0x7206)){
@@ -1207,6 +1244,10 @@ float redbird_engine_get_parameter(RedbirdNativeEngine* engine, uint32_t param_i
         const float values[8]={p.enabled?1.f:0.f,p.frequency,p.resonance,p.amount,p.smoothing,p.maximum_opening,p.maximum_resonance,p.bandpass?1.f:0.f};
         return values[param_id-0x7300];
     }
+    if (param_id >= 0x7050 && param_id <= 0x7055) return engine->synth_character[param_id - 0x7050].shape;
+    if (param_id >= 0x7060 && param_id <= 0x7065) return engine->synth_character[param_id - 0x7060].drift;
+    if (param_id >= 0x7070 && param_id <= 0x7075) return engine->synth_character[param_id - 0x7070].filter_after_vca;
+    if (param_id == 0x7082 || param_id == 0x7085) return engine->synth_character[param_id - 0x7080].lfo_rate;
     if (param_id == 0x7020) return engine->peak_protection.target_strength;
     if (param_id >= 0x7030 && param_id <= 0x7035) return engine->filter_slope_target[param_id - 0x7030] ? 24 : 12;
     if (param_id >= 0x7040 && param_id <= 0x7045) return engine->resonance_scale_target[param_id - 0x7040];
@@ -1481,6 +1522,8 @@ static inline void process_sample_multibus(
         engine->filter_slope_mix[i] += (engine->filter_slope_target[i] - engine->filter_slope_mix[i]) * engine->trim_smoothing;
         engine->resonance_scale[i] += (engine->resonance_scale_target[i] - engine->resonance_scale[i]) * engine->trim_smoothing;
     }
+    const bool settle_route = engine->settle_route_on_next_sample;
+    engine->settle_route_on_next_sample = false;
     float raw_l[4]{}, raw_r[4]{};
     for (int u = 0; u < 2; ++u) {
         auto& synth = engine->synth[u];
@@ -1488,7 +1531,10 @@ static inline void process_sample_multibus(
         bass.filter_slope_mix = engine->filter_slope_mix[0];
         bass.resonance_scale = engine->resonance_scale[0];
         synth.set_filter_character(engine->filter_slope_mix[synth.mode], engine->resonance_scale[synth.mode]);
+        const auto& settings = engine->synth_character[synth.mode];
+        const auto character = engine->synth_drift[u].advance(settings, settle_route);
         if (synth.mode == 0) {
+            bass.character = character;
             raw_l[u] = raw_r[u] = bass.render_sample();
         } else {
             synth.set_common(0, bass.param_tune);
@@ -1498,7 +1544,7 @@ static inline void process_sample_multibus(
             synth.set_common(4, bass.param_decay);
             synth.set_common(5, bass.param_accent);
             synth.waveform = bass.param_waveform;
-            synth.render(raw_l[u], raw_r[u]);
+            synth.render(raw_l[u], raw_r[u], character, settings.lfo_rate);
         }
         float transition = engine->synth_transition[u];
         raw_l[u] = raw_l[u] * (1 - transition) + engine->synth_fade_from_l[u] * transition;

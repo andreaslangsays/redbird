@@ -37,6 +37,8 @@ public final class VUMeterState: ObservableObject {
     }
     @Published public var recordingError: String?
     lazy var midiRecording = MIDIRecordingSession(engine: self)
+    @Published var showsAudioExport = false
+    @Published var showsDrumKitEditor = false
     @Published var documentTitle = "Untitled song"
     var documentURL: URL?
     private var settingsSubscription: AnyCancellable?
@@ -75,14 +77,14 @@ public final class VUMeterState: ObservableObject {
     private var presentationLatency: TimeInterval = 0
     private var sampleRate: Double = 44100
     var presetSampleURLs: [Int: URL] { sampleLibrary?.sourceURLs ?? audioUnitHost?.currentSampleURLs ?? [:] }
-    private var sampleLibrary: PreparedSampleLibrary?
+    private(set) var sampleLibrary: PreparedSampleLibrary?
     @Published var loadedModIDs: [String?] = [nil, nil]
     @Published var isLoadingBuiltinMod = false
     private var patternRevision: UInt64 = 0
     var onPCFConfigurationChanged: ((PCFConfiguration) -> Void)?
     private var lastTelemetry: EngineTelemetry?
     private let pollingEnabled: Bool
-    public init(startDevice: Bool = true, startPolling: Bool = true, sampleURLs: [Int: URL]? = nil, backend: SoundEngineBackend = .cxxDirect, settings: SettingsStore? = nil, audioUnit: RackAudioUnit? = nil) {
+    public init(startDevice: Bool = true, startPolling: Bool = true, sampleURLs: [Int: URL]? = nil, backend: SoundEngineBackend = .cxxDirect, settings: SettingsStore? = nil, audioUnit: RackAudioUnit? = nil, preparedSamples: PreparedSampleLibrary? = nil) {
         let initialKernel = audioUnit?.kernel ?? RenderKernel(backend:backend)
         audioUnitHost = audioUnit
         settingsStore = settings
@@ -108,7 +110,7 @@ public final class VUMeterState: ObservableObject {
             if rate.isFinite && rate > 0 { sampleRate = rate }
         }
         if audioUnit == nil { do {
-            let samples = try prepareSamples(urls: sampleURLs ?? DrumSampleManager.bundledURLs())
+            let samples = try preparedSamples ?? prepareSamples(urls: sampleURLs ?? DrumSampleManager.bundledURLs())
             try kernel.prepare(configuration: .init(sampleRate: sampleRate, maxFrames: 1024), samples: samples)
             sampleLibrary = samples
             adapter = AudioBufferAdapter(kernel: kernel, maximumFrames: 1024)
@@ -187,6 +189,21 @@ public final class VUMeterState: ObservableObject {
             }
             if replacingOwner || appliedSettings?.synthResonanceScales[i] != profile.synthResonanceScales[i] {
                 controller.setParameter(ParameterID.resonanceScaleIDs[i], value: profile.synthResonanceScales[i])
+            }
+            let character = profile.synthCharacters[i]
+            let previous = appliedSettings?.synthCharacters[i]
+            if replacingOwner || previous?.waveSkew != character.waveSkew {
+                controller.setParameter(ParameterID.waveSkewIDs[i], value: character.waveSkew)
+            }
+            if replacingOwner || previous?.analogDrift != character.analogDrift {
+                controller.setParameter(ParameterID.analogDriftIDs[i], value: character.analogDrift)
+            }
+            if replacingOwner || previous?.filterAfterVCA != character.filterAfterVCA {
+                controller.setParameter(ParameterID.filterOrderIDs[i], value: character.filterAfterVCA ? 1 : 0)
+            }
+            if let rate = SynthEngineKind(rawValue: i)?.lfoRateParameter,
+               replacingOwner || previous?.lfoRate != character.lfoRate {
+                controller.setParameter(rate, value: character.lfoRate)
             }
         }
         if engineTrimsSubject.value != profile.engineTrims {
@@ -571,6 +588,14 @@ public final class VUMeterState: ObservableObject {
         if vuMeter.clipL != (t.peakL >= 0.99) { vuMeter.clipL = t.peakL >= 0.99 }
         if vuMeter.clipR != (t.peakR >= 0.99) { vuMeter.clipR = t.peakR >= 0.99 }
     }
+    func settleOfflineControls() {
+        // The isolated owner drains its bounded command queue without advancing time.
+        for _ in 0..<2 {
+            controller.flushPending()
+            kernel.settleOfflineControls()
+        }
+    }
+
     internal var offlineSamplesPerStep: Double { kernel.telemetry?.samplesPerStep ?? 0 }
     internal func renderOffline(frameCount: Int, left: UnsafeMutablePointer<Float>, right: UnsafeMutablePointer<Float>) {
         guard frameCount > 0 else { return }

@@ -16,6 +16,8 @@ import RedbirdCore
                 }
             }.disabled(engine == nil)
             Divider()
+            Button("Drumkit-Editor …") { engine?.showsDrumKitEditor = true }
+                .disabled(engine == nil || engine?.audioUnitHost != nil || engine?.soundEngineBackend != .cxxDirect)
             Menu("Instrument-Klang sichern …") {
                 ForEach(0..<4) { i in Button(instruments[i]) { engine?.saveSoundPreset(unit: i) } }
             }.disabled(engine == nil)

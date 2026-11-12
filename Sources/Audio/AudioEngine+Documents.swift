@@ -160,10 +160,10 @@ extension AudioEngine {
         if document.automation != nil { document.version = max(document.version, 7) }
         return document
     }
-    func restoreSong(_ document: RackSongDocument, preservingHostTransport: Bool = false) throws {
+    func restoreSong(_ document: RackSongDocument, preservingHostTransport: Bool = false, preservingSampleLibrary: Bool = false) throws {
         try document.validate()
         if document.pcfConfiguration?.mode == .custom && soundEngineBackend != .cxxDirect { throw RackDocumentError.invalid("Custom-PCF benötigt die native Engine.") }
-        if preservingHostTransport { loadedModIDs = document.drumKitIDs ?? [nil, nil] }
+        if preservingHostTransport || preservingSampleLibrary { loadedModIDs = document.drumKitIDs ?? [nil, nil] }
         else { try restoreBuiltinKits(document.drumKitIDs ?? [nil, nil]) }
         if !preservingHostTransport { try automationState.session.load(document.automation) }
         automationState.synchronize()

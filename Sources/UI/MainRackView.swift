@@ -86,6 +86,8 @@ import AppKit
         .background(RackMIDILearnShortcuts(learn: MIDIManager.shared.rackLearn))
         .navigationTitle(audioEngine.documentTitle + (KitReviewStore.isReviewBuild ? " · Klangset-Test" : ""))
         .focusedSceneValue(\.audioTransport, audioEngine).preferredColorScheme(.dark)
+        .sheet(isPresented: $audioEngine.showsAudioExport) { AudioExportPanel(engine: audioEngine) }
+        .sheet(isPresented: $audioEngine.showsDrumKitEditor) { DrumKitEditor(engine: audioEngine) }
         .onAppear {
             if UserDefaults.standard.object(forKey: "rackTwoColumnDefaultsApplied") == nil {
                 UserDefaults.standard.set(true, forKey: "rackTwoColumnDefaultsApplied")

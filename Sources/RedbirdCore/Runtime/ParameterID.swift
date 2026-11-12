@@ -130,9 +130,17 @@ public enum ParameterID: UInt32, CaseIterable {
     case mixerEnabled
     case s1DistMix, s1PcfMix, s1CompMix, s2DistMix, s2PcfMix, s2CompMix
     case d8DistMix, d8PcfMix, d8CompMix, d9DistMix, d9PcfMix, d9CompMix
+    case waveSkew303, waveSkewMini3, waveSkewJunoDCO, waveSkewSupersaw, waveSkewFM2, waveSkewWavetable
+    case analogDrift303, analogDriftMini3, analogDriftJunoDCO, analogDriftSupersaw, analogDriftFM2, analogDriftWavetable
+    case filterOrder303, filterOrderMini3, filterOrderJunoDCO, filterOrderSupersaw, filterOrderFM2, filterOrderWavetable
+    case lfoRateJunoDCO, lfoRateWavetable
+    public static let lfoRateIDs: [ParameterID] = [.lfoRateJunoDCO, .lfoRateWavetable]
     public static let customPCFIDs: [ParameterID] = [.pcfMode,.customPcfFrequency,.customPcfResonance,.customPcfAmount,.customPcfSmoothing,.customPcfMaxOpening,.customPcfMaxResonance,.customPcfBandpass]
     public static let filterSlopeIDs: [ParameterID] = [.slopeEngine303, .slopeEngineMini3, .slopeEngineJunoDCO, .slopeEngineSupersaw, .slopeEngineFM2, .slopeEngineWavetable]
     public static let resonanceScaleIDs: [ParameterID] = [.resonanceEngine303, .resonanceEngineMini3, .resonanceEngineJunoDCO, .resonanceEngineSupersaw, .resonanceEngineFM2, .resonanceEngineWavetable]
+    public static let waveSkewIDs: [ParameterID] = [.waveSkew303, .waveSkewMini3, .waveSkewJunoDCO, .waveSkewSupersaw, .waveSkewFM2, .waveSkewWavetable]
+    public static let analogDriftIDs: [ParameterID] = [.analogDrift303, .analogDriftMini3, .analogDriftJunoDCO, .analogDriftSupersaw, .analogDriftFM2, .analogDriftWavetable]
+    public static let filterOrderIDs: [ParameterID] = [.filterOrder303, .filterOrderMini3, .filterOrderJunoDCO, .filterOrderSupersaw, .filterOrderFM2, .filterOrderWavetable]
     public var globalSoundAddress: UInt32? {
         if self == .mixerEnabled { return 0x7400 }
         if let location=mixerLocation { return 0x7410+UInt32(location.unit*16+location.effect.rawValue) }
@@ -140,6 +148,11 @@ public enum ParameterID: UInt32, CaseIterable {
         if self == .peakProtection { return 0x7020 }
         if let index = Self.filterSlopeIDs.firstIndex(of: self) { return 0x7030 + UInt32(index) }
         if let index = Self.resonanceScaleIDs.firstIndex(of: self) { return 0x7040 + UInt32(index) }
+        if let index = Self.waveSkewIDs.firstIndex(of: self) { return 0x7050 + UInt32(index) }
+        if let index = Self.analogDriftIDs.firstIndex(of: self) { return 0x7060 + UInt32(index) }
+        if let index = Self.filterOrderIDs.firstIndex(of: self) { return 0x7070 + UInt32(index) }
+        if self == .lfoRateJunoDCO { return 0x7082 }
+        if self == .lfoRateWavetable { return 0x7085 }
         return nil
     }
     public static let engineTrimIDs: [ParameterID] = [
@@ -148,6 +161,9 @@ public enum ParameterID: UInt32, CaseIterable {
     ]
     public func validated(_ value: Float) -> Float? {
         guard value.isFinite else { return nil }
+        if Self.lfoRateIDs.contains(self) { return max(0.25, min(4, value)) }
+        if Self.waveSkewIDs.contains(self) { return max(-1, min(1, value)) }
+        if Self.filterOrderIDs.contains(self) { return value >= 0.5 ? 1 : 0 }
         if Self.filterSlopeIDs.contains(self) { return value < 18 ? 12 : 24 }
         if Self.resonanceScaleIDs.contains(self) { return max(0, min(1.5, value)) }
         switch self {

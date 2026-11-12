@@ -48,7 +48,7 @@ import RedbirdCore
     private var activeWidth: CGFloat { RackDesignLayout.canvasWidth(twoColumns: isTwoColumns) }
     private var activeHeight: CGFloat { isTwoColumns ? RackDesignLayout.twoColumnHeaderHeight : RackDesignLayout.headerHeight }
     private var kitTitle: String {
-        let names = (2...3).map { engine.builtinModID(unit: $0).flatMap(BuiltinModCatalog.preset)?.name ?? "Werkssamples" }
+        let names = (2...3).map { engine.drumKitTitle(unit: $0) }
         return names[0] == names[1] ? names[0] : "808: \(names[0]) · 909: \(names[1])"
     }
     private var songMenuItems: [RackPopupItem] {
@@ -59,6 +59,10 @@ import RedbirdCore
             RackPopupItem("Sichern unter …") { engine.saveSong(saveAs: true) }
         ]
         
+        if engine.audioUnitHost == nil {
+            items.append(RackPopupItem("Audio exportieren …") { engine.showsAudioExport = true })
+        }
+
         let recents = recentStore.items
         if !recents.isEmpty {
             items.append(RackPopupItem("── ZULETZT GEÖFFNET ──") {})
@@ -124,7 +128,7 @@ import RedbirdCore
                             Text("Änderungen werden dauerhaft gespeichert").foregroundStyle(.secondary)
                             Button { panel = nil } label: { Image(systemName: "xmark") }.accessibilityLabel("Einstellungen schließen")
                         }.padding(12)
-                        ScrollView { SettingsView(store: .shared, audioUnit: engine.audioUnitHost) }.frame(height: 340)
+                        SettingsView(store: .shared, audioUnit: engine.audioUnitHost).frame(height: 415)
                     }.background(RackDesign.graphite)
                 }
             }.frame(width: 1428).modifier(RackPanelSurface()).offset(x: 24, y: activeHeight)

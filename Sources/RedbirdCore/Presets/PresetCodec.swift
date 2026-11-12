@@ -18,7 +18,7 @@ public enum PresetCodec {
     }
     public static func write(_ document: PresetDocument, to url: URL) throws { try document.validate(); try encode(document).write(to: url, options: .atomic) }
 }
-/// Portable directory package. New packages are staged beside the destination and renamed only after validation.
+/// Portable directory packages are staged beside the destination and published after validation.
 public enum PresetPackage {
     private static func assets(_ document: PresetDocument) throws -> [SampleAssetManifest] {
         var result: [String: SampleAssetManifest] = [:]
@@ -30,11 +30,11 @@ public enum PresetPackage {
         guard values.reduce(Int64(0), { $0 + Int64($1.byteCount) }) <= 536_870_912, Set(values.map(\.path)).count == values.count else { throw RackDocumentError.invalid("Doppelte Sample-Pfade im Paket.") }
         return values
     }
-    public static func write(_ document: PresetDocument, assets data: [String: Data], to url: URL) throws {
+    public static func write(_ document: PresetDocument, assets data: [String: Data], to url: URL, replacingExisting: Bool = false) throws {
         try document.validate(); let manifest = try assets(document)
         guard Set(data.keys) == Set(manifest.map(\.id)) else { throw RackDocumentError.invalid("Unvollständige Paket-Assets.") }
         let fm = FileManager.default
-        guard !fm.fileExists(atPath: url.path) else { throw RackDocumentError.invalid("Das Paket existiert bereits. Bitte einen neuen Namen wählen.") }
+        guard replacingExisting || !fm.fileExists(atPath: url.path) else { throw RackDocumentError.invalid("Das Paket existiert bereits. Bitte einen neuen Namen wählen.") }
         let staging = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).preset-tmp")
         try fm.createDirectory(at: staging, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: staging) }
@@ -47,7 +47,11 @@ public enum PresetPackage {
         }
         try PresetCodec.write(document, to: staging.appendingPathComponent("manifest.json"))
         _ = try read(from: staging)
-        try fm.moveItem(at: staging, to: url)
+        if replacingExisting, fm.fileExists(atPath: url.path) {
+            _ = try fm.replaceItemAt(url, withItemAt: staging)
+        } else {
+            try fm.moveItem(at: staging, to: url)
+        }
     }
     public static func read(from url: URL) throws -> PresetDocument {
         let root = url.resolvingSymlinksInPath().standardizedFileURL

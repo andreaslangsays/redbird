@@ -53,6 +53,20 @@ final class PresetPackageTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: sample, withDestinationURL: outside)
         XCTAssertThrowsError(try PresetPackage.read(from: file))
     }
+    func testReplacingKitPublishesNewRevisionOnlyAfterValidation() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).redbirdkit")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let original = PresetDocument.kit(.original(.tr909))
+        try PresetPackage.write(original, assets: [:], to: url)
+
+        let revision = PresetDocument.kit(.original(.tr909))
+        XCTAssertThrowsError(try PresetPackage.write(revision, assets: ["extra": Data([0])],
+                                                      to: url, replacingExisting: true))
+        XCTAssertEqual(try PresetPackage.read(from: url), original)
+        try PresetPackage.write(revision, assets: [:], to: url, replacingExisting: true)
+        XCTAssertEqual(try PresetPackage.read(from: url), revision)
+    }
+
     func testBoundedPresetFileReaderRoundtripsAndRejectsOversizedFile() throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: file) }

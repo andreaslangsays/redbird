@@ -9,7 +9,7 @@ import RedbirdCore
         if family != .tb303 {
             if let id = builtinModID(unit: unit), let mod = BuiltinModCatalog.preset(id: id) { kit = mod.kit(family) }
             else if usesFactoryKit(family) { kit = .original(family) }
-            else { throw RackDocumentError.invalid("Eigene Samples benötigen zunächst einen Kit-Import mit vollständigem Manifest; sie werden nicht als Originalkit gespeichert.") }
+            else { throw RackDocumentError.invalid("Eigene Drumkits werden im Drumkit-Editor als .redbirdkit gesichert. Wähle für dieses Instrument-Preset ein Werkssample-Set oder ein Mod-Klangset.") }
         }
         let offset: UInt32 = unit == 1 ? 0x1000 : 0
         let addresses = Set(family.soundIDs.map { UInt32($0.nativeParameter!.rawValue) })
@@ -50,7 +50,7 @@ import RedbirdCore
             for i in 2..<4 { if let kit = preset.instruments[i].kit { kitIDs[i - 2] = kit.builtinLibrary == .factorySamples ? nil : kit.builtinLibrary.id } }
             assignments += preset.mixerEffects
         case .kit:
-            throw RackDocumentError.invalid("Drum-Kit-Pakete sind vorbereitet. Der Sample-Import/Editor folgt im nächsten Schritt.")
+            throw RackDocumentError.invalid("Drumkit-Pakete öffnest du im Drumkit-Editor.")
         }
         if document.kind == .rack || (unit ?? 0) >= 2 { try restoreBuiltinKits(kitIDs, unit: document.kind == .rack ? nil : unit) }
         // AU host controls have their own dirty queue. Finish the take before a preset
@@ -81,9 +81,11 @@ import RedbirdCore
         guard preset.family == expected else { throw RackDocumentError.invalid("Preset gehört zu einem anderen Instrumententyp.") }
         guard preset.engine == (expected == .tb303 ? (preset.synthPatch?.kind.descriptor ?? .cxx303) : .cxxDrums) else { throw RackDocumentError.invalid("Diese Engine oder Engine-Version ist noch nicht verfügbar: \(preset.engine.id) v\(preset.engine.version).") }
         if let kit = preset.kit {
-            guard usesFactoryKit(expected) || builtinModID(unit: unit) != nil else { throw RackDocumentError.invalid("Aktuell sind eigene Samples geladen. Ein geprüfter Kit-Wechsel folgt mit dem Sample-Import.") }
+            guard usesFactoryKit(expected) || builtinModID(unit: unit) != nil else {
+                throw RackDocumentError.invalid("Die aktuell geladenen Samples gehören zu keinem registrierten Drumkit.")
+            }
             let known = kit.builtinLibrary == .factorySamples || (kit.builtinLibrary.version == 1 && BuiltinModCatalog.preset(id: kit.builtinLibrary.id) != nil)
-            guard known, kit.assets.isEmpty, kit.slots.allSatisfy({ $0.builtinSampleID == $0.sampleID && $0.assetID == nil }) else { throw RackDocumentError.invalid("Dieses Kit benötigt den noch folgenden Sample-Import.") }
+            guard known, kit.assets.isEmpty, kit.slots.allSatisfy({ $0.builtinSampleID == $0.sampleID && $0.assetID == nil }) else { throw RackDocumentError.invalid("Bitte eigene Samples über ein .redbirdkit-Paket im Drumkit-Editor laden.") }
         }
     }
     private func usesFactoryKit(_ family: InstrumentFamily) -> Bool {

@@ -49,4 +49,31 @@ final class SynthEngineTests: XCTestCase {
         XCTAssertLessThan(l.map(abs).max()!,0.000001)
     }
 
+    func testEngineCharacterChangesRenderInEveryMode() throws {
+        for mode in 0...5 {
+            func render(address: UInt32? = nil, value: Float = 0) throws -> [Float] {
+                let engine = try XCTUnwrap(redbird_engine_create(48_000, 1024))
+                defer { redbird_engine_destroy(engine) }
+                redbird_engine_set_parameter(engine, 0x7100, Float(mode))
+                if let address {
+                    redbird_engine_set_parameter(engine, address + UInt32(mode), value)
+                    XCTAssertEqual(redbird_engine_get_parameter(engine, address + UInt32(mode)), value)
+                }
+                redbird_engine_trigger_bass(engine, 0, 48, 1, false, false)
+                var left = [Float](repeating: 0, count: 1024), right = left
+                redbird_engine_render(engine, 1024, &left, &right)
+                return left
+            }
+            let baseline = try render()
+            var controls: [(UInt32, Float)] = [(0x7050, 0.8), (0x7060, 0.8), (0x7070, 1)]
+            if mode == 2 || mode == 5 { controls.append((0x7080, 4)) }
+            for (address, value) in controls {
+                let edited = try render(address: address, value: value)
+                XCTAssertTrue(edited.allSatisfy(\.isFinite))
+                XCTAssertTrue(zip(edited, baseline).contains { abs($0 - $1) > 0.000001 },
+                              "Engine \(mode), parameter \(address)")
+                if address == 0x7060 { XCTAssertEqual(edited, try render(address: address, value: value)) }
+            }
+        }
+    }
 }

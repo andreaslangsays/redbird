@@ -3,6 +3,11 @@ import RedbirdReferenceDSP
 extension ParameterID {
     public var nativeParameter: DSPParameter? {
         switch self {
+        case .lfoRateJunoDCO, .lfoRateWavetable: return nil
+        case .waveSkew303, .waveSkewMini3, .waveSkewJunoDCO, .waveSkewSupersaw, .waveSkewFM2, .waveSkewWavetable: return nil
+        case .analogDrift303, .analogDriftMini3, .analogDriftJunoDCO, .analogDriftSupersaw, .analogDriftFM2, .analogDriftWavetable: return nil
+        case .filterOrder303, .filterOrderMini3, .filterOrderJunoDCO, .filterOrderSupersaw, .filterOrderFM2, .filterOrderWavetable: return nil
+
         case .mixerEnabled,.s1DistMix,.s1PcfMix,.s1CompMix,.s2DistMix,.s2PcfMix,.s2CompMix,.d8DistMix,.d8PcfMix,.d8CompMix,.d9DistMix,.d9PcfMix,.d9CompMix: return nil
         case .pcfMode, .customPcfFrequency, .customPcfResonance, .customPcfAmount, .customPcfSmoothing, .customPcfMaxOpening, .customPcfMaxResonance, .customPcfBandpass, .peakProtection, .slopeEngine303, .slopeEngineMini3, .slopeEngineJunoDCO, .slopeEngineSupersaw, .slopeEngineFM2, .slopeEngineWavetable,
              .resonanceEngine303, .resonanceEngineMini3, .resonanceEngineJunoDCO, .resonanceEngineSupersaw, .resonanceEngineFM2, .resonanceEngineWavetable: return nil

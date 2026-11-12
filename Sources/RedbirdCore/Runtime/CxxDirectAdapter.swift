@@ -249,6 +249,8 @@ final class CxxDirectAdapter {
                                      Float(synthRouting.effectiveEngine(unit: unit).rawValue))
     }
     
+    func settleOfflineControls() { redbird_engine_settle_offline_controls(engine) }
+
     func stop() {
         songDiscontinuity = true
         songNaturalWrap = false

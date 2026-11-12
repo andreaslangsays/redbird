@@ -195,6 +195,12 @@ public final class RenderKernel {
         if generation != finalGeneration { stopVoices(); generation = finalGeneration }
         if !isPlaying { cxxAdapter?.syncStoppedSynthEngines(rack: UnsafePointer(rack)) }
     }
+    /// Use on an isolated offline kernel before its first render block.
+    public func settleOfflineControls() {
+        consumeCommands()
+        cxxAdapter?.settleOfflineControls()
+    }
+
     /// AU render-thread only. Separate from the UI SPSC producer; caller splits
     /// audio at host event offsets and must never call concurrently with render.
     public func hostSynthEngine(unit: Int) -> SynthEngineKind { cxxAdapter?.activeEngine(unit: unit) ?? .tb303 }
@@ -348,6 +354,10 @@ public final class RenderKernel {
             return
         }
         switch id {
+        case .lfoRateJunoDCO, .lfoRateWavetable: break
+        case .waveSkew303, .waveSkewMini3, .waveSkewJunoDCO, .waveSkewSupersaw, .waveSkewFM2, .waveSkewWavetable: break
+        case .analogDrift303, .analogDriftMini3, .analogDriftJunoDCO, .analogDriftSupersaw, .analogDriftFM2, .analogDriftWavetable: break
+        case .filterOrder303, .filterOrderMini3, .filterOrderJunoDCO, .filterOrderSupersaw, .filterOrderFM2, .filterOrderWavetable: break
         case .pcfMode, .customPcfFrequency, .customPcfResonance, .customPcfAmount, .customPcfSmoothing, .customPcfMaxOpening, .customPcfMaxResonance, .customPcfBandpass, .peakProtection, .slopeEngine303, .slopeEngineMini3, .slopeEngineJunoDCO, .slopeEngineSupersaw, .slopeEngineFM2, .slopeEngineWavetable,
              .resonanceEngine303, .resonanceEngineMini3, .resonanceEngineJunoDCO, .resonanceEngineSupersaw, .resonanceEngineFM2, .resonanceEngineWavetable: break // Native production controls.
         case .s1Tune: synth1.tune = v

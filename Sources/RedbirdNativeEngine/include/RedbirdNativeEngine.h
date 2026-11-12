@@ -40,6 +40,8 @@ RedbirdPCFEnvelopeShape redbird_pcf_envelope_shape(uint8_t encoded, float freque
 int redbird_engine_latency_frames(const RedbirdNativeEngine* engine);
 void redbird_engine_destroy(RedbirdNativeEngine* engine);
 void redbird_engine_reset(RedbirdNativeEngine* engine);
+/* On a separate offline render owner, hydrate restored controls before rendering. */
+void redbird_engine_settle_offline_controls(RedbirdNativeEngine* engine);
 
 /* Parameter controls (using DSPParameter IDs matching Redbird 0x1000..0x6001).
  * Extended channel mixer: 0x7400 selects legacy (0, default) or independent

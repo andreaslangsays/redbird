@@ -30,7 +30,7 @@ extension ParameterID {
         if let p = nativeParameter { return p.defaultValue }
         if mixerLocation != nil { return 1 }
         if Self.filterSlopeIDs.contains(self) { return 24 }
-        if Self.resonanceScaleIDs.contains(self) { return 1 }
+        if Self.resonanceScaleIDs.contains(self) || Self.lfoRateIDs.contains(self) { return 1 }
         if self == .peakProtection { return 0.5 }
         if Self.customPCFIDs.contains(self) { return PCFConfiguration().parameterValue(self) }
         switch self {
@@ -44,6 +44,8 @@ extension ParameterID {
         }
     }
     var auRange: ClosedRange<Float> {
+        if Self.lfoRateIDs.contains(self) { return 0.25...4 }
+        if Self.waveSkewIDs.contains(self) { return -1...1 }
         if Self.filterSlopeIDs.contains(self) { return 12...24 }
         if Self.resonanceScaleIDs.contains(self) { return 0...1.5 }
         switch self {

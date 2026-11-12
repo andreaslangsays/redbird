@@ -31,6 +31,10 @@ import RedbirdCore
             Button("Song sichern") { engine?.saveSong(saveAs: false) }.keyboardShortcut("s").disabled(engine == nil)
             Button("Song sichern unter …") { engine?.saveSong(saveAs: true) }.keyboardShortcut("s", modifiers: [.command, .shift]).disabled(engine == nil)
             Divider()
+            Button("Audio exportieren …") { engine?.showsAudioExport = true }
+                .keyboardShortcut("e", modifiers: [.command, .shift])
+                .disabled(engine == nil || engine?.audioUnitHost != nil)
+            Divider()
             Menu("Pattern sichern …") { ForEach(0..<4) { i in Button(units[i]) { engine?.savePattern(unit: i) } } }.disabled(engine == nil)
             Menu("Pattern laden …") { ForEach(0..<4) { i in Button(units[i]) { engine?.openPattern(unit: i) } } }.disabled(engine == nil)
         }

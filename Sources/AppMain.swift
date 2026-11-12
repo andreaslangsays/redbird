@@ -66,6 +66,6 @@ public struct RedbirdApp: App {
                 .keyboardShortcut("f", modifiers: [.control, .command])
             }
         }
-        Settings { SettingsView(store: .shared) }
+        Settings { SettingsView(store: .shared).frame(width: 900, height: 580) }
     }
 }
