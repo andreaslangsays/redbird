@@ -10,6 +10,7 @@ public enum WebSessionBridge {
         var note: Int
         var accent: Bool
         var slide: Bool
+        var gate: Float?
     }
 
     private struct WebVoice: Codable {
@@ -33,6 +34,10 @@ public enum WebSessionBridge {
         var decay: Float?
         var accent: Float?
         var voices: [WebVoice]?
+        var synthPatch: SynthPatch?
+        var accentRows: [[UInt8]?]?
+        var accentLevel: Float?
+        var flamTime: Float?
     }
 
     private struct WebFX: Codable {
@@ -117,8 +122,16 @@ public enum WebSessionBridge {
             let t = tracks[i]
             guard t.type == expectedTypes[i], (0..<8).contains(t.pattern),
                   t.level.isFinite, (0...1).contains(t.level),
-                  t.pan.isFinite, (-1...1).contains(t.pan) else {
+                  t.pan.isFinite, (-1...1).contains(t.pan),
+                  [t.accentLevel, t.flamTime].compactMap({ $0 }).allSatisfy({ $0.isFinite && (0...1).contains($0) }) else {
                 throw RackDocumentError.invalid("Ungültige Spurparameter in Web-Session.")
+            }
+            if let rows = t.accentRows {
+                let limit: UInt8 = i == 2 ? 1 : 3
+                guard i >= 2, rows.count == 8,
+                      rows.compactMap({ $0 }).allSatisfy({ $0.count == 16 && $0.allSatisfy { $0 <= limit } }) else {
+                    throw RackDocumentError.invalid("Ungültige Accent-Spur in Web-Session.")
+                }
             }
         }
 
@@ -148,7 +161,8 @@ public enum WebSessionBridge {
                 var steps = (0..<64).map { TB303Step(stepIndex: $0, isRest: true) }
                 for sIndex in 0..<16 {
                     let noteObj = try decoder.decode(WebNote.self, from: JSONSerialization.data(withJSONObject: rawSteps[sIndex]))
-                    guard (24...84).contains(noteObj.note) else {
+                    let gate = noteObj.gate ?? 0.6
+                    guard (24...84).contains(noteObj.note), gate.isFinite, (0.05...1).contains(gate) else {
                         throw RackDocumentError.invalid("Ungültige Notenhöhe in Web-Synth-Pattern.")
                     }
                     let clampedMidi = min(60, max(24, noteObj.note))
@@ -162,6 +176,7 @@ public enum WebSessionBridge {
                         isSlide: noteObj.slide,
                         isRest: !noteObj.on
                     )
+                    steps[sIndex].gateFraction = gate
                 }
                 let pat = TB303Pattern(steps: steps, stepCount: 16)
                 if unit == 0 { patterns303One[pIndex] = pat } else { patterns303Two[pIndex] = pat }
@@ -193,7 +208,7 @@ public enum WebSessionBridge {
                         if cell == 2 { hasAccent = true }
                     }
                 }
-                if hasAccent { pat.steps[0][sIndex] = true }
+                pat.steps[0][sIndex] = (tracks[2].accentRows?[pIndex]?[sIndex] ?? (hasAccent ? 1 : 0)) != 0
             }
             patterns808[pIndex] = pat
         }
@@ -212,7 +227,7 @@ public enum WebSessionBridge {
         }
         for pIndex in 0..<8 {
             let matrix = raw909Patterns[pIndex]
-            guard matrix.count == 11, matrix.allSatisfy({ $0.count == 16 && $0.allSatisfy({ (0...2).contains($0) }) }) else {
+            guard matrix.count == 11, matrix.allSatisfy({ $0.count == 16 && $0.allSatisfy({ (0...4).contains($0) }) }) else {
                 throw RackDocumentError.invalid("Ungültiges 909-Pattern in Web-Session.")
             }
             var pat = TR909Pattern(stepCount: 16)
@@ -222,10 +237,10 @@ public enum WebSessionBridge {
                     let cell = matrix[vIndex][sIndex]
                     if cell > 0 {
                         pat.steps[webTo909Row[vIndex]][sIndex] = UInt8(cell)
-                        if cell == 2 { hasAccent = true }
+                        if cell == 2 || cell == 4 { hasAccent = true }
                     }
                 }
-                if hasAccent { pat.steps[0][sIndex] = 2 }
+                pat.steps[0][sIndex] = tracks[3].accentRows?[pIndex]?[sIndex] ?? (hasAccent ? 2 : 0)
             }
             patterns909[pIndex] = pat
         }
@@ -233,7 +248,7 @@ public enum WebSessionBridge {
         // Validate FX ranges matching Web validateSession
         guard [fx.volume, fx.drive, fx.pcfCutoff, fx.pcfRes, fx.pcfDepth, fx.delayMix].allSatisfy({ $0.isFinite && (0...1).contains($0) }),
               fx.feedback.isFinite, (0...0.85).contains(fx.feedback),
-              (0...5).contains(fx.delayTime), (0...3).contains(fx.pcfPattern),
+              (0...5).contains(fx.delayTime), (0...54).contains(fx.pcfPattern),
               ["lowpass", "bandpass"].contains(fx.pcfType),
               fx.threshold.isFinite, (-48...0).contains(fx.threshold),
               fx.ratio.isFinite, (1...20).contains(fx.ratio) else {
@@ -289,6 +304,7 @@ public enum WebSessionBridge {
         values[.s2PcfOn] = fx.pcfOn ? 1 : 0
 
         // 808
+        if let accent = tracks[2].accentLevel { values[.d8AccentLevel] = accent }
         values[.d8Volume] = clamp01(tracks[2].level)
         values[.d8Pan] = panToNorm(tracks[2].pan)
         values[.d8DelaySend] = fx.delayOn ? clamp01(fx.delayMix * 0.5) : 0
@@ -318,6 +334,8 @@ public enum WebSessionBridge {
         values[.d8ChLevel] = clamp01(voices808[10].level)
 
         // 909
+        if let accent = tracks[3].accentLevel { values[.d9AccentLevel] = accent }
+        if let flam = tracks[3].flamTime { values[.d9FlamTime] = flam }
         values[.d9Volume] = clamp01(tracks[3].level)
         values[.d9Pan] = panToNorm(tracks[3].pan)
         values[.d9DelaySend] = fx.delayOn ? clamp01(fx.delayMix * 0.5) : 0
@@ -368,6 +386,23 @@ public enum WebSessionBridge {
         values[.fxMasterCompOn] = fx.compOn ? 1 : 0
         values[.fxCompThres] = clamp01((fx.threshold + 48.0) / 48.0)
         values[.fxCompRatio] = clamp01((fx.ratio - 1.0) / 19.0)
+
+        if let settings = raw["nativeSettings"] {
+            let switches: Set<UInt32> = [0x3000, 0x3001, 0x3002, 0x3003, 0x3004, 0x500b]
+            let controls: Set<UInt32> = [0x4003, 0x4007, 0x5008, 0x500d, 0x5010]
+            guard let extra = settings as? [String: Float] else {
+                throw RackDocumentError.invalid("Ungültige native Regler in Web-Session.")
+            }
+            for (key, value) in extra {
+                guard let address = UInt32(key), String(address) == key,
+                      (switches.contains(address) && (value == 0 || value == 1)) ||
+                          (controls.contains(address) && (0...1).contains(value)),
+                      let id = ParameterID.allCases.first(where: { $0.controlAddress == address }) else {
+                    throw RackDocumentError.invalid("Ungültige native Regler in Web-Session.")
+                }
+                values[id] = value
+            }
+        }
 
         let parameters = ParameterID.allCases.compactMap { id -> StoredParameter? in
             guard let native = id.nativeParameter else { return nil }
@@ -426,6 +461,9 @@ public enum WebSessionBridge {
             parameters: parameters
         )
         document.arrangement = arrangement
+        if tracks[0].synthPatch != nil || tracks[1].synthPatch != nil {
+            document.synthPatches = [tracks[0].synthPatch ?? SynthPatch(), tracks[1].synthPatch ?? SynthPatch()]
+        }
         document.version = max(document.version, 6)
         try document.validate()
         return document

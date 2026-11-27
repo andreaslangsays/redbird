@@ -122,7 +122,11 @@ final class PeakProtectionTests: XCTestCase {
                 let baseline = try sound(mode: mode, unit: unit, slope: 24, resonance: 1)
                 let shallow = try sound(mode: mode, unit: unit, slope: 12, resonance: 1)
                 let damped = try sound(mode: mode, unit: unit, slope: 24, resonance: 0)
-                XCTAssertGreaterThan(zip(baseline, shallow).map { abs($0 - $1) }.max() ?? 0, 0.001, "Slope mode \(mode) unit \(unit)")
+                if mode == 0 {
+                    XCTAssertEqual(baseline, shallow, "OpenRB uses a fixed filter topology")
+                } else {
+                    XCTAssertGreaterThan(zip(baseline, shallow).map { abs($0 - $1) }.max() ?? 0, 0.001, "Slope mode \(mode) unit \(unit)")
+                }
                 XCTAssertGreaterThan(zip(baseline, damped).map { abs($0 - $1) }.max() ?? 0, 0.001, "Resonance mode \(mode) unit \(unit)")
             }
         }

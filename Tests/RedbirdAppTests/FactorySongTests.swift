@@ -8,6 +8,16 @@ import RedbirdCore
         XCTAssertEqual(song.tr808Volume,1)
         XCTAssertEqual(song.tr909Volume,1,"The default909 must not start10dB below808")
     }
+    func testRBSDrumControlsFollowTheOriginalControllerOrder() throws {
+        guard case let .legacy(song) = try FactorySongPreset.redbirdDefault.load() else {
+            return XCTFail("Legacy template expected")
+        }
+        XCTAssertEqual(song.tr909Accent, 32.0 / 127)
+        XCTAssertEqual(song.tr909FlamTime, 64.0 / 127)
+        XCTAssertEqual(song.tr909BdLevel, 100.0 / 127)
+        XCTAssertEqual(song.tr909SdLevel, 100.0 / 127)
+    }
+
     func testBothBundledSongsLoadTheirBanksSoundAndEffects() throws {
         XCTAssertEqual(FactorySongPreset.allCases.count, 7)
         for preset in [FactorySongPreset.redbirdDefault, .silentDefault] {

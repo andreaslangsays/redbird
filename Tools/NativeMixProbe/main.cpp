@@ -11,7 +11,7 @@ static double stemLevel(int unit,float channel,float instrument=1) {
     if(unit<2)redbird_engine_trigger_bass(e,unit,48,1,false,false);
     else {
         std::array<float,2048> sample{};sample.fill(.01f);
-        redbird_engine_load_sample(e,unit==2?1000:1026,sample.data(),int(sample.size()),48000);
+        redbird_engine_load_sample(e,unit==2?1000:1027,sample.data(),int(sample.size()),48000);
         redbird_engine_set_parameter(e,unit==2?0x3008:0x4005,instrument);
         redbird_engine_trigger_drum(e,unit,1,1,.5,1,.5,false,.5);
     }
@@ -39,15 +39,23 @@ static void originalStepLandmarks() {
     check(redbird_control_drum_step_gain(0,1,false,1,false)==0,"Invalid drum unit remains silent");
 }
 static void originalAccentHeadroom() {
-    for(int unit:{2,3}) {
-        auto* e=redbird_engine_create(48000,512);
-        std::array<float,512> sample{};sample.fill(.001f);
-        redbird_engine_load_sample(e,unit==2?1000:1026,sample.data(),512,48000);
-        redbird_engine_set_parameter(e,unit==2?0x3008:0x4005,1);
-        redbird_engine_trigger_drum(e,unit,1,9.9375f,.5,1,1,false,.5);
-        const auto& voice=e->drums[unit-2].voices[0];
-        check(std::abs(voice.gain-9.9375f)<1e-6f,"Original accented high hits must retain gain above 1.8");
-        redbird_engine_destroy(e);
+    for (int unit : {2, 3}) {
+        auto gain = [unit](float trigger_gain) {
+            auto* engine = redbird_engine_create(44100, 64);
+            std::array<float, 512> pcm{};
+            pcm.fill(.01f);
+            redbird_engine_load_sample(engine, unit == 2 ? 1000 : 1027, pcm.data(), pcm.size(), 44100);
+            redbird_engine_set_parameter(engine, unit == 2 ? 0x3008 : 0x4005, 1);
+            redbird_engine_trigger_drum(engine, unit, 1, trigger_gain, .5f, 1, 1, false, .5f);
+            float groups[4]{};
+            const float tap = engine->drums[unit - 2].render_sample_groups(groups);
+            redbird_engine_destroy(engine);
+            return tap;
+        };
+        const float normal = gain(1.0f);
+        const float accented = gain(9.9375f);
+        check(normal > 0 && std::abs(accented / normal - 9.9375f) < 1e-5f,
+              "Original accented hits must preserve their gain in the rendered kick stem");
     }
 }
 static void originalGainLandmarks() {

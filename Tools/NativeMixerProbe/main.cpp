@@ -20,7 +20,7 @@ static void mode(RedbirdNativeEngine*e,bool enabled){redbird_engine_set_paramete
 static RedbirdNativeEngine* fixture(int effect,float amount,bool bypass=false,int unit=2){
  auto*e=redbird_engine_create(48000,512);mode(e,true);
  std::array<float,65536> sample{};for(size_t i=0;i<sample.size();++i)sample[i]=.7f+.2f*std::sin(float(i)*.03f);
- redbird_engine_load_sample(e,unit==2?1000:1026,sample.data(),sample.size(),48000);
+ redbird_engine_load_sample(e,unit==2?1000:1027,sample.data(),sample.size(),48000);
  redbird_engine_set_parameter(e,unit==2?0x301b:0x401c,1);
  redbird_engine_set_parameter(e,unit==2?0x3008:0x4005,1);
  redbird_engine_set_parameter(e,0x5013,1);redbird_engine_set_parameter(e,0x5012,1);redbird_engine_set_parameter(e,0x500f,1);
@@ -58,7 +58,7 @@ static void parameterContract(){auto*e=redbird_engine_create(48000,512);check(re
 
 static void secondDrum(RedbirdNativeEngine*e) {
  std::array<float,65536> sample{};for(size_t i=0;i<sample.size();++i)sample[i]=.9f*std::sin(float(i)*.017f);
- redbird_engine_load_sample(e,1026,sample.data(),sample.size(),48000);
+ redbird_engine_load_sample(e,1027,sample.data(),sample.size(),48000);
  redbird_engine_set_parameter(e,0x4005,1);redbird_engine_set_parameter(e,0x401c,1);
  redbird_engine_trigger_drum(e,3,1,1,.5,1,.5,false,.5);
 }

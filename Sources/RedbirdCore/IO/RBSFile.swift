@@ -585,33 +585,33 @@ public enum RBSParser {
         // Header (30 bytes)
         song.tr808SelectedPattern = min(31, Int(data[1]))
         song.tr808Accent = Float(data[2]) / 127.0
-        song.tr808BdTone = Float(data[3]) / 127.0
-        song.tr808BdDecay = Float(data[4]) / 127.0
-        song.tr808BdLevel = Float(data[5]) / 127.0
-        song.tr808SdTune = Float(data[6]) / 127.0
-        song.tr808SdSnappy = Float(data[7]) / 127.0
-        song.tr808SdLevel = Float(data[8]) / 127.0
-        song.tr808LtTune = Float(data[9]) / 127.0
-        song.tr808LtLevel = Float(data[10]) / 127.0
-        song.tr808LtIsConga = (data[11] == 1)
-        song.tr808MtTune = Float(data[12]) / 127.0
-        song.tr808MtLevel = Float(data[13]) / 127.0
-        song.tr808MtIsConga = (data[14] == 1)
-        song.tr808HtTune = Float(data[15]) / 127.0
-        song.tr808HtLevel = Float(data[16]) / 127.0
-        song.tr808HtIsConga = (data[17] == 1)
+        song.tr808BdLevel = Float(data[3]) / 127.0
+        song.tr808BdTone = Float(data[4]) / 127.0
+        song.tr808BdDecay = Float(data[5]) / 127.0
+        song.tr808SdLevel = Float(data[6]) / 127.0
+        song.tr808SdTune = Float(data[7]) / 127.0
+        song.tr808SdSnappy = Float(data[8]) / 127.0
+        song.tr808LtLevel = Float(data[9]) / 127.0
+        song.tr808LtTune = Float(data[10]) / 127.0
+        song.tr808LtIsConga = data[11] == 0
+        song.tr808MtLevel = Float(data[12]) / 127.0
+        song.tr808MtTune = Float(data[13]) / 127.0
+        song.tr808MtIsConga = data[14] == 0
+        song.tr808HtLevel = Float(data[15]) / 127.0
+        song.tr808HtTune = Float(data[16]) / 127.0
+        song.tr808HtIsConga = data[17] == 0
         song.tr808RsLevel = Float(data[18]) / 127.0
-        song.tr808RsIsClaves = (data[19] == 1)
+        song.tr808RsIsClaves = data[19] == 0
         song.tr808CpLevel = Float(data[20]) / 127.0
-        song.tr808CpIsMaracas = (data[21] == 1)
+        song.tr808CpIsMaracas = data[21] == 0
         song.tr808CbLevel = Float(data[22]) / 127.0
-        song.tr808CyTone = Float(data[23]) / 127.0
-        song.tr808CyDecay = Float(data[24]) / 127.0
-        song.tr808CyLevel = Float(data[25]) / 127.0
-        song.tr808OhDecay = Float(data[26]) / 127.0
-        song.tr808OhLevel = Float(data[27]) / 127.0
-        song.tr808ChLevel = Float(data[29]) / 127.0
-        
+        song.tr808CyLevel = Float(data[23]) / 127.0
+        song.tr808CyTone = Float(data[24]) / 127.0
+        song.tr808CyDecay = Float(data[25]) / 127.0
+        song.tr808OhLevel = Float(data[26]) / 127.0
+        song.tr808OhDecay = Float(data[27]) / 127.0
+        song.tr808ChLevel = Float(data[28]) / 127.0
+
         // 32 patterns x 194 bytes
         var patterns: [TR808Pattern] = []
         for p in 0..<32 {
@@ -637,35 +637,35 @@ public enum RBSParser {
         
         // Header (31 bytes)
         song.tr909SelectedPattern = min(31, Int(data[1]))
-        song.tr909FlamTime = Float(data[2]) / 127.0
-        song.tr909Accent = Float(data[3]) / 127.0
+        song.tr909Accent = Float(data[2]) / 127.0
+        song.tr909BdLevel = Float(data[3]) / 127.0
         song.tr909BdTune = Float(data[4]) / 127.0
         song.tr909BdAttack = Float(data[5]) / 127.0
         song.tr909BdDecay = Float(data[6]) / 127.0
-        song.tr909BdLevel = Float(data[7]) / 127.0
+        song.tr909SdLevel = Float(data[7]) / 127.0
         song.tr909SdTune = Float(data[8]) / 127.0
         song.tr909SdTone = Float(data[9]) / 127.0
         song.tr909SdSnappy = Float(data[10]) / 127.0
-        song.tr909SdLevel = Float(data[11]) / 127.0
+        song.tr909LtLevel = Float(data[11]) / 127.0
         song.tr909LtTune = Float(data[12]) / 127.0
         song.tr909LtDecay = Float(data[13]) / 127.0
-        song.tr909LtLevel = Float(data[14]) / 127.0
+        song.tr909MtLevel = Float(data[14]) / 127.0
         song.tr909MtTune = Float(data[15]) / 127.0
         song.tr909MtDecay = Float(data[16]) / 127.0
-        song.tr909MtLevel = Float(data[17]) / 127.0
+        song.tr909HtLevel = Float(data[17]) / 127.0
         song.tr909HtTune = Float(data[18]) / 127.0
         song.tr909HtDecay = Float(data[19]) / 127.0
-        song.tr909HtLevel = Float(data[20]) / 127.0
-        song.tr909RsLevel = Float(data[21]) / 127.0
-        song.tr909CpLevel = Float(data[22]) / 127.0
+        song.tr909RsLevel = Float(data[20]) / 127.0
+        song.tr909CpLevel = Float(data[21]) / 127.0
+        song.tr909HhLevel = Float(data[22]) / 127.0
         song.tr909ChDecay = Float(data[23]) / 127.0
         song.tr909OhDecay = Float(data[24]) / 127.0
-        song.tr909HhLevel = Float(data[25]) / 127.0
+        song.tr909CcLevel = Float(data[25]) / 127.0
         song.tr909CcTune = Float(data[26]) / 127.0
-        song.tr909CcLevel = Float(data[27]) / 127.0
+        song.tr909RcLevel = Float(data[27]) / 127.0
         song.tr909RcTune = Float(data[28]) / 127.0
-        song.tr909RcLevel = Float(data[29]) / 127.0
-        
+        song.tr909FlamTime = Float(data[29]) / 127.0
+
         // 32 patterns x 194 bytes
         var patterns: [TR909Pattern] = []
         for p in 0..<32 {

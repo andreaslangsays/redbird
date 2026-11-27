@@ -13,7 +13,11 @@ let package = Package(
     targets: [
         .executableTarget(name: "RedbirdAUProbe", dependencies: ["RedbirdCore"], path: "Tools/AudioUnitHostProbe"),
         .executableTarget(name: "RedbirdSamplePack", dependencies: ["RedbirdCore"], path: "Tools/SamplePack"),
-        .target(name: "RedbirdNativeEngine", path: "Sources/RedbirdNativeEngine", publicHeadersPath: "include"),
+        .binaryTarget(name: "RedbirdOpenRB", path: ".build/openrb/RedbirdOpenRB.xcframework"),
+        .target(
+            name: "RedbirdNativeEngine", dependencies: ["RedbirdOpenRB"],
+            path: "Sources/RedbirdNativeEngine", publicHeadersPath: "include"
+        ),
         .executableTarget(name: "RedbirdDSPCompare", dependencies: ["RedbirdCore"], path: "Tools/DSPCompare"),
         .target(name: "RedbirdReferenceDSP", path: "Sources/RedbirdReferenceDSP"),
         .testTarget(name: "RedbirdReferenceDSPTests", dependencies: ["RedbirdReferenceDSP"], path: "Tests/RedbirdReferenceDSPTests"),

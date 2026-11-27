@@ -94,7 +94,9 @@ private func validate808(_ p: TR808Pattern) throws {
     guard (1...64).contains(p.stepCount), p.steps.count == 12, p.steps.allSatisfy({ $0.count == 64 }) else { throw RackDocumentError.invalid("Ungültiges 808-Pattern.") }
 }
 private func validate909(_ p: TR909Pattern) throws {
-    guard (1...64).contains(p.stepCount), p.steps.count == 12, p.steps.allSatisfy({ $0.count == 64 && $0.allSatisfy({ $0 <= 3 }) }) else { throw RackDocumentError.invalid("Ungültiges 909-Pattern.") }
+    guard (1...64).contains(p.stepCount), p.steps.count == 12,
+          p.steps.allSatisfy({ $0.count == 64 && $0.allSatisfy({ $0 <= 4 }) }),
+          p.steps[0].allSatisfy({ $0 <= 3 }) else { throw RackDocumentError.invalid("Ungültiges 909-Pattern.") }
 }
 private extension TB303Pattern {
     var requiresExtendedFormat: Bool {

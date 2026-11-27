@@ -1,5 +1,11 @@
 # Redbird Web — Entwurf und Umsetzung
 
+## Erweiterung 2026-11-27
+
+Die aktuelle HTTP-Fassung verwendet den nativen Redbird-DSP als WebAssembly
+in einem AudioWorklet. Dieses Dokument hält den Entwurf der vorherigen
+Web-Audio-Fassung fest. Start und Build stehen in [README.md](README.md).
+
 ## Ziel und freigegebener Umfang
 Eigenständige, vereinfachte ReBirth-338-Groovebox in der Optik der vorhandenen
 Redbird-App. Einstieg index.html, ausschließlich HTML5, Vanilla-JavaScript und

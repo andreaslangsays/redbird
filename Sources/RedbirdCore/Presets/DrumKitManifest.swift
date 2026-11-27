@@ -32,6 +32,8 @@ public struct DrumKitManifest: Codable, Equatable {
     public var family: InstrumentFamily
     public var slots: [DrumSampleSlot]
     public var assets: [SampleAssetManifest]
+    /// Absent in kits written with the legacy 808 editor slot labels.
+    public var resourceSampleIDs: Bool? = true
     public static func original(_ family: InstrumentFamily) -> Self {
         .init(metadata: .init(name: family == .tr808 ? "Original 808" : "Original 909"), family: family,
               slots: family.sampleIDs.map { .init(sampleID: $0, builtinSampleID: $0) }, assets: [])

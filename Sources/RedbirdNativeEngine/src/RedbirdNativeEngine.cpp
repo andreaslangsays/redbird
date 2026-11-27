@@ -1,3 +1,5 @@
+#include "OpenRB303Voice.h"
+#include "OpenRBDrumMachine.h"
 #include "ModernSynth.h"
 #include "PeakProtection.h"
 #include "CustomPCF.h"
@@ -17,8 +19,6 @@
 namespace redbird {
 
 static constexpr int kBlockSize = 64;
-static constexpr int kMaxVoices = 24;
-static constexpr int kNumDrumSamples = 46; // 1000 to 1045
 static constexpr int kNumUnits = 4;        // 0: Bass1, 1: Bass2, 2: TR808, 3: TR909
 
 // Modern rational tanh approximation for output saturation.
@@ -41,19 +41,6 @@ inline float level_gain(float value) {
 }
 // Mixer faders and sends use a different, logarithmic controller law.
 inline float mixer_gain(float value) { return original_controls::mixer_level[control_code(value)]; }
-
-// PolyBLEP anti-aliasing residual
-inline float poly_blep(float t, float dt) {
-    if (dt <= 1e-5f) return 0.0f;
-    if (t < dt) {
-        t /= dt;
-        return t + t - t * t - 1.0f;
-    } else if (t > 1.0f - dt) {
-        t = (t - 1.0f) / dt;
-        return t * t + t + t + 1.0f;
-    }
-    return 0.0f;
-}
 
 // ============================================================================
 // 1. Original table data (Redbird 0x10011210), modern warm distortion path
@@ -148,545 +135,9 @@ struct PCFTableData {
 };
 
 // ============================================================================
-// 3. Modern four-pole filter approximation; original output not calibrated.
-// ============================================================================
-class DiodeLadder {
-public:
-    double s1 = 0, s2 = 0, s3 = 0, s4 = 0;
-    double g = 0.1, first_g = 0.1, g2 = 0.01, g3 = 0.001, loop_gain = 0.0001, last_cutoff = -1.0;
-    std::array<double,4> memory_gain{};
-    double feedback=0,feedback_inverse=1,last_resonance=-1,resonance_gain=1;
-    const SynthResonanceTable* resonance_table=&synth_resonance_table();
-
-    void reset() {
-        s1 = s2 = s3 = s4 = 0.0;
-        last_cutoff = -1.0;
-    }
-
-    inline double process(double input, double cutoff, double resonance, double sample_rate, double slope_mix = 1) {
-        bool changed=false;
-        if (std::abs(cutoff - last_cutoff) > 0.5) {
-            double clk = std::max(30.0, std::min(sample_rate * 0.42, cutoff));
-            // [7/6] Padé tangent on [0, .42*pi]. Relative error < 2e-9;
-            // avoids a libm call during envelope-driven coefficient updates.
-            const double angle=M_PI*clk/sample_rate,angle2=angle*angle;
-            double t=angle*(135135+angle2*(-17325+angle2*(378-angle2)))/
-                (135135+angle2*(-62370+angle2*(3150-28*angle2)));
-            g = t / (1.0 + t);
-            // The first section is less heavily loaded than the remaining
-            // ladder sections. Still a compact model, not a circuit calibration.
-            first_g = (2.0 * g) / (1.0 + g);
-            g2 = g * g; g3 = g2 * g; loop_gain = first_g * g3;
-            memory_gain={(1-first_g)*g3,(1-g)*g2,(1-g)*g,1-g};
-            last_cutoff = cutoff;
-            changed=true;
-        }
-        if(changed||resonance!=last_resonance){
-            const auto response=resonance_table->at(cutoff,float(resonance));
-            feedback=std::min(double(response.feedback),3.9*.98);
-            feedback_inverse=1/(1+feedback*loop_gain);last_resonance=resonance;
-            resonance_gain=(1+feedback)*response.relative_level;
-        }
-        double memory = memory_gain[0]*s1+memory_gain[1]*s2+memory_gain[2]*s3+memory_gain[3]*s4;
-        double drive = (input - feedback * memory) * feedback_inverse;
-        double u = drive / (1.0 + std::abs(drive) * 0.15);
-
-        double a = (u - s1) * first_g; double y1 = a + s1; s1 = y1 + a;
-        double b = (y1 - s2) * g; double y2 = b + s2; s2 = y2 + b;
-        double c = (y2 - s3) * g; double y3 = c + s3; s3 = y3 + c;
-        double d = (y3 - s4) * g; double y4 = d + s4; s4 = y4 + d;
-
-        if (!std::isfinite(y4)) {
-            reset();
-            return 0.0;
-        }
-        return (slope_mix >= 1 ? y4 : y2 + (y4 - y2) * slope_mix)*resonance_gain;
-    }
-};
-
-// ============================================================================
-// 4. TB-303 Synthesizer Voice
-// ============================================================================
-class TB303Voice {
-public:
-    double phase = 0.0;
-    float envelope = 0.0f;
-    float filter_envelope = 0.0f;
-    bool gated = false;
-    float pitch_bend = 0.0f;
-    double frequency = 65.406;
-    double target_frequency = 65.406;
-    uint8_t current_note = 36;
-    float velocity = 0.0f;
-    bool accented = false;
-    bool sliding = false;
-    bool paused_slide = false;
-    float square_rc_decay = 0.0f;
-    float square_rc_coefficient = 0.995f;
-    float accent_sweep = 0.0f, accent_charge = 0.0f, accent_release = 0.0f;
-    float accent_decay_coeff = 0.999f;
-
-    DiodeLadder filter;
-    float filter_slope_mix = 1, resonance_scale = 1;
-    OscillatorCharacter character;
-    double sample_rate = 44100.0;
-    float trim_smoothing = 0.004525f;
-    double glide = 0.999;
-    float release = 0.999f;
-    float envelope_decay_coeff = 0.999f;
-    float filter_decay_coeff = 0.999f;
-
-    // Parameters
-    float param_tune = 0.5f;
-    // Prepared nominal original cutoff-index curve. No transcendental work in render.
-    std::array<double, 1024> cutoff_curve{};
-    uint32_t filter_control_tick = 0;
-    double cached_cutoff = 500.0;
-    float param_cutoff = 0.5f;
-    float param_resonance = 0.5f;
-    float param_env_mod = 0.5f;
-    float param_decay = 0.5f;
-    float param_accent = 0.5f;
-    int param_waveform = 0; // 0: Saw, 1: Square
-
-    void init(double sr) {
-        sample_rate = sr;
-        using namespace original_controls;
-        for (size_t i = 0; i < cutoff_curve.size(); ++i) {
-            const double index = static_cast<double>(i) / (cutoff_curve.size() - 1);
-            // The source coefficient initializer uses a nominal 44.1 kHz timebase.
-            cutoff_curve[i] = 44100.0 * filter_maximumNormalizedFrequency *
-                std::pow(filter_frequencyRatio, index - 1.0);
-        }
-        filter_control_tick = 0;
-        glide = std::exp(-1.0 / (sr * 0.060));
-        release = static_cast<float>(std::exp(-1.0 / (sr * 0.006)));
-        square_rc_coefficient = static_cast<float>(std::pow(0.995, 44100.0 / sr));
-        accent_charge = static_cast<float>(1.0 - std::exp(-1.0 / (sr * 0.018)));
-        accent_release = static_cast<float>(1.0 - std::exp(-1.0 / (sr * 0.140)));
-        accent_decay_coeff = static_cast<float>(std::exp(-1.0 / (sr * 0.05)));
-        update_decays();
-        filter.reset();
-    }
-
-    void reset() {
-        phase = 0.0;
-        envelope = 0.0f;
-        filter_envelope = 0.0f;
-        gated = false;
-        sliding = false;
-        paused_slide = false;
-        square_rc_decay = 0.0f;
-        accent_sweep = 0.0f;
-        filter_control_tick = 0;
-        filter.reset();
-    }
-
-    void update_decays() {
-        // The hardware Decay pot controls the main/filter envelope, not the
-        // independent volume envelope (Robin Whittle, 303-unique.html).
-        double decay_time = 1.2;
-        envelope_decay_coeff = static_cast<float>(std::exp(-1.0 / (sample_rate * decay_time)));
-        double filter_time = 0.05 + static_cast<double>(param_decay) * 0.4;
-        filter_decay_coeff = static_cast<float>(std::exp(-1.0 / (sample_rate * filter_time)));
-    }
-
-    void update_pitch() {
-        const double semitones=static_cast<double>(current_note)-69.0+bass_transpose(param_tune)+pitch_bend*2.0;
-        target_frequency=std::min(sample_rate*0.45,440.0*std::pow(2.0,semitones/12.0));
-    }
-    void set_tune(float value) { param_tune=value;update_pitch(); }
-    void set_cutoff(float value) { param_cutoff=value;filter_control_tick=0; }
-    void set_env_mod(float value) { param_env_mod=value;filter_control_tick=0; }
-    void set_accent(float value) { param_accent=value;filter_control_tick=0; }
-
-    void note_on(uint8_t note, float vel, bool accent, bool slide) {
-        current_note = note;
-        filter_control_tick = 0;
-        velocity = std::max(0.0f, std::min(1.0f, vel));
-        accented = accent;
-        sliding = paused_slide || (slide && gated);
-
-        if (!sliding || paused_slide) {
-            envelope = 1.0f;
-            filter_envelope = 1.0f;
-        }
-        paused_slide = false;
-        gated = true;
-
-        update_pitch();
-        if (!sliding) {
-            frequency = target_frequency;
-        }
-    }
-
-    void pause_slide(uint8_t note) {
-        current_note = note;
-        update_pitch();
-        frequency=target_frequency;
-        envelope = 0.0f;
-        filter_envelope = 0.0f;
-        gated = false;
-        sliding = false;
-        paused_slide = true;
-    }
-
-    void note_off(uint8_t note) {
-        if (note == current_note || note == 0 || note == 0xFF) {
-            gated = false;
-            paused_slide = false;
-        }
-    }
-
-    inline float render_sample() {
-        // The accent capacitor retains charge across notes. Resonance changes
-        // its contribution to cutoff; it does not simply raise resonance itself.
-        const float accent_target = accented && gated ? filter_envelope * param_accent : 0.0f;
-        accent_sweep += (accent_target - accent_sweep) * (accent_target > accent_sweep ? accent_charge : accent_release);
-        if (accent_sweep < 1e-20f) accent_sweep = 0.0f;
-        if (envelope <= 1e-5f && !gated) {
-            return 0.0f;
-        }
-
-        // Portamento glide
-        if (sliding) {
-            frequency = target_frequency + (frequency - target_frequency) * glide;
-        } else {
-            frequency = target_frequency;
-        }
-
-        // Phase advance
-        float dt = std::min(.45f, static_cast<float>(frequency / sample_rate) * character.pitch_ratio);
-        phase += dt;
-        if (phase >= 1.0) phase -= 1.0;
-        if (phase < 0.0) phase = 0.0;
-
-        const auto wave_phase = character.phase(phase);
-        const auto wave_step = static_cast<float>(character.step(phase, dt));
-        float osc = 0.0f;
-        if (param_waveform == 0) {
-            // Sawtooth
-            float saw = 2.0f * static_cast<float>(wave_phase) - 1.0f;
-            saw -= poly_blep(static_cast<float>(wave_phase), wave_step);
-            osc = -saw;
-        } else {
-            // 303 Square with asymmetric duty cycle (52%) and RC decay droop
-            float raw_sq = (wave_phase < 0.52) ? 1.0f : -1.0f;
-            raw_sq += poly_blep(static_cast<float>(wave_phase), wave_step);
-            float half_p = static_cast<float>(std::fmod(wave_phase + 0.48, 1.0));
-            raw_sq -= poly_blep(half_p, wave_step);
-
-            if (wave_phase < 0.52) {
-                square_rc_decay += (0.6f - square_rc_decay) * (1.0f - square_rc_coefficient);
-                osc = raw_sq - square_rc_decay;
-            } else {
-                square_rc_decay = 0.0f;
-                osc = raw_sq;
-            }
-        }
-
-        // Envelopes
-        if (gated) {
-            filter_envelope *= accented ? accent_decay_coeff : filter_decay_coeff;
-            envelope *= envelope_decay_coeff;
-        } else {
-            envelope *= release;
-            filter_envelope *= release;
-        }
-
-        // Source-derived control-index modulation: ENV.MOD is centered, not Hz added
-        // independently of Cutoff. The nonlinear ladder and accent sweep remain modern.
-        if ((filter_control_tick++ & 15u) == 0) {
-            using namespace original_controls;
-            const double base = filter_cutoffLow + control_code(param_cutoff) * filter_cutoffPerCode;
-            const double depth = filter_envLow + control_code(param_env_mod) * filter_envPerCode;
-            double index = base + (filter_envelope - filter_envCenter) * depth;
-            index += accent_sweep * depth * 0.8 * (0.3 + 0.7 * param_resonance);
-            const double position = std::clamp(index, 0.0, 1.0) * (cutoff_curve.size() - 1);
-            const size_t lower = std::min(static_cast<size_t>(position), cutoff_curve.size() - 2);
-            const double fraction = position - lower;
-            cached_cutoff = cutoff_curve[lower] + fraction * (cutoff_curve[lower + 1] - cutoff_curve[lower]);
-        }
-        double res = std::min(1.0, static_cast<double>(param_resonance) * resonance_scale);
-
-        float amp = envelope * velocity;
-        if (accented) {
-            amp *= (1.0f + filter_envelope * param_accent * 0.5f);
-        }
-
-        const auto order = character.filter_after_vca;
-        const float filter_input = order > 0 ? osc * (1 + (amp - 1) * order) : osc;
-        const double filtered = filter.process(filter_input, cached_cutoff, res, sample_rate, filter_slope_mix);
-        return static_cast<float>(filtered) * (order > 0 ? amp + (1 - amp) * order : amp);
-    }
-};
-
-// ============================================================================
 // 5. TR-808 & TR-909 Drum Engine (Sample Playback & Choke)
 // ============================================================================
-struct SampleData {
-    std::vector<float> data;
-    double sample_rate = 44100.0;
-    float trim_smoothing = 0.004525f;
-};
 
-struct DrumVoice {
-    const SampleData* sample = nullptr;
-    const float* data_ptr = nullptr;
-    size_t data_size = 0;
-    double position = 0.0;
-    double rate = 1.0;
-    float gain = 0.0f;
-    float env = 1.0f;
-    float decay = 1.0f;
-    float tone = 1.0f;
-    float lp = 0.0f;
-    int choke_remaining = 0;
-    int instrument = 0;
-    int group = 0;
-
-    inline float render_sample() {
-        if (!sample || data_size == 0) return 0.0f;
-        size_t idx = static_cast<size_t>(position);
-        if (idx >= data_size) {
-            sample = nullptr;
-            return 0.0f;
-        }
-        size_t next = std::min(idx + 1, data_size - 1);
-        float frac = static_cast<float>(position - static_cast<double>(idx));
-        float raw = data_ptr[idx] + frac * (data_ptr[next] - data_ptr[idx]);
-
-        lp += tone * (raw - lp);
-        float fade = (choke_remaining > 0) ? (static_cast<float>(choke_remaining) / 128.0f) : 1.0f;
-        float out = lp * gain * env * fade;
-
-        env *= decay;
-        position += rate;
-
-        if (choke_remaining > 0) {
-            if (--choke_remaining == 0) {
-                sample = nullptr;
-                return out;
-            }
-        }
-        if (!sample || position >= static_cast<double>(data_size) || env < 1e-6f) {
-            sample = nullptr;
-        }
-        return out;
-    }
-};
-
-class DrumMachine {
-public:
-    int unit_id = 2; // 2: TR-808, 3: TR-909
-    double engine_sample_rate = 44100.0;
-    std::array<DrumVoice, kMaxVoices> voices{};
-    std::array<SampleData, kNumDrumSamples> sample_bank{};
-    int cursor = 0;
-    uint32_t active_mask = 0;
-
-    float param_accent = 0.58f;
-    float param_tune[12] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
-    float param_decay[12] = {0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f};
-    float param_tone[12] = {0.8f, 0.8f, 0.8f, 0.8f, 0.8f, 0.8f, 0.8f, 0.8f, 0.8f, 0.8f, 0.8f, 0.8f};
-    float param_level[12] = {0.8f, 0.8f, 0.8f, 0.8f, 0.8f, 0.8f, 0.8f, 0.8f, 0.8f, 0.8f, 0.8f, 0.8f};
-    bool param_variant[12] = {false};
-    float param_snappy = 0.55f;
-    float param_flam_time = 0.40f;
-
-    static inline int group_for(int unit_id, int inst) {
-        if (unit_id == 2) {
-            if (inst == 1) return 0; // BD
-            if (inst == 2 || inst == 6 || inst == 7) return 1; // SD / Rimshot / Handclap
-            if (inst == 3 || inst == 4 || inst == 5 || inst == 8) return 2; // Toms / Cowbell
-            return 3; // Cymbal / Open HH / Closed HH
-        } else {
-            if (inst == 1) return 0; // BD
-            if (inst == 2 || inst == 6 || inst == 7) return 1; // SD / Rimshot / Handclap
-            if (inst == 3 || inst == 4 || inst == 5) return 2; // Toms
-            return 3; // Closed HH / Open HH / Crash / Ride
-        }
-    }
-
-    void reset() {
-        for (auto& v : voices) v.sample = nullptr;
-        cursor = 0;
-        active_mask = 0;
-    }
-
-    void choke_hi_hats() {
-        int target_inst = (unit_id == 2) ? 10 : 9; // Open hi-hat
-        uint32_t mask = active_mask;
-        while (mask) {
-            int slot = __builtin_ctz(mask);
-            mask &= mask - 1;
-            auto& v = voices[slot];
-            if (v.instrument == target_inst && v.sample != nullptr) {
-                v.choke_remaining = 128;
-            }
-        }
-    }
-
-    void load_sample(int id, const float* data, int num_samples, double sr) {
-        if (id < 1000 || id > 1045 || !data || num_samples <= 0) return;
-        auto& s = sample_bank[id - 1000];
-        s.data.assign(data, data + num_samples);
-        s.sample_rate = (sr > 0.0) ? sr : 44100.0;
-        for (auto& v : voices) {
-            if (v.sample == &s) {
-                v.data_ptr = s.data.data();
-                v.data_size = s.data.size();
-            }
-        }
-    }
-
-    void trigger(int inst, float vel, float tune, float decay, float tone, bool variant, float snappy) {
-        // Original high 909 + full Accent reaches 2*(1+127/32)=9.9375.
-        // Preserve those dynamics before channel/master processing.
-        vel = std::isfinite(vel) ? std::clamp(vel,0.0f,9.9375f) : 0.0f;
-        int sample_id = 1000;
-        int i_idx = (inst >= 0 && inst < 12) ? inst : 0;
-        float t = (tune >= 0.0f) ? std::max(0.0f, std::min(1.0f, tune)) : param_tune[i_idx];
-        float d = (decay >= 0.0f) ? std::max(0.0f, std::min(1.0f, decay)) : param_decay[i_idx];
-        float tn = (tone >= 0.0f) ? std::max(0.02f, std::min(1.0f, tone)) : param_tone[i_idx];
-        bool is_var = variant || param_variant[i_idx];
-        float v_gain = vel * level_gain(param_level[i_idx]);
-
-        if (unit_id == 2) {
-            // TR-808
-            switch (inst) {
-                case 1:  sample_id = 1000; break; // BD
-                case 2:  sample_id = 1001 + std::min(4, static_cast<int>(t * 4.99f)); break; // SD
-                case 3:  sample_id = is_var ? 1020 : 1016; break; // LT
-                case 4:  sample_id = is_var ? 1015 : 1017; break; // MT
-                case 5:  sample_id = is_var ? 1022 : 1018; break; // HT
-                case 6:  sample_id = is_var ? 1012 : 1023; break; // RS/Claves
-                case 7:  sample_id = is_var ? 1019 : 1021; break; // CP/Maracas
-                case 8:  sample_id = 1010; break; // Cowbell
-                case 9:  sample_id = 1013; break; // Cymbal
-                case 10: sample_id = 1014; break; // Open HH
-                default: sample_id = 1011; choke_hi_hats(); break; // Closed HH
-            }
-        } else {
-            // TR-909
-            switch (inst) {
-                case 1:  sample_id = 1025 + std::min(3, static_cast<int>(t * 3.99f)); break; // BD
-                case 2:  sample_id = 1029 + std::min(4, static_cast<int>(t * 4.99f)); break; // SD
-                case 3:  sample_id = 1037; break; // LT
-                case 4:  sample_id = 1038; break; // MT
-                case 5:  sample_id = 1039; break; // HT
-                case 6:  sample_id = 1040; break; // Rimshot
-                case 7:  sample_id = 1041; break; // Handclap
-                case 8:  sample_id = 1042; choke_hi_hats(); break; // Closed HH
-                case 9:  sample_id = 1043; break; // Open HH
-                case 10: sample_id = 1044; break; // Crash Cymbal
-                default: sample_id = 1045; break; // Ride Cymbal
-            }
-        }
-
-        int idx = sample_id - 1000;
-        if (idx < 0 || idx >= kNumDrumSamples || sample_bank[idx].data.empty()) return;
-
-        // Allocate slot
-        int slot = cursor;
-        for (int i = 0; i < kMaxVoices; ++i) {
-            int candidate = (cursor + i) % kMaxVoices;
-            if (voices[candidate].sample == nullptr) {
-                slot = candidate;
-                break;
-            }
-        }
-
-        float decay_coeff = static_cast<float>(std::exp(-1.0 / (engine_sample_rate * (0.25 + static_cast<double>(d) * 4.0))));
-        bool pitched = (inst >= 3 && inst <= 5) || (unit_id == 3 && inst >= 10);
-        const auto pitch_step=unit_id==2 ? original_controls::pitch808[control_code(t)] : original_controls::pitch909[control_code(t)];
-        double pitch = pitched ? static_cast<double>(pitch_step)/256.0 : 1.0;
-
-        auto& v = voices[slot];
-        v.sample = &sample_bank[idx];
-        v.data_ptr = v.sample->data.data();
-        v.data_size = v.sample->data.size();
-        v.position = 0.0;
-        v.rate = (v.sample->sample_rate / engine_sample_rate) * pitch;
-        v.gain = inst == 2 ? v_gain * 0.65f : v_gain;
-        v.env = 1.0f;
-        v.decay = decay_coeff;
-        v.tone = tn;
-        v.lp = 0.0f;
-        v.choke_remaining = 0;
-        v.instrument = inst;
-        v.group = group_for(unit_id, inst);
-        active_mask |= (1u << slot);
-
-        cursor = (slot + 1) % kMaxVoices;
-
-        // Snare snappy noise layer
-        if (inst == 2) {
-            float s_val = (snappy >= 0.0f) ? std::max(0.0f, std::min(1.0f, snappy)) : param_snappy;
-            int noise_id = (unit_id == 2)
-                ? (1006 + std::min(3, static_cast<int>(s_val * 3.99f)))
-                : (1034 + std::min(2, static_cast<int>(s_val * 2.99f)));
-            int n_idx = noise_id - 1000;
-            if (n_idx >= 0 && n_idx < kNumDrumSamples && !sample_bank[n_idx].data.empty()) {
-                int n_slot = cursor;
-                for (int i = 0; i < kMaxVoices; ++i) {
-                    int cand = (cursor + i) % kMaxVoices;
-                    if (voices[cand].sample == nullptr) { n_slot = cand; break; }
-                }
-                auto& nv = voices[n_slot];
-                nv.sample = &sample_bank[n_idx];
-                nv.data_ptr = nv.sample->data.data();
-                nv.data_size = nv.sample->data.size();
-                nv.position = 0.0;
-                nv.rate = nv.sample->sample_rate / engine_sample_rate;
-                nv.gain = vel * level_gain(param_level[2]) * s_val * 0.5f;
-                nv.env = 1.0f;
-                nv.decay = decay_coeff;
-                nv.tone = tn;
-                nv.lp = 0.0f;
-                nv.choke_remaining = 0;
-                nv.instrument = 2;
-                nv.group = 1;
-                active_mask |= (1u << n_slot);
-                cursor = (n_slot + 1) % kMaxVoices;
-            }
-        }
-    }
-
-    inline void render_sample_groups(float out_groups[4]) {
-        out_groups[0] = out_groups[1] = out_groups[2] = out_groups[3] = 0.0f;
-        uint32_t mask = active_mask;
-        while (mask) {
-            int slot = __builtin_ctz(mask);
-            mask &= mask - 1;
-            auto& v = voices[slot];
-            if (v.sample != nullptr) {
-                float s = v.render_sample();
-                out_groups[v.group] += s;
-                if (v.sample == nullptr) active_mask &= ~(1u << slot);
-            } else {
-                active_mask &= ~(1u << slot);
-            }
-        }
-    }
-
-    inline float render_sample() {
-        float mix = 0.0f;
-        uint32_t mask = active_mask;
-        while (mask) {
-            int slot = __builtin_ctz(mask);
-            mask &= mask - 1;
-            auto& v = voices[slot];
-            if (v.sample != nullptr) {
-                mix += v.render_sample();
-                if (v.sample == nullptr) active_mask &= ~(1u << slot);
-            } else {
-                active_mask &= ~(1u << slot);
-            }
-        }
-        return mix;
-    }
-};
 
 // ============================================================================
 // 7. Stereo Compressor (CCompInsert)
@@ -791,12 +242,12 @@ struct RedbirdNativeEngine {
     uint64_t sample_clock = 0;
 
     // Sub-units
-    redbird::TB303Voice bass[2];
+    redbird::OpenRB303Voice bass[2];
     redbird::ModernSynth synth[2];
     float synth_last_l[2]{}, synth_last_r[2]{}, synth_transition[2]{};
     float synth_fade_from_l[2]{}, synth_fade_from_r[2]{};
     float synth_transition_coefficient=.99f;
-    redbird::DrumMachine drums[2]; // drums[0]: TR-808, drums[1]: TR-909
+    redbird::OpenRBDrumMachine drums[2]; // drums[0]: TR-808, drums[1]: TR-909
 
     // Effects
     redbird::DistortionTable distortion;
@@ -921,10 +372,8 @@ RedbirdNativeEngine* redbird_engine_create(double sample_rate, int max_frames) {
     for(auto& scope:engine->scope)scope.prepare(sample_rate);
     engine->synth_transition_coefficient=float(std::exp(-1/(sample_rate*.003)));
 
-    engine->drums[0].unit_id = 2; // TR-808
-    engine->drums[0].engine_sample_rate = sample_rate;
-    engine->drums[1].unit_id = 3; // TR-909
-    engine->drums[1].engine_sample_rate = sample_rate;
+    engine->drums[0].prepare(2, sample_rate);
+    engine->drums[1].prepare(3, sample_rate);
 
     engine->peak_protection.prepare(sample_rate);
     engine->compressor.init(sample_rate);
@@ -1094,12 +543,12 @@ void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id
 
     switch (param_id) {
         // --- Synth 1 (0x1000) ---
-        case 0x1000: engine->bass[0].set_tune(cl01()); engine->synth[0].set_common(0, cl01()); break;
-        case 0x1001: engine->bass[0].set_cutoff(cl01()); engine->synth[0].set_common(1, cl01()); break;
+        case 0x1000: engine->bass[0].param_tune = cl01(); engine->synth[0].set_common(0, cl01()); break;
+        case 0x1001: engine->bass[0].param_cutoff = cl01(); engine->synth[0].set_common(1, cl01()); break;
         case 0x1002: engine->bass[0].param_resonance = cl01(); engine->synth[0].set_common(2, cl01()); break;
-        case 0x1003: engine->bass[0].set_env_mod(cl01()); engine->synth[0].set_common(3, cl01()); break;
-        case 0x1004: engine->bass[0].param_decay = cl01(); engine->bass[0].update_decays(); engine->synth[0].set_common(4, cl01()); break;
-        case 0x1005: engine->bass[0].set_accent(cl01()); engine->synth[0].set_common(5, cl01()); break;
+        case 0x1003: engine->bass[0].param_env_mod = cl01(); engine->synth[0].set_common(3, cl01()); break;
+        case 0x1004: engine->bass[0].param_decay = cl01(); engine->synth[0].set_common(4, cl01()); break;
+        case 0x1005: engine->bass[0].param_accent = cl01(); engine->synth[0].set_common(5, cl01()); break;
         case 0x1006: engine->bass[0].param_waveform = (value > 0.5f) ? 1 : 0; engine->synth[0].waveform = engine->bass[0].param_waveform; break;
         case 0x1007: engine->units[0].volume = cl01(); engine->units[0].volume_gain = redbird::mixer_gain(engine->units[0].volume); break;
         case 0x1008: engine->units[0].pan = cl01(); break;
@@ -1110,12 +559,12 @@ void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id
         case 0x100d: engine->units[0].comp_on = bval(); break;
 
         // --- Synth 2 (0x2000) ---
-        case 0x2000: engine->bass[1].set_tune(cl01()); engine->synth[1].set_common(0, cl01()); break;
-        case 0x2001: engine->bass[1].set_cutoff(cl01()); engine->synth[1].set_common(1, cl01()); break;
+        case 0x2000: engine->bass[1].param_tune = cl01(); engine->synth[1].set_common(0, cl01()); break;
+        case 0x2001: engine->bass[1].param_cutoff = cl01(); engine->synth[1].set_common(1, cl01()); break;
         case 0x2002: engine->bass[1].param_resonance = cl01(); engine->synth[1].set_common(2, cl01()); break;
-        case 0x2003: engine->bass[1].set_env_mod(cl01()); engine->synth[1].set_common(3, cl01()); break;
-        case 0x2004: engine->bass[1].param_decay = cl01(); engine->bass[1].update_decays(); engine->synth[1].set_common(4, cl01()); break;
-        case 0x2005: engine->bass[1].set_accent(cl01()); engine->synth[1].set_common(5, cl01()); break;
+        case 0x2003: engine->bass[1].param_env_mod = cl01(); engine->synth[1].set_common(3, cl01()); break;
+        case 0x2004: engine->bass[1].param_decay = cl01(); engine->synth[1].set_common(4, cl01()); break;
+        case 0x2005: engine->bass[1].param_accent = cl01(); engine->synth[1].set_common(5, cl01()); break;
         case 0x2006: engine->bass[1].param_waveform = (value > 0.5f) ? 1 : 0; engine->synth[1].waveform = engine->bass[1].param_waveform; break;
         case 0x2007: engine->units[1].volume = cl01(); engine->units[1].volume_gain = redbird::mixer_gain(engine->units[1].volume); break;
         case 0x2008: engine->units[1].pan = cl01(); break;
@@ -1443,6 +892,11 @@ void redbird_engine_trigger_drum(RedbirdNativeEngine* engine, int unit, int inst
     engine->drums[unit - 2].trigger(instrument, velocity, tune, decay, tone, variant, snappy);
 }
 
+void redbird_engine_drum_step(RedbirdNativeEngine* engine, int unit, const uint8_t* row, bool flam) {
+    if (!engine || unit < 2 || unit > 3 || !row) return;
+    engine->drums[unit - 2].step(row, flam);
+}
+
 void redbird_engine_choke_hi_hats(RedbirdNativeEngine* engine, int unit) {
     if (!engine || unit < 2 || unit > 3) return;
     engine->drums[unit - 2].choke_hi_hats();
@@ -1528,14 +982,13 @@ static inline void process_sample_multibus(
     for (int u = 0; u < 2; ++u) {
         auto& synth = engine->synth[u];
         auto& bass = engine->bass[u];
-        bass.filter_slope_mix = engine->filter_slope_mix[0];
         bass.resonance_scale = engine->resonance_scale[0];
         synth.set_filter_character(engine->filter_slope_mix[synth.mode], engine->resonance_scale[synth.mode]);
         const auto& settings = engine->synth_character[synth.mode];
         const auto character = engine->synth_drift[u].advance(settings, settle_route);
+        const float bass_sample = bass.render_sample();
         if (synth.mode == 0) {
-            bass.character = character;
-            raw_l[u] = raw_r[u] = bass.render_sample();
+            raw_l[u] = raw_r[u] = bass_sample;
         } else {
             synth.set_common(0, bass.param_tune);
             synth.set_common(1, bass.param_cutoff);
@@ -1559,11 +1012,8 @@ static inline void process_sample_multibus(
 
     float drum_groups_808[4]{};
     float drum_groups_909[4]{};
-    engine->drums[0].render_sample_groups(drum_groups_808);
-    engine->drums[1].render_sample_groups(drum_groups_909);
-
-    raw_l[2] = raw_r[2] = drum_groups_808[0] + drum_groups_808[1] + drum_groups_808[2] + drum_groups_808[3];
-    raw_l[3] = raw_r[3] = drum_groups_909[0] + drum_groups_909[1] + drum_groups_909[2] + drum_groups_909[3];
+    raw_l[2] = raw_r[2] = engine->drums[0].render_sample_groups(drum_groups_808);
+    raw_l[3] = raw_r[3] = engine->drums[1].render_sample_groups(drum_groups_909);
 
     if(engine->sample_clock==0)engine->mixer_topology=engine->mixer_enabled?1.f:0.f;
     else if(engine->mixer_enabled)engine->mixer_topology=std::min(1.f,engine->mixer_topology+engine->mixer_topology_step);

@@ -1,5 +1,7 @@
 /* Redbird Web Service Worker for offline iPad / PWA operation */
-const CACHE_NAME = 'redbird-web-v2';
+const DSP_REVISION = 'f606df1216d5cbf4';
+const CACHE_PREFIX = 'redbird-web-' + self.registration.scope + '-';
+const CACHE_NAME = CACHE_PREFIX + 'v5-' + DSP_REVISION;
 const ASSETS = [
   './',
   './index.html',
@@ -7,19 +9,27 @@ const ASSETS = [
   './model.js',
   './audio.js',
   './app.js',
+  './native/player.js',
+  './native/worklet.mjs',
+  './native/sequencer.mjs',
+  './native/engine.mjs',
+  './native/redbird.wasm',
+  './native/factory.pcm',
   './manifest.webmanifest'
 ];
 
 self.addEventListener('install', event => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(ASSETS)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then(cache =>
+      cache.addAll(ASSETS.map(asset => new Request(new URL(asset, self.registration.scope), {cache: 'reload'})))
+    ).then(() => self.skipWaiting())
   );
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil(
     caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k)))
+      Promise.all(keys.filter(k => k.startsWith(CACHE_PREFIX) && k !== CACHE_NAME).map(k => caches.delete(k)))
     ).then(() => self.clients.claim())
   );
 });
@@ -27,6 +37,6 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
   event.respondWith(
-    caches.match(event.request).then(cached => cached || fetch(event.request))
+    caches.open(CACHE_NAME).then(cache => cache.match(event.request)).then(cached => cached || fetch(event.request))
   );
 });

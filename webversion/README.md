@@ -1,31 +1,40 @@
 # Redbird Web Microcomposer
 
-Eine eigenständige, vereinfachte Web-Neuinterpretation von ReBirth 338 mit dem
-dunklen Rackdesign der Redbird-App. Nur HTML5, CSS3 und Vanilla-JavaScript;
-keine Installation, keine externen Ressourcen, kein Build-Schritt.
+Redbirds native Klang-Engine im Browser und als installierbare Web-App. Der
+AudioWorklet rendert mit demselben C++-Code wie die macOS-App, einschließlich
+der OpenRB-Stimmen in Rust, der modernen Synths sowie Mixer und Effekten.
+Die mitgelieferte 16-Bit-PCM-Bank verwendet Redbirds Factory-Samples.
 
 ## Starten
 
-`index.html` direkt im Browser öffnen und **▶** anklicken. Die erste
-Audioausgabe benötigt eine Nutzerinteraktion. Getestet mit Google Chrome;
-benötigt Web Audio, moderne JavaScript-Unterstützung und einen Audioausgang.
-
-Alternativ lokal aus dem Repository starten:
+Lokal aus dem Repository starten und im Browser **▶** anklicken.
 
 ```sh
 python3 -m http.server 8765 --bind 127.0.0.1 --directory webversion
 ```
 
-Dann `http://127.0.0.1:8765` öffnen. Die App funktioniert anschließend auch
-bei getrennter Internetverbindung. Kein Upload von Songs oder Nutzungsdaten.
+Dann [Redbird Web auf localhost](http://127.0.0.1:8765) öffnen. Für andere
+Geräte die statischen Dateien über HTTPS bereitstellen. Die erste
+Audioausgabe benötigt eine Nutzerinteraktion. Nach dem ersten Laden
+hält der Service Worker auch den DSP und die Samplebank für den
+Offline-Betrieb bereit. Sessions und Audio bleiben lokal auf dem Gerät.
+
+Beim direkten Öffnen von `index.html` per `file://` läuft die separate
+Web-Audio-Vorschau. Im Rack-Fuß steht jeweils der verwendete DSP-Modus.
 
 ## Instrumente und Bedienung
 
-- **Zwei Basslines:** monophone 303-artige Saw-/Square-Synthese. Tuning,
-  Cutoff, Resonance, Envelope Modulation, Decay, Accent, Level und Pan.
-- **Rhythm 808 / 909:** je elf synthetisierte Stimmen: Kick, Snare, drei Toms,
-  Rimshot, Clap, Cowbell, Cymbal, Open und Closed Hat. Pro Stimme Level,
-  Tuning und Decay im Drum-Editor; pro Gerät Level, Pan, Mute und Solo.
+- **Zwei Synth-Spuren:** Das Menü **ENGINE** wählt für jede Spur unabhängig
+  Acid Bass (Saw/Square), Mini-3 (drei Oszillatoren), Juno DCO (Puls/Sägezahn,
+  Sub und Chorus), Supersaw (sieben verstimmte Sägezähne), FM 2 (zwei
+  Operatoren) oder Wavetable (Wellenform-Morph und Sub). Der Wechsel
+  funktioniert während der Wiedergabe und gilt für alle Patterns der Spur.
+  Tuning, Cutoff, Resonance, Envelope Modulation, Decay, Accent, Level und Pan
+  bleiben am Rack erreichbar.
+- **Rhythm 808 / 909:** die OpenRB-Stimmen mit Factory-PCM, originaler
+  Sample-Auswahl, Choke und Accent. Die 808 bietet Cowbell und Cymbal,
+  die 909 Ride und Crash. Level, Tuning und Decay im Editor steuern die
+  jeweils entsprechenden Geräteparameter.
 - **Step-Zeilen in den Panels:** Synths zeigen reine LEDs für Noten, Accent
   und den laufenden Step. Die 16 Drum-Tasten bearbeiten dagegen die aktuell
   ausgewählte Stimme (BD, SD usw.) direkt: Klicken/Tippen schaltet
@@ -44,17 +53,17 @@ bei getrennter Internetverbindung. Kein Upload von Songs oder Nutzungsdaten.
   tippen zum Bearbeiten. Wischgesten verändern keine Steps. Die horizontale
   Scrollposition bleibt auch nach dem Bearbeiten von Drum-Steps erhalten.
 - **Drum-Raster mit Maus:** klicken oder ziehen zum Malen. Shift-Klick setzt Accent;
-  Rechtsklick wechselt normal/Accent. Stimmenname zum Vorhören anklicken.
+  Rechtsklick wechselt normal/Accent. Bei der 909 setzt Alt-Klick ein Flam,
+  Alt+Shift-Klick ein betontes Flam. Stimmenname zum Vorhören anklicken.
 - **Drehregler:** vertikal ziehen, Pfeiltasten für einzelne Schritte,
   Shift+Pfeiltaste für größere Schritte, Home/End für Min/Max,
   Doppelklick für Standardwert. Die Werte werden unter den Reglern angezeigt.
 - **Transport:** Play/Stop, Zurück zum Anfang, Tempo 60–240 BPM, Swing 0–60 %.
   Die Leertaste schaltet den Transport um, wenn kein Bedienelement fokussiert
   ist. Cmd/Ctrl+S exportiert die Session. Der Stop-Taster beendet auch Effekttails.
-- **Master-FX:** Distortion, Pattern Controlled Filter (Lowpass/Bandpass,
-  vier rhythmische Kurven), temposynchrones Stereo-Delay, Kompressor und Meter.
-  Die feste Reihenfolge ist DIST → PCF → DELAY → COMP. Die Pegelanzeigen zeigen
-  denselben zusammengefassten Ausgangspegel auf zwei Balken.
+- **Master-FX:** Redbirds Distortion, Pattern Controlled Filter (Lowpass/Bandpass,
+  55 Presets), temposynchrones Stereo-Delay und Kompressor. Die Pegelanzeige
+  misst das Ausgangssignal des Worklets.
 
 ## Pattern- und 4-Spur-Song-Modus (Zeitstrahl)
 
@@ -83,12 +92,15 @@ Verfügung:
 - **Austausch mit der macOS Desktop-App (`Redbird.app`):**
   - **Web → Desktop:** Der Button **„Desktop (.redbirdsong)“** exportiert ein
     vollständiges `Redbird.song`-v6-Dokument inklusive aller Patterns,
-    Synth-/Drum-/FX-Parameter und des 4-Spur-Arrangements. Zusätzlich kann die
-    macOS Desktop-App über `Ablage → Song öffnen…` (`WebSessionBridge`) auch
-    `.redbirdweb`-Dateien direkt öffnen und nahtlos weiterführen.
+    Synth-/Drum-/FX-Parameter und des 4-Spur-Arrangements. Dieses Format
+    überträgt auch die gewählte Engine und den Patch pro Synth-Spur. Die
+    Desktop-App kann `.redbirdweb`-Dateien ebenfalls öffnen. Für die
+    Engine-Übertragung an Redbird 1.5.0 **Desktop (.redbirdsong)** verwenden.
   - **Desktop → Web:** Über **„Öffnen“** in der WebApp lassen sich sowohl
-    `.redbirdweb`- als auch Desktop-`.redbirdsong`-Dateien direkt auf dem iPad
-    laden und weiterbearbeiten.
+    `.redbirdweb`- als auch Desktop-`.redbirdsong`-Dateien laden und
+    weiterbearbeiten. Der Browser übernimmt die ersten acht Patterns mit
+    jeweils 16 Steps und die dort gespeicherten Step-Noten. Beim Export
+    ins Desktop-Format werden Step-Noten oberhalb C4 auf C4 begrenzt.
 
 ## Sessions und Sicherung
 
@@ -103,41 +115,47 @@ verwenden.** „Öffnen“ liest beide Dateiformate wieder ein.
 Ungültige Werte oder Dateien über 2 MB werden abgewiesen; die bestehende
 Session bleibt erhalten.
 
-## Bewusste Vereinfachungen
+## Umfang der Web-Oberfläche
 
-Dies ist keine klangidentische Portierung der nativen Engine. Bass und Drums
-werden vollständig mit Web-Audio-Oszillatoren, Rauschen, Filtern und Hüllkurven
-erzeugt. Es gibt keine originalen Sample-Bänke, Choke-Gruppen, Flam- oder
-Einzelausgangsroutings. Basslines sind monophon mit fester Gate-Länge. Keine
-zusätzlichen Redbird-Synth-Engines, Piano-Roll-Polyphonie, MIDI, Automation,
-RBS-/native Redbird-Dateikompatibilität, AUv3 oder Audioexport.
+Der Web-Sequencer bearbeitet pro Spur acht Patterns mit je 16 Steps.
+Die beiden Synth-Spuren verwenden eine Step-Piano-Roll, das Arrangement
+vier Spuren. Der native Audiokern gibt Stereo aus. Die Oberfläche deckt
+das Pattern-Raster, die Factory-Bank und die dort sichtbaren Mixer- und
+FX-Regler ab. Freie Notenspuren, Song-Automation und benutzerdefinierte
+Drumkits aus Desktop-Projekten werden beim Web-Import ausgelassen.
 
-Browser können Audio/Timer bei inaktiven Tabs, Ruhezustand oder auf mobilen
-Geräten unterbrechen. Für laufende Wiedergabe den Tab im Vordergrund lassen.
-Die Oberfläche passt sich kleinen Bildschirmen an; Sequencer-Raster und
-Song-Folge scrollen bei Bedarf horizontal, das Piano-Roll zusätzlich vertikal.
+Browser können Audio in inaktiven Tabs oder beim Ruhezustand aussetzen.
+Piano-Roll, Sequencer und Song-Zeitstrahl sind auf kleinen Bildschirmen
+scrollbar.
 
-## Tests (nur für Entwicklung)
+## DSP neu bauen
 
-Modelltests benötigen nur Node.js:
-
-```sh
-node --test webversion/tests/model.test.cjs
-```
-
-Die Browserprüfungen benötigen zusätzlich ein verfügbares `playwright`-Paket
-und Google Chrome. Test-Abhängigkeiten sind keine Laufzeitabhängigkeiten der App.
-Mit dem in dieser Codex-Umgebung vorhandenen Paket:
+Die fertigen Dateien `native/redbird.wasm` und `native/factory.pcm` liegen
+bereits im Web-Ordner. Zum Neubauen aus den gemeinsamen DSP-Quellen werden
+Rust mit dem Ziel `wasm32-wasip1`, Python 3 und das [WASI SDK](https://github.com/WebAssembly/wasi-sdk/releases)
+benötigt. Der mitgelieferte Stand wurde mit WASI SDK 34 gebaut.
 
 ```sh
-NODE_PATH=/Users/andreas/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules \
-  node --test webversion/tests/model.test.cjs webversion/tests/browser.test.cjs
+rustup target add wasm32-wasip1
+WASI_SDK_PATH=/pfad/zum/wasi-sdk Tools/build-web-engine.sh
 ```
 
-Optional `REDBIRD_BROWSER=chromium` für einen installierten Playwright-Chromium
-setzen. Die Tests verwenden isolierte Browserprofile und die lokale index.html.
-Sie prüfen Editing, Drag-to-Paint, Accent/Slide, Regler, Pattern-Kopien,
-Persistenz, tatsächliches Audiosignal, Neustarts, Song-Loops, Datei-Roundtrip,
-ungültige Dateien, responsive Breiten, Android-Chrome-Touch-Gesten
-(Wischen ohne Bearbeiten, Tippen zum Bearbeiten) sowie Offline-Rendering aller 22
-Drum-Stimmen, beider Bass-Wellenformen und unterbrechbarer Filterhüllkurven.
+Die WebAssembly-Fassung verwendet den GPLv3-lizenzierten kombinierten
+Redbird/OpenRB-DSP. Quellstand und lokale Anpassungen stehen in den
+[OpenRB-Integrationsnotizen](../Vendor/OpenRB/README.md).
+
+## Tests
+
+```sh
+node --test webversion/tests/model.test.cjs webversion/tests/native-engine.test.cjs
+```
+
+Mit lokal installiertem Playwright und Chrome lassen sich auch Editor,
+Wiedergabe im Worklet und PWA-Offline-Cache prüfen.
+
+```sh
+node --test webversion/tests/browser.test.cjs webversion/tests/native-browser.test.cjs
+```
+
+Optional testet `REDBIRD_BROWSER=webkit` die native Worklet-Suite mit
+Playwright-WebKit. Für diesen Lauf `native-browser.test.cjs` einzeln starten.

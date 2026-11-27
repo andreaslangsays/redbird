@@ -47,24 +47,26 @@ import RedbirdCore
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14).background(RackDesign.darkChassisDeep, in: RoundedRectangle(cornerRadius: 5))
-                VStack(alignment: .leading, spacing: 12) {
-                    parameter("Phasenform", value: skew, range: -1...1)
-                    parameter("Analogdrift", value: drift, range: 0...1)
-                    if let rate {
-                        parameter("LFO-Tempo", value: rate, range: 0.25...4)
-                            .help("Multiplikator der durch Motion bestimmten LFO-Frequenz")
-                    }
-                    Text("Die Phasenform verschiebt die Wellenform innerhalb eines Zyklus. Analogdrift variiert Tonhöhe und Form mit geglätteten Zufallswerten. Die Einstellung gilt für beide Synth-Spuren, wenn sie diese Engine verwenden.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Picker("Signalreihenfolge", selection: order) {
-                        Text("Filter → VCA").tag(Float(0))
-                        Text("VCA → Filter").tag(Float(1))
-                    }.pickerStyle(.segmented)
-                    Button("Standard der Engine") {
-                        skew.wrappedValue = 0
-                        drift.wrappedValue = 0
-                        order.wrappedValue = 0
-                        rate?.wrappedValue = 1
+                if kind != .tb303 {
+                    VStack(alignment: .leading, spacing: 12) {
+                        parameter("Phasenform", value: skew, range: -1...1)
+                        parameter("Analogdrift", value: drift, range: 0...1)
+                        if let rate {
+                            parameter("LFO-Tempo", value: rate, range: 0.25...4)
+                                .help("Multiplikator der durch Motion bestimmten LFO-Frequenz")
+                        }
+                        Text("Die Phasenform verschiebt die Wellenform innerhalb eines Zyklus. Analogdrift variiert Tonhöhe und Form mit geglätteten Zufallswerten. Die Einstellung gilt für beide Synth-Spuren, wenn sie diese Engine verwenden.")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Picker("Signalreihenfolge", selection: order) {
+                            Text("Filter → VCA").tag(Float(0))
+                            Text("VCA → Filter").tag(Float(1))
+                        }.pickerStyle(.segmented)
+                        Button("Standard der Engine") {
+                            skew.wrappedValue = 0
+                            drift.wrappedValue = 0
+                            order.wrappedValue = 0
+                            rate?.wrappedValue = 1
+                        }
                     }
                 }
             }.padding(24)

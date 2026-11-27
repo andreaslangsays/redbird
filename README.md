@@ -15,7 +15,7 @@
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20%7C%20Intel-blue?style=flat" alt="Universal Binary">
   <img src="https://img.shields.io/badge/Plugin-AUv3-green?style=flat" alt="AUv3">
   <img src="https://img.shields.io/badge/Version-1.5.0-crimson?style=flat" alt="v1.5.0">
-  <img src="https://img.shields.io/badge/License-Proprietary-lightgrey?style=flat" alt="License">
+  <img src="https://img.shields.io/badge/License-GPLv3-blue?style=flat" alt="License">
 </p>
 
 ---
@@ -23,6 +23,10 @@
 **Redbird** is a high-performance virtual analog studio rack workstation inspired by legendary hardware synthesizers and drum machines. Designed from the ground up for macOS using modern Swift, SwiftUI, and lock-free C++ DSP, Redbird combines vintage analog warmth, tactile hardware ergonomics, and seamless DAW integration.
 
 ---
+
+## Browser version
+
+Redbird Web runs the same C++ and Rust audio engine in WebAssembly, including the six synth engines, both drum machines and the rack effects. The browser includes a step sequencer, a four-track arrangement and offline playback. See the [Redbird Web README](webversion/README.md) for local setup, session exchange and rebuild instructions.
 
 ## Song automation and audio output
 
@@ -34,7 +38,7 @@ In standalone **Settings → Audio**, choose an output device or **Systemstandar
 
 - In the standalone app, choose **Ablage → Audio exportieren …** (⇧⌘E) for a 24-bit stereo WAV at 44.1 kHz. Song mode renders the arrangement once with an optional effect tail. Pattern mode renders the active patterns for the chosen number of bars. The export uses the current mixer, effects and solo selection.
 - Choose **Presets → Drumkit-Editor …** to build a TR-808 or TR-909 kit. Each sample slot accepts a mono or stereo file and has preview, level, high-pass and low-pass controls. Saving bakes the processing into mono samples and creates a portable `.redbirdkit` package. Songs refer to the kit installed in the local library. On another Mac, import the same package before opening the song.
-- Open **Einstellungen → Synth-Engines** for the oscillator, modulation and signal path of all six engines. Phase shape, analog drift, VCF/VCA order and the LFO rate multiplier for Juno DCO and Wavetable apply to both synth tracks whenever the selected engine plays. These settings live in the app preferences, or in the plugin state for an Audio Unit.
+- Open **Einstellungen → Synth-Engines** for the oscillator, modulation and signal path of all six engines. For the modern engines, phase shape, analog drift and VCF/VCA order apply to both synth tracks. Juno DCO and Wavetable also offer an LFO rate multiplier. These settings live in the app preferences, or in the plugin state for an Audio Unit.
 
 ## 🎛 The Rack Architecture
 
@@ -138,16 +142,16 @@ immediate peak limiting without lookahead or added MIDI/audio latency.
 PCF offers the original Classic patterns and a Custom step editor with 16/32/64
 steps, adjustable transitions, a live curve preview, and independent limits for
 filter opening and resonance. Custom patterns are saved in songs and AU state.
-Each synth engine also has a 12/24 dB-per-octave slope selector and 0–150%
-resonance intensity. Defaults preserve the existing synth filter response.
+Each synth engine has a 0–150% resonance intensity control. The modern engines also offer a 12/24 dB-per-octave slope selector. OpenRB uses its fixed ReBirth filter topology.
 Standalone preferences are global; hosted controls belong to each AU instance.
 
 ## ✨ Key Features
 
 ### 🎹 Synthesizers (SYNTH 1 & SYNTH 2)
 - **Authentic TB-303 Bass Line**:
-  - Transistor-ladder filter modeling with non-linear resonance squeal.
-  - Dual octave up/down shifting, authentic slide portamento, and accent decay.
+  - Both native 303 channels use the original Rust DSP from OpenRB-338 in ReBirth 2.0 mode.
+  - Monophonic slide, accent and the original resonant filter. Redbird supplies the note events, gate lengths and mixer routing.
+  - The DSP runs at 44.1 kHz in 64-sample blocks. The native adapter converts other host sample rates and applies Redbird’s velocity and level calibration.
   - Waveform selector (Sawtooth / Square).
 - **Modern Multi-Synthesis Engines**:
   - **Mini-3**: Triple-oscillator fat vintage analog synth.
@@ -162,9 +166,9 @@ Standalone preferences are global; hosted controls belong to each AU instance.
   - **Free & Pattern Modes**: Polyphonic chord editing, slide ties, gate fraction trimming, and live MIDI recording.
 
 ### 🥁 Drum Machines (DRUM 808 & DRUM 909)
-- **Circuit-Accurate Analog Percussion**:
-  - Full voice complement for both 808 (BD, SD, LT, MT, HT, RS, CP, CB, CY, OH, CH) and 909.
-  - Dedicated tone, snap, tuning, and decay parameters.
+- **OpenRB TR-808 and TR-909**:
+  - The native macOS engine uses OpenRB’s Rust drum voices and the original sample slots for both machines.
+  - Original tuning, decay, accent, hi-hat choke and 909 flam behavior, with the existing Audio Unit drum stems.
 - **27 Built-in Vintage Sound Packs**:
   - Instant switching between iconic drum kits: TR-606, CR-78, LinnDrum, SP-1200, Oberheim DMX, and more.
 - **Tactile Step Sequencer**:
@@ -214,23 +218,24 @@ Standalone preferences are global; hosted controls belong to each AU instance.
 
 ### Building from Source
 
-Ensure you have Xcode 15+ and the Swift toolchain installed:
+Install Xcode 15+, the Swift toolchain and Rust 1.99.1 (the toolchain used by the pinned OpenRB revision). Install the Rust macOS target for the architecture you are building.
 
 ```bash
 # Clone the repository
 git clone https://github.com/andreaslangsays/redbird.git
 cd redbird
 
-# Build the project
+# Compile the bundled OpenRB Rust sources, then build the app and AU
+Tools/build-openrb.sh
 swift build -c release
 
-# Run the test suite (202 unit & integration tests)
+# Run the Swift test suite
 swift test
 ```
 
 ### Packaging Application & Installer
 
-Run the included packaging script to create the signed `.app` bundle and standalone `.pkg` installer:
+Run the included packaging script to build the OpenRB library and create the local `.app` bundle and standalone `.pkg` installer:
 
 ```bash
 sh Tools/package-app.sh
@@ -287,4 +292,8 @@ Click empty space to insert a note using the last edited length, or drag to draw
 
 ## 📄 License
 
-Copyright © 2026 Redbird Contributors. All rights reserved.
+The macOS build that combines Redbird and OpenRB-338 is licensed under
+[GNU GPL version 3](LICENSE). The original Redbird MIT notice is retained in
+[LICENSE-MIT](LICENSE-MIT). OpenRB-338 is copyright © 2026 the OpenRB-338 authors.
+See [the vendored source notes](Vendor/OpenRB/README.md) for the exact revision,
+local changes and build instructions.

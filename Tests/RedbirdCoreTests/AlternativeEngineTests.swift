@@ -21,8 +21,8 @@ final class AlternativeEngineTests: XCTestCase {
         for frame in 0..<12000 {
             switch frame {
             case 0,9693:redbird_engine_trigger_bass(expected,0,36,1,true,false)
-            case 3693:redbird_engine_trigger_bass(expected,0,43,1,true,true)
-            case 6000:redbird_engine_trigger_bass(expected,0,50,1,true,false)
+            case 3693:redbird_engine_trigger_bass(expected,0,43,1,true,false)
+            case 6000:redbird_engine_trigger_bass(expected,0,50,1,true,true)
             case 2215,8215,11077:redbird_engine_note_off_bass(expected,0,0)
             default:break
             }
@@ -30,6 +30,33 @@ final class AlternativeEngineTests: XCTestCase {
         }
         XCTAssertEqual(l,oracle)
     }
+    func testFullGateDoesNotGlideIntoTheFollowingNoteWithoutSlide() throws {
+        let samples = try RenderKernelTests.samples()
+        let adapter = try CxxDirectAdapter(sampleRate: 48000, maxFrames: 1024, samples: samples)
+        let reference = try XCTUnwrap(redbird_engine_create(48000, 1024))
+        defer { redbird_engine_destroy(reference) }
+        for parameter in DSPParameter.allCases {
+            redbird_engine_set_parameter(reference, UInt32(parameter.rawValue), parameter.defaultValue)
+        }
+        var rack = RackPatternSnapshot(), pattern = FixedPattern(length: 2)
+        pattern.setStep(0, midiNote: 36, accent: false, slide: false, rest: false, gate: 1)
+        pattern.setStep(1, midiNote: 48, accent: false, slide: false, rest: false, gate: 1)
+        rack.setPattern(pattern, unit: .tb303One, id: PatternID(bank: 0, slot: 0)!)
+        adapter.start()
+
+        let count = 6200
+        var actual = [Float](repeating: 0, count: count), right = actual, expected = actual
+        _ = adapter.render(frameCount: count, left: &actual, right: &right, rack: &rack.storage,
+                           playing: true, bpm: 120, shuffle: 0)
+        for frame in 0..<count {
+            if frame == 0 || frame == 6000 {
+                redbird_engine_trigger_bass(reference, 0, frame == 0 ? 36 : 48, 1, false, false)
+            }
+            redbird_engine_process_sample(reference, &expected[frame], &right[frame])
+        }
+        XCTAssertTrue(actual.elementsEqual(expected))
+    }
+
     func testCxxPreviewReleaseMatchesIndependentSampleSchedule() throws {
         let adapter=try CxxDirectAdapter(sampleRate:48000,maxFrames:1024,samples:RenderKernelTests.samples())
         let expected=try XCTUnwrap(redbird_engine_create(48000,1024))

@@ -21,6 +21,7 @@ fi
 if [ "$RB_REVIEW" = false ] && [ -z "$RB_SELECTION" ]; then
     RB_SELECTION="$RB_ROOT/Redbird-Set-Auswahl.json"
 fi
+"$RB_ROOT/Tools/build-openrb.sh"
 swift build -c release
 RB_PRODUCTS=$(swift build -c release --show-bin-path)
 RB_NAME=Redbird
@@ -34,6 +35,10 @@ trap 'rm -rf "$RB_STAGE"' EXIT HUP INT TERM
 RB_APP="$RB_STAGE/$RB_NAME.app"
 mkdir -p "$RB_APP/Contents/MacOS" "$RB_APP/Contents/Resources"
 cp "$RB_PRODUCTS/Redbird" "$RB_APP/Contents/MacOS/Redbird"
+cp "$RB_ROOT/LICENSE" "$RB_APP/Contents/Resources/GPL-3.0.txt"
+cp "$RB_ROOT/LICENSE-MIT" "$RB_APP/Contents/Resources/LICENSE-MIT.txt"
+cp "$RB_ROOT/Vendor/OpenRB/LICENSE-libm.txt" "$RB_APP/Contents/Resources/LICENSE-libm.txt"
+cp "$RB_ROOT/Vendor/OpenRB/README.md" "$RB_APP/Contents/Resources/OpenRB-338.txt"
 ditto "$RB_PRODUCTS/Redbird_Redbird.bundle" "$RB_APP/Contents/Resources/Redbird_Redbird.bundle"
 RB_CORE="$RB_APP/Contents/Resources/Redbird_RedbirdCore.bundle/Contents"
 mkdir -p "$RB_CORE/Resources"

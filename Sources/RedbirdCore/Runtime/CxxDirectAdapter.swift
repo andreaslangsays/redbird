@@ -18,15 +18,9 @@ private struct CxxSongCursor {
     var nextStep: Int = 0
 }
 
-private struct CxxPendingFlam {
-    var remaining: Int = 0
-    var instrument: UInt8 = 0
-    var velocity: Float = 0
-}
-
 /// Event-aware host for the reconstructed C++ DSP. Contiguous spans cross the C ABI
-/// once; notes, gates, previews and flams are applied before their exact output sample.
-/// Original assets/data are distinguished from modern DSP approximations in the handover.
+/// once; notes, gates, previews and flams are submitted at their scheduled host offset.
+/// The OpenRB voices render in their native 64-sample control blocks.
 final class CxxDirectAdapter {
     private let songTimeline: OpaquePointer
     private let songCursors: UnsafeMutablePointer<CxxSongCursor>
@@ -62,14 +56,15 @@ final class CxxDirectAdapter {
     private var free303One: UInt32 = 0, free303Two: UInt32 = 0
     private var gate1 = 0
     private var gate2 = 0
+    private var outgoingSlide = (false, false)
     private var live1 = -1, live2 = -1
     private var liveTokenCount1 = 0, liveTokenCount2 = 0
     private var preview1 = 0
     private var preview2 = 0
     private var previewToken1: UInt64 = 0
     private var previewToken2: UInt64 = 0
-    private var flam: UnsafeMutablePointer<CxxPendingFlam>
-    private var activeFlamMask: UInt16 = 0
+    private var flamTicksRemaining = 0.0
+    private var flamRow = SIMD16<UInt8>(repeating: 0)
     private let leftBusPointers: UnsafeMutablePointer<UnsafeMutablePointer<Float>?>
     private let rightBusPointers: UnsafeMutablePointer<UnsafeMutablePointer<Float>?>
     internal private(set) var renderCallCount: UInt64 = 0
@@ -91,8 +86,6 @@ final class CxxDirectAdapter {
         }
         self.engine = native
         _ = Self.legacyMixerRoutes.count
-        self.flam = .allocate(capacity: 12)
-        self.flam.initialize(repeating: CxxPendingFlam(), count: 12)
         self.leftBusPointers = .allocate(capacity: 13)
         self.leftBusPointers.initialize(repeating: nil, count: 13)
         self.rightBusPointers = .allocate(capacity: 13)
@@ -116,8 +109,6 @@ final class CxxDirectAdapter {
         songCursors.deinitialize(count: 4); songCursors.deallocate()
         synthCursors.deinitialize(count: 2); synthCursors.deallocate()
         liveTokens.deinitialize(count: 256); liveTokens.deallocate()
-        flam.deinitialize(count: 12)
-        flam.deallocate()
         leftBusPointers.deinitialize(count: 13); leftBusPointers.deallocate()
         rightBusPointers.deinitialize(count: 13); rightBusPointers.deallocate()
         redbird_engine_destroy(engine)
@@ -278,10 +269,7 @@ final class CxxDirectAdapter {
         free303One = 0
         free303Two = 0
         live1 = -1; live2 = -1
-        if activeFlamMask != 0 {
-            for i in 0..<12 { flam[i] = CxxPendingFlam() }
-            activeFlamMask = 0
-        }
+        flamTicksRemaining = 0
     }
     
     func start() {
@@ -329,10 +317,21 @@ final class CxxDirectAdapter {
         if s.flags & 4 == 0 {
             let accent = (s.flags & 1) != 0
             let slide = (s.flags & 2) != 0
-            redbird_engine_trigger_bass(engine, Int32(unit), UInt8(s.note), 1.0, accent, slide)
+            // The step flag extends this note into the following step. An OpenRB
+            // attack glides only when the preceding gate still owns the voice.
+            let incomingSlide = activeEngine(unit: Int(unit)) == .tb303
+                ? (unit == 0 ? gate1 > 0 && outgoingSlide.0 : gate2 > 0 && outgoingSlide.1)
+                : slide
+            redbird_engine_trigger_bass(engine, Int32(unit), UInt8(s.note), 1.0, accent, incomingSlide)
             synthScheduler.bindToken(unit: Int(unit), noteID: UInt32(patternStep + 1), token: redbird_engine_legacy_synth_token(engine, Int32(unit)))
             let length = slide ? Int(ceil(samplesPerStep)) + 1 : Int(samplesPerStep * (s.reserved == 0 ? 0.6 : Double(s.reserved)/127))
-            if unit == 0 { gate1 = length } else { gate2 = length }
+            if unit == 0 {
+                gate1 = length
+                outgoingSlide.0 = slide
+            } else {
+                gate2 = length
+                outgoingSlide.1 = slide
+            }
         } else {
             if (s.flags & 2) != 0 {
                 redbird_engine_pause_slide_bass(engine, Int32(unit), UInt8(s.note))
@@ -392,10 +391,7 @@ final class CxxDirectAdapter {
             synthScheduler.clearTokens(unit: unit)
             if unit == 0 { live1 = -1; gate1 = 0; preview1 = 0; previewToken1 = 0; free303One = 0 }
             else { live2 = -1; gate2 = 0; preview2 = 0; previewToken2 = 0; free303Two = 0 }
-        } else if unit == 3 && activeFlamMask != 0 {
-            for i in 0..<12 { flam[i] = CxxPendingFlam() }
-            activeFlamMask = 0
-        }
+        } else if unit == 3 { flamTicksRemaining = 0 }
     }
     func livePanic() {
         redbird_engine_all_notes_off(engine)
@@ -406,44 +402,47 @@ final class CxxDirectAdapter {
         for unit in 0..<2 { synthScheduler.clearTokens(unit: unit) }
         live1 = -1; live2 = -1; gate1 = 0; gate2 = 0; preview1 = 0; preview2 = 0
         previewToken1 = 0; previewToken2 = 0; free303One = 0; free303Two = 0
-        if activeFlamMask != 0 {
-            for i in 0..<12 { flam[i] = CxxPendingFlam() }
-            activeFlamMask = 0
-        }
+        flamTicksRemaining = 0
     }
-    private func triggerDrums(unit: UInt8, pattern: UnsafePointer<RTPattern>, patternStep: Int) {
-        let index = UInt32(patternStep)
-        let total = rt_hit(pattern, 0, index) > 0
-        let accentLevel = redbird_engine_get_parameter(engine, unit == 2 ? 0x3005 : 0x4000)
-        let ch = rt_hit(pattern, unit == 2 ? 11 : 8, index)
-        let oh = rt_hit(pattern, unit == 2 ? 10 : 9, index)
-        
-        for inst in 1...11 {
-            let value = rt_hit(pattern, UInt32(inst), index)
-            guard value > 0 else { continue }
-            if oh > 0 && ch > 0 && inst == (unit == 2 ? 11 : 8) { continue }
-            let velocity = redbird_control_drum_step_gain(Int32(unit), Int32(value), total, accentLevel, false)
-            redbird_engine_trigger_drum(engine, Int32(unit), Int32(inst), velocity, -1.0, -1.0, -1.0, false, -1.0)
-            
-            if unit == 3 && value == 3 {
-                let flamTime = redbird_engine_get_parameter(engine, 0x4001)
-                let rem = Int(sampleRate * (0.01 + Double(flamTime) * 0.05))
-                for i in 0..<12 where flam[i].remaining == 0 {
-                    flam[i] = CxxPendingFlam(
-                        remaining: rem,
-                        instrument: UInt8(inst),
-                        velocity: redbird_control_drum_step_gain(Int32(unit), Int32(value), total, accentLevel, true)
-                    )
-                    if rem > 0 { activeFlamMask |= (1 << i) }
-                    break
-                }
-            }
-            if unit == 2 && inst == 10 && ch > 0 {
-                redbird_engine_choke_hi_hats(engine, 2)
+    private func triggerDrums(unit: UInt8, pattern: UnsafePointer<RTPattern>, patternStep: Int, bpm: Double) {
+        var row = SIMD16<UInt8>(repeating: 0)
+        row[0] = rt_hit(pattern, 0, UInt32(patternStep))
+        var hasFlam = false
+        for instrument in 1...11 {
+            let hit = rt_hit(pattern, UInt32(instrument), UInt32(patternStep))
+            row[instrument] = hit
+            hasFlam = hasFlam || hit > 2
+        }
+        withUnsafeBytes(of: &row) { bytes in
+            redbird_engine_drum_step(engine, Int32(unit), bytes.bindMemory(to: UInt8.self).baseAddress, false)
+        }
+        if unit == 3 {
+            flamTicksRemaining = 0
+            if hasFlam {
+                flamRow = row
+                let code = Int((redbird_engine_get_parameter(engine, 0x4001) * 127).rounded())
+                // OpenRB's step pass fires after tick + floor(Flam * milliBPM / 700000) + 1.
+                let ticks = code * Int((bpm * 1000).rounded()) / 700_000 + 2
+                flamTicksRemaining = Double(ticks)
             }
         }
     }
-    
+
+    private func flamDue(ticksPerFrame: Double) -> Bool {
+        flamTicksRemaining > 0 && flamTicksRemaining <= ticksPerFrame + 1e-9
+    }
+
+    private func advanceFlam(ticksPerFrame: Double) {
+        guard flamTicksRemaining > 0 else { return }
+        let due = flamDue(ticksPerFrame: ticksPerFrame)
+        flamTicksRemaining -= ticksPerFrame
+        guard due else { return }
+        flamTicksRemaining = 0
+        withUnsafeBytes(of: &flamRow) { bytes in
+            redbird_engine_drum_step(engine, 3, bytes.bindMemory(to: UInt8.self).baseAddress, true)
+        }
+    }
+
     func activeSynthLoopDuration(unit: Int) -> Double { synthCursors[unit].duration }
     func activeSynthLoopStart(unit: Int) -> Double { synthCursors[unit].startBeat }
     func activeSynthBeat(unit: Int) -> Double {
@@ -735,10 +734,7 @@ final class CxxDirectAdapter {
         if songDiscontinuity {
             for unit in 0..<2 { releaseSongSequence(unit: unit) }
             for unit in 0..<4 { songCursors[unit] = CxxSongCursor() }
-            if activeFlamMask != 0 {
-                for index in 0..<12 { flam[index] = CxxPendingFlam() }
-                activeFlamMask = 0
-            }
+            flamTicksRemaining = 0
             songDiscontinuity = false
         }
         for unit in 0..<4 {
@@ -747,10 +743,7 @@ final class CxxDirectAdapter {
             let changed = old.id != state.id || old.pattern != state.pattern || old.blockStart != state.blockStart || old.blockEnd != state.blockEnd
             if changed {
                 if unit < 2 { releaseSongSequence(unit: unit) }
-                if unit == 3 && activeFlamMask != 0 {
-                    for index in 0..<12 { flam[index] = CxxPendingFlam() }
-                    activeFlamMask = 0
-                }
+                if unit == 3 { flamTicksRemaining = 0 }
                 songCursors[unit] = CxxSongCursor()
             }
             guard state.active != 0 else { continue }
@@ -810,7 +803,7 @@ final class CxxDirectAdapter {
                         let next = min(c.duration, Double(c.nextStep + 1) * c.stepBeats)
                         let interval = (SynthPatternClock.warped(next, shuffle: shuffle) - SynthPatternClock.warped(Double(c.nextStep) * c.stepBeats, shuffle: shuffle)) * 60 * sampleRate / bpm
                         triggerBass(unit: UInt8(unit), pattern: pattern, patternStep: sourceStep, samplesPerStep: interval)
-                    } else { triggerDrums(unit: UInt8(unit), pattern: pattern, patternStep: sourceStep) }
+                    } else { triggerDrums(unit: UInt8(unit), pattern: pattern, patternStep: sourceStep, bpm: bpm) }
                     songCursors[unit].nextStep += 1
                     songCursors[unit].nextBeat = c.loopStart + min(c.duration, Double(c.nextStep + 1) * c.stepBeats)
                     lastTickOffset = 0; previousWasPlaying = hasTriggered; hasTriggered = true; lastStep = sourceStep
@@ -821,6 +814,7 @@ final class CxxDirectAdapter {
     private func renderSongMultiBus(frameCount: Int, leftBusses: [UnsafeMutablePointer<Float>], rightBusses: [UnsafeMutablePointer<Float>], baseOffset: Int, activeSubBusMask: UInt32, rack: UnsafePointer<RTRackSnapshot>, playing: Bool, bpm: Double, shuffle: Float) -> (Float, Float) {
         currentShuffle = shuffle; lastTickOffset = nil
         let beatsPerSample = bpm / (60 * sampleRate), tolerance = beatsPerSample * 0.000001
+        let ticksPerFrame = beatsPerSample * 192
         let limitFrames = UInt64((recordingLimitSeconds * sampleRate).rounded())
         var spanStart = 0
         var horizon = -Double.infinity
@@ -837,19 +831,12 @@ final class CxxDirectAdapter {
                     horizon = computeSongHorizon(rack: rack, tolerance: tolerance, shuffle: shuffle)
                 }
             }
-            var eventDue = reachedLimit || songDue || preview1 == 1 || preview2 == 1 || gate1 == 1 || gate2 == 1
-            if !eventDue && activeFlamMask != 0 {
-                var m = activeFlamMask
-                while m != 0 {
-                    let index = m.trailingZeroBitCount
-                    m &= m - 1
-                    if flam[index].remaining == 1 { eventDue = true; break }
-                }
-            }
+            let eventDue = flamDue(ticksPerFrame: ticksPerFrame) || reachedLimit || songDue || preview1 == 1 || preview2 == 1 || gate1 == 1 || gate2 == 1
             if eventDue && frame > spanStart {
                 renderSpanMultiBus(count: frame - spanStart, offset: baseOffset + spanStart, leftBusses: leftBusses, rightBusses: rightBusses, activeSubBusMask: activeSubBusMask)
                 spanStart = frame
             }
+            advanceFlam(ticksPerFrame: ticksPerFrame)
             if reachedLimit { recordingLimitReached = true; for unit in 0..<2 { releaseSongSequence(unit: unit) } }
             if songDue {
                 processSongEvents(rack: rack, now: now, tolerance: tolerance, bpm: bpm, shuffle: shuffle)
@@ -860,18 +847,6 @@ final class CxxDirectAdapter {
             if preview2 > 0 { preview2 -= 1; if preview2 == 0 { if previewToken2 != 0 { redbird_engine_note_off_synth(engine, 1, previewToken2); previewToken2 = 0 } else if !hasLiveVoice(unit: 1) && gate2 == 0 && free303Two == 0 { redbird_engine_note_off_bass(engine, 1, 0) } } }
             if gate1 > 0 { gate1 -= 1; if gate1 == 0 && !hasLiveVoice(unit: 0) { redbird_engine_note_off_bass(engine, 0, 0) } }
             if gate2 > 0 { gate2 -= 1; if gate2 == 0 && !hasLiveVoice(unit: 1) { redbird_engine_note_off_bass(engine, 1, 0) } }
-            if activeFlamMask != 0 {
-                var m = activeFlamMask
-                while m != 0 {
-                    let index = m.trailingZeroBitCount
-                    m &= m - 1
-                    flam[index].remaining -= 1
-                    if flam[index].remaining == 0 {
-                        activeFlamMask &= ~(1 << index)
-                        redbird_engine_trigger_drum(engine, 3, Int32(flam[index].instrument), flam[index].velocity, -1, -1, -1, false, -1)
-                    }
-                }
-            }
             if running && !reachedLimit {
                 if recordingArmed || recordingFrames > 0 { recordingFrames = min(limitFrames, recordingFrames + 1) }
                 if automationStopsAtSongEnd && now+beatsPerSample >= songDurationBeats - tolerance { redbird_song_seek(songTimeline,songDurationBeats) }
@@ -883,10 +858,7 @@ final class CxxDirectAdapter {
         if songReachedEnd {
             for unit in 0..<2 where songCursors[unit].id != 0 { releaseSongSequence(unit: unit) }
             for unit in 0..<4 { songCursors[unit] = CxxSongCursor() }
-            if activeFlamMask != 0 {
-                for index in 0..<12 { flam[index] = CxxPendingFlam() }
-                activeFlamMask = 0
-            }
+            flamTicksRemaining = 0
         }
         for unit in 0..<2 where synthCursors[unit].free {
             patternPlayback.freePosition(unit: UInt32(unit), beat: activeSynthBeat(unit: unit), stepBeats: synthCursors[unit].stepBeats)
@@ -938,6 +910,7 @@ final class CxxDirectAdapter {
         currentShuffle = shuffle
         let base = sampleRate * 60.0 / (bpm * 4.0)
         let samplesPerBeat = 60.0 * sampleRate / bpm
+        let ticksPerFrame = 192 / samplesPerBeat
         var peakL: Float = 0
         var peakR: Float = 0
         var spanStart = 0
@@ -953,16 +926,8 @@ final class CxxDirectAdapter {
             let duration = base * (step % 2 == 0 ? 1.0 - Double(shuffle) * 0.33 : 1.0 + Double(shuffle) * 0.33)
             let tickDue = running && (firstTick || counter + 1 >= duration)
             let synthDue = running && nextWarpedSynthBeat.isFinite && (nextWarpedSynthBeat - synthClock.transportBeat) * samplesPerBeat <= 0.000001
-            var eventDue = reachedNow || synthDue || tickDue || (preview1 == 1 || preview2 == 1) ||
+            let eventDue = flamDue(ticksPerFrame: ticksPerFrame) || reachedNow || synthDue || tickDue || (preview1 == 1 || preview2 == 1) ||
                 (running && !tickDue && (gate1 == 1 || gate2 == 1))
-            if !eventDue && activeFlamMask != 0 {
-                var m = activeFlamMask
-                while m != 0 {
-                    let i = m.trailingZeroBitCount
-                    m &= m - 1
-                    if flam[i].remaining == 1 { eventDue = true; break }
-                }
-            }
             if eventDue && frame > spanStart {
                 renderSpanMultiBus(count: frame - spanStart, offset: baseOffset + spanStart, leftBusses: leftBusses, rightBusses: rightBusses, activeSubBusMask: activeSubBusMask)
                 spanStart = frame
@@ -994,18 +959,7 @@ final class CxxDirectAdapter {
                     }
                 }
             }
-            if activeFlamMask != 0 {
-                var m = activeFlamMask
-                while m != 0 {
-                    let i = m.trailingZeroBitCount
-                    m &= m - 1
-                    flam[i].remaining -= 1
-                    if flam[i].remaining == 0 {
-                        activeFlamMask &= ~(1 << i)
-                        redbird_engine_trigger_drum(engine, 3, Int32(flam[i].instrument), flam[i].velocity, -1.0, -1.0, -1.0, false, -1.0)
-                    }
-                }
-            }
+            advanceFlam(ticksPerFrame: ticksPerFrame)
             
             if running {
                 counter += 1
@@ -1028,8 +982,8 @@ final class CxxDirectAdapter {
                     }
                     let d8 = patternPlayback.beginStep(rack: rack, unit: 2)
                     let d9 = patternPlayback.beginStep(rack: rack, unit: 3)
-                    triggerDrums(unit: 2, pattern: d8.pattern, patternStep: d8.step)
-                    triggerDrums(unit: 3, pattern: d9.pattern, patternStep: d9.step)
+                    triggerDrums(unit: 2, pattern: d8.pattern, patternStep: d8.step, bpm: bpm)
+                    triggerDrums(unit: 3, pattern: d9.pattern, patternStep: d9.step, bpm: bpm)
                     lastStep = step
                     step = (step + 1) % 16
                     nextWarpedSynthBeat = computeNextWarpedSynthBeat(shuffle: shuffle)

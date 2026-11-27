@@ -34,7 +34,7 @@ public final class TR909State: ObservableObject {
     
     // Front Panel Knobs (normalized 0.0 to 1.0)
     @Published public var accentLevel: Float = 0.58
-    @Published public var flamTime: Float = 0.40 // 10ms..60ms
+    @Published public var flamTime: Float = 0.40
     
     @Published public var bdtune: Float = 0.50
     @Published public var bdAttack: Float = 0.65

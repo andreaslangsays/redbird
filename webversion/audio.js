@@ -9,6 +9,26 @@
     [1,.8,.6,.4,.2,.4,.6,.8,1,.8,.6,.4,.2,.4,.6,.8],
     [1,.15,.15,.8,.15,.15,.6,.15,.15,1,.15,.15,.8,.15,.5,.15]];
   const DELAYS=[.25,.5,.75,1,1.5,2];
+  const TAU=2*Math.PI;
+
+  // Fourier coefficients let Web Audio band-limit pulse and morphed waves.
+  function periodicWave(context, layers) {
+    const real=new Float32Array(65),imag=new Float32Array(65);
+    for(const {type,mix,width=.5} of layers) {
+      for(let h=1;h<real.length;h++) {
+        if(type==='sine') {if(h===1)imag[h]+=mix;}
+        else if(type==='triangle') {
+          if(h%2===1)imag[h]+=mix*8*(h%4===1?1:-1)/(Math.PI*h)**2;
+        }
+        else if(type==='sawtooth')imag[h]-=mix*2/(Math.PI*h);
+        else {
+          real[h]+=mix*2*Math.sin(TAU*h*width)/(Math.PI*h);
+          imag[h]+=mix*2*(1-Math.cos(TAU*h*width))/(Math.PI*h);
+        }
+      }
+    }
+    return context.createPeriodicWave(real,imag);
+  }
   class RedbirdAudio {
     constructor(getSession,onStep) {
       this.getSession=getSession;this.onStep=onStep;this.ctx=null;this.playing=false;
@@ -42,12 +62,97 @@
       this.mix=Array.from({length:4},()=>{
         const gain=c.createGain(),pan=c.createStereoPanner();gain.connect(pan);pan.connect(this.input);return {gain,pan};
       });
-      this.basses=Array.from({length:2},(_,i)=>{
-        const osc=c.createOscillator(),filter=c.createBiquadFilter(),amp=c.createGain();
-        filter.type='lowpass';amp.gain.value=0;osc.connect(filter);filter.connect(amp);amp.connect(this.mix[i].gain);osc.start();
-        return {osc,filter,amp,slide:false};
-      });
+      this.basses=this.getSession().tracks.slice(0,2).map((track,i)=>this.buildBass(i,track));
       this.driveKey='';this.graph=true;this.update();
+    }
+    buildBass(i,track) {
+      const c=this.ctx,{kind,shape,spread,motion}=track.synthPatch;
+      const filter=c.createBiquadFilter(),amp=c.createGain(),output=c.createGain();
+      filter.type='lowpass';amp.gain.value=0;filter.connect(amp);output.connect(this.mix[i].gain);
+      const voice={kind,filter,amp,output,nodes:[filter,amp,output],oscillators:[],pitches:[],slide:false};
+
+      const oscillator=(wave,{ratio=1,detune=0,destination=filter,level=1,pan=0,trackPitch=true}={})=>{
+        const osc=c.createOscillator(),gain=c.createGain();
+        if(typeof wave==='string')osc.type=wave;else osc.setPeriodicWave(wave);
+        osc.detune.value=detune;gain.gain.value=level;osc.connect(gain);
+        if(pan) {
+          const panner=c.createStereoPanner();panner.pan.value=pan;
+          gain.connect(panner);panner.connect(destination);voice.nodes.push(panner);
+        } else gain.connect(destination);
+        voice.nodes.push(osc,gain);voice.oscillators.push(osc);
+        if(trackPitch)voice.pitches.push({parameter:osc.frequency,ratio});
+        osc.start();
+        return {osc,gain};
+      };
+
+      switch(kind) {
+        case 0:
+          voice.osc=oscillator(track.wave).osc;
+          break;
+        case 1: {
+          const wave=periodicWave(c,[{type:'sawtooth',mix:1-shape},{type:'pulse',mix:shape,width:.22}]);
+          const detune=spread*24;
+          oscillator(wave,{level:.45,detune:-detune});
+          oscillator(wave,{level:.45,detune});
+          oscillator(wave,{ratio:.5,level:motion*.5,detune:detune*.25});
+          break;
+        }
+        case 2: {
+          const wave=periodicWave(c,[{type:'sawtooth',mix:.5},{type:'pulse',mix:.5,width:.1+.8*shape}]);
+          oscillator(wave,{level:.85});oscillator('square',{ratio:.5,level:spread*.55});
+          if(motion>0) {
+            const wet=c.createGain(),lfo=c.createOscillator();
+            wet.gain.value=motion*.45;lfo.type='triangle';lfo.frequency.value=.15+motion*1.4;
+            wet.connect(output);voice.nodes.push(wet,lfo);voice.oscillators.push(lfo);
+            for(const side of [-1,1]) {
+              const delay=c.createDelay(.03),depth=c.createGain(),pan=c.createStereoPanner();
+              delay.delayTime.value=.009;depth.gain.value=side*.0025;pan.pan.value=side;
+              lfo.connect(depth);depth.connect(delay.delayTime);amp.connect(delay);delay.connect(pan);pan.connect(wet);
+              voice.nodes.push(delay,depth,pan);
+            }
+            lfo.start();
+          }
+          break;
+        }
+        case 3:
+          for(const offset of [0,-.18,.19,-.58,.57,-1,1]) {
+            oscillator('sawtooth',{
+              detune:offset*spread*(8+38*spread),
+              level:offset===0?.18+shape*.27:.18-shape*.09,
+              pan:offset*motion
+            });
+          }
+          break;
+        case 4: {
+          const carrier=oscillator('sine',{level:.9}).osc,ratio=1+Math.min(7,Math.floor(shape*8));
+          const modulator=oscillator('sine',{ratio,destination:carrier.frequency,level:0});
+          voice.fm={depth:modulator.gain.gain,ratio};
+          break;
+        }
+        case 5: {
+          const waves=['sine','triangle','pulse','sawtooth'];
+          const position=shape*3,index=Math.min(2,Math.floor(position)),blend=position-index;
+          const wave=periodicWave(c,[{type:waves[index],mix:1-blend},{type:waves[index+1],mix:blend}]);
+          const main=oscillator(wave,{level:.85}).osc;
+          oscillator('sine',{ratio:.5,level:spread*.5});
+          if(motion>0) {
+            const lfo=oscillator('sine',{destination:main.detune,level:motion*9,trackPitch:false}).osc;
+            lfo.frequency.value=.15+motion*1.4;
+          }
+          break;
+        }
+      }
+      amp.connect(output);
+      return voice;
+    }
+    disposeBass(voice,fade=false) {
+      const now=this.ctx.currentTime,end=now+(fade?.012:0);
+      if(fade) {
+        voice.output.gain.setValueAtTime(1,now);
+        voice.output.gain.linearRampToValueAtTime(0,end);
+        voice.oscillators[0].onended=()=>voice.nodes.forEach(node=>node.disconnect());
+      } else voice.nodes.forEach(node=>node.disconnect());
+      voice.oscillators.forEach(osc=>osc.stop(end));
     }
     update() {
       if(!this.graph)return;
@@ -57,7 +162,13 @@
       s.tracks.forEach((track,i)=>{
         smooth(this.mix[i].gain.gain,track.mute||(solo&&!track.solo)?0:track.level);
         smooth(this.mix[i].pan.pan,track.pan);
-        if(i<2)this.basses[i].osc.type=track.wave;
+        if(i<2) {
+          const voice=this.basses[i];
+          if(voice.kind!==track.synthPatch.kind) {
+            this.disposeBass(voice,true);
+            this.basses[i]=this.buildBass(i,track);
+          } else if(voice.kind===0)voice.osc.type=track.wave;
+        }
       });
       const key=f.distOn+':'+f.drive;
       if(this.driveKey!==key) {
@@ -105,10 +216,12 @@
             return;
           }
           if(i<2)this.bass(i,track.patterns[pattern][this.step],this.next,duration);
-          else track.patterns[pattern].forEach((row,v)=>{if(row[this.step])this.drum(i,v,row[this.step]===2?1:.68,this.next);});
+          else track.patterns[pattern].forEach((row,v)=>{const hit=row[this.step];
+            if(hit)this.drum(i,v,hit===2||hit===4?1:.68,this.next);
+            if(i===3&&hit>=3)this.drum(i,v,.8,this.next+.028);});
         });
         if(s.fx.pcfOn) {
-          const f=s.fx,level=PCF[f.pcfPattern][this.step];
+          const f=s.fx,level=PCF[f.pcfPattern%PCF.length][this.step];
           const value=Math.max(.02,Math.min(1,f.pcfCutoff+(level-.5)*f.pcfDepth));
           this.pcf.frequency.setTargetAtTime(cutoff(value),this.next,.012);
         }
@@ -124,15 +237,27 @@
       if(event)this.onStep(event);
     }
     bass(i,n,time,duration) {
-      const track=this.getSession().tracks[i],v=this.basses[i],a=v.amp.gain,p=v.osc.frequency;
-      if(!n.on){a.setTargetAtTime(0,time,.006);v.slide=false;return;}
+      const track=this.getSession().tracks[i],v=this.basses[i],a=v.amp.gain,patch=track.synthPatch;
+      const release=v.kind===0?.007:.006+patch.release**2*.25;
+      if(!n.on){a.setTargetAtTime(0,time,v.kind===0?.006:release);v.slide=false;return;}
       const frequency=hz(n.note+track.tune);
-      if(v.slide) {p.setTargetAtTime(frequency,time,.025);}
-      else {p.setValueAtTime(frequency,time);a.setValueAtTime(0,time);}
+      const pitch=(parameter,value)=>{
+        if(v.slide)parameter.setTargetAtTime(value,time,.025);
+        else parameter.setValueAtTime(value,time);
+      };
+      for(const {parameter,ratio} of v.pitches)pitch(parameter,frequency*ratio);
+      if(v.fm) {
+        const modFrequency=frequency*v.fm.ratio;
+        const index=Math.min(patch.spread*(1+patch.motion*6),Math.max(0,this.ctx.sampleRate*.4/modFrequency-1));
+        pitch(v.fm.depth,modFrequency*index);
+      }
+      if(!v.slide)a.setValueAtTime(0,time);
       const accent=n.accent?1+track.accent*.8:1;
-      a.linearRampToValueAtTime(.23*accent,time+.004);
-      a.setTargetAtTime(.1*accent,time+.018,.07+track.decay*.25);
-      if(!n.slide)a.setTargetAtTime(0,time+duration*.78,.007);
+      const attack=v.kind===0?.004:Math.min(duration*.55,.003+patch.attack**2*.25);
+      a.linearRampToValueAtTime(.23*accent,time+attack);
+      const sustain=v.kind===0?.1:.18*patch.sustain;
+      a.setTargetAtTime(sustain*accent,time+attack+.014,.07+track.decay*.25);
+      if(!n.slide)a.setTargetAtTime(0,time+duration*(n.gate??.78),release);
       const base=cutoff(track.cutoff),peak=Math.min(18000,base*(1+track.env*(n.accent?12:7)));
       v.filter.Q.setValueAtTime(.5+track.resonance*17,time);
       v.filter.frequency.setValueAtTime(peak,time);
@@ -196,7 +321,7 @@
       const t=this.ctx.currentTime;
       this.master.gain.cancelScheduledValues(t);this.master.gain.setValueAtTime(0,t);
       this.sources.forEach(s=>{try{s.stop();}catch{}});this.sources.clear();
-      this.basses.forEach(b=>{b.osc.stop();b.osc.disconnect();b.filter.disconnect();b.amp.disconnect();});
+      this.basses.forEach(b=>this.disposeBass(b));
       for(const key of ['input','dist','pcf','dry','wet','delay','feedback','delayTone','comp','master','analyser'])this[key].disconnect();
       this.mix.forEach(m=>{m.gain.disconnect();m.pan.disconnect();});this.graph=false;
     }

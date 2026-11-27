@@ -226,9 +226,9 @@ import UniformTypeIdentifiers
     private static func label(_ id: Int) -> String {
         let names808 = ["Kick", "Snare 1", "Snare 2", "Snare 3", "Snare 4", "Snare 5",
                         "Snare Noise 1", "Snare Noise 2", "Snare Noise 3", "Snare Noise 4",
-                        "Cowbell", "Closed Hi-Hat", "Claves", "Cymbal", "Open Hi-Hat",
-                        "Mid Conga", "Low Tom", "Mid Tom", "High Tom", "Maracas", "Low Conga",
-                        "Clap", "High Conga", "Rimshot"]
+                        "Cowbell", "Closed Hi-Hat", "Claves", "Clap", "Cymbal",
+                        "High Conga", "High Tom", "Low Conga", "Low Tom", "Maracas",
+                        "Mid Conga", "Mid Tom", "Open Hi-Hat", "Rimshot"]
         let names909 = ["Kick 1", "Kick 2", "Kick 3", "Kick 4", "Snare 1", "Snare 2", "Snare 3",
                         "Snare 4", "Snare 5", "Snare Noise 1", "Snare Noise 2", "Snare Noise 3",
                         "Low Tom", "Mid Tom", "High Tom", "Rimshot", "Clap", "Closed Hi-Hat",

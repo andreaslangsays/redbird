@@ -9,7 +9,7 @@ public extension SynthEngineKind {
 
     var synthesisType: String {
         switch self {
-        case .tb303: return "Subtraktiv · monophon"
+        case .tb303: return "OpenRB · ReBirth 2.0 · monophon"
         case .mini3: return "Subtraktiv · 3 VCOs · 5 Stimmen"
         case .junoDCO: return "Subtraktiv · DCO mit Suboszillator · 5 Stimmen"
         case .supersaw: return "Subtraktiv · 7 verstimmte Oszillatoren · 5 Stimmen"
@@ -20,7 +20,7 @@ public extension SynthEngineKind {
 
     var oscillatorDefinition: String {
         switch self {
-        case .tb303: return "Invertierter PolyBLEP-Sägezahn oder Puls mit 52 % Tastgrad und RC-Abfall. Der Wave-Schalter am Synth wählt die Grundform."
+        case .tb303: return "Der Wave-Schalter wählt Sägezahn oder Rechteck. OpenRB berechnet die Stimme intern mit 44,1 kHz."
         case .mini3: return "Zwei gegeneinander verstimmte Hauptoszillatoren und ein dritter eine Oktave tiefer. Osc Mix blendet PolyBLEP-Sägezahn und 22-%-Puls. Osc 3 Level mischt die tiefe Stimme dazu."
         case .junoDCO: return "Sägezahn und Puls zu gleichen Teilen plus Rechteck-Suboszillator eine Oktave tiefer. Pulse Width stellt 10–90 % Tastgrad ein. Der Hochpass entfernt den Gleichanteil vor der weiteren Verarbeitung."
         case .supersaw: return "Sieben PolyBLEP-Sägezähne, davon einer in der Mitte und drei verstimmte Paare. Center Mix gewichtet Mitte und Seiten. Stereo Width verteilt die Paare auf das Stereobild."
@@ -31,7 +31,7 @@ public extension SynthEngineKind {
 
     var modulationDefinition: String {
         switch self {
-        case .tb303: return "Note → Pitch-CV mit Slide → VCO. Filterhüllkurve und Accent-Sweep modulieren die Cutoff-Steuerspannung. Kein eigener LFO."
+        case .tb303: return "Slide verbindet Tonhöhen über gebundene Noten. Filterhüllkurve und Accent modulieren das Tiefpassfilter."
         case .mini3: return "Tonhöhe und Glide steuern die VCOs. Eine abklingende Filterhüllkurve steuert den Cutoff. Die ADSR-Hüllkurve steuert den VCA. Kein eigener LFO."
         case .junoDCO: return "Tonhöhe und Glide steuern den DCO. Die Filterhüllkurve steuert den Cutoff, die ADSR-Hüllkurve den VCA. Ein Dreieck-LFO moduliert die Stereodelays des Chorus hinter VCF und VCA."
         case .supersaw: return "Tonhöhe und Glide steuern die sieben Oszillatoren. Die Filterhüllkurve steuert die Filter des Mittensignals und des Seitensignals. Beide laufen über die ADSR-Lautstärke. Kein eigener LFO."
@@ -43,7 +43,7 @@ public extension SynthEngineKind {
     func signalPath(filterAfterVCA: Bool) -> String {
         let stages = filterAfterVCA ? "VCA → VCF" : "VCF → VCA"
         switch self {
-        case .tb303: return "VCO → \(stages) → Mixer"
+        case .tb303: return "Oszillator → Vorfilter → Resonanzfilter → DC-Blocker → Mixer"
         case .mini3: return "3 VCOs → Oszillatormischer → \(stages) → Mixer"
         case .junoDCO: return "DCO + Sub → DC-Hochpass → \(stages) → Stereo-Chorus → Mixer"
         case .supersaw: return "7 Sägezähne → Mitte/Seite → \(stages) → Stereo-Summe → Mixer"

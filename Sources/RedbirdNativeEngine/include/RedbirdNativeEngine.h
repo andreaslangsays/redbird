@@ -71,6 +71,7 @@ void redbird_engine_trigger_bass(RedbirdNativeEngine* engine, int unit, uint8_t 
 void redbird_engine_pause_slide_bass(RedbirdNativeEngine* engine, int unit, uint8_t note);
 void redbird_engine_note_off_bass(RedbirdNativeEngine* engine, int unit, uint8_t note);
 void redbird_engine_trigger_drum(RedbirdNativeEngine* engine, int unit, int instrument, float velocity, float tune, float decay, float tone, bool variant, float snappy);
+void redbird_engine_drum_step(RedbirdNativeEngine* engine, int unit, const uint8_t* row, bool flam);
 void redbird_engine_choke_hi_hats(RedbirdNativeEngine* engine, int unit);
 
 void redbird_engine_all_notes_off_unit(RedbirdNativeEngine* engine, int unit);

@@ -92,31 +92,24 @@ static void highRatePoleStability() {
 // These relative passband landmarks come from the original initializer's
 // pole/gain coefficients at a fixed physical cutoff, compared with Q bank zero.
 static void synthResonancePassband() {
-    auto* engine=redbird_engine_create(48000,512);
     for(float cutoff:{100.f,1000.f,5000.f})for(float slope:{0.f,1.f}) {
         const double expected=cutoff==100?.5625:cutoff==1000?.378229385879483:.38;
-        for(int mode=0;mode<6;++mode) {
+        for(int mode=1;mode<6;++mode) {
             double low=0,high=0;
             for(int resonant=0;resonant<2;++resonant) {
+                redbird::ModernSynthVoice voice;redbird::SynthVoiceControls controls;
+                controls.tables=&redbird::synth_tables();controls.sr=48000;controls.mode=mode;
+                controls.base_cutoff=cutoff;controls.current[2]=float(resonant);controls.filter_slope_mix=slope;
+                float l=0,r=0;voice.render(l,r,controls,false);voice.filter.fill(0);
+                const float drive=mode==1?.45f:mode==2?.18f:.28f;
                 double output=0;
-                if(mode==0) {
-                    auto& filter=engine->bass[0].filter;filter.reset();
-                    for(int i=0;i<96000;++i)output=filter.process(1e-6,cutoff,resonant?1:0,48000,slope);
-                } else {
-                    redbird::ModernSynthVoice voice;redbird::SynthVoiceControls controls;
-                    controls.tables=&redbird::synth_tables();controls.sr=48000;controls.mode=mode;
-                    controls.base_cutoff=cutoff;controls.current[2]=float(resonant);controls.filter_slope_mix=slope;
-                    float l=0,r=0;voice.render(l,r,controls,false);voice.filter.fill(0);
-                    const float drive=mode==1?.45f:mode==2?.18f:.28f;
-                    for(int i=0;i<96000;++i)output=voice.run_ladder(voice.filter,1e-6f,drive,slope);
-                }
+                for(int i=0;i<96000;++i)output=voice.run_ladder(voice.filter,1e-6f,drive,slope);
                 (resonant?high:low)=output;
             }
             check(std::abs(low/1e-6-1)<.002,"Zero resonance keeps its original passband level");
             check(std::abs(high/low-expected)<.008,"Synth resonance retains original-derived relative passband level");
         }
     }
-    redbird_engine_destroy(engine);
 }
 static void synthResonanceLandmarksAndStability() {
     const auto& table=redbird::synth_resonance_table();
@@ -129,9 +122,7 @@ static void synthResonanceLandmarksAndStability() {
         check(std::abs(actual.relative_level-v.level)<.001,"Original-derived synth gain landmark");
     }
     for(double rate:{22050.,44100.,48000.,96000.,192000.}) {
-        auto* engine=redbird_engine_create(rate,512);
-        for(int mode=0;mode<6;++mode)for(float slope:{0.f,.5f,1.f}) {
-            auto& bass=engine->bass[0].filter;bass.reset();
+        for(int mode=1;mode<6;++mode)for(float slope:{0.f,.5f,1.f}) {
             redbird::ModernSynthVoice voice;redbird::SynthVoiceControls controls;
             controls.tables=&redbird::synth_tables();controls.sr=rate;controls.mode=mode;
             bool bounded=true;float last=0;
@@ -139,20 +130,35 @@ static void synthResonanceLandmarksAndStability() {
                 const float resonance=float(i%1000)/999;
                 const double cutoff=30+std::min(15000.,rate*.39)*double(i%2000)/1999;
                 const float source=i<int(rate*.15)?float(.2*std::sin(i*.1)):0;
-                double output=0;
-                if(mode==0)output=bass.process(source,cutoff,resonance,rate,slope);
-                else {
-                    controls.current[2]=resonance;controls.base_cutoff=cutoff;controls.filter_slope_mix=slope;
-                    float l=0,r=0;voice.render(l,r,controls,false);
-                    output=voice.run_ladder(voice.side_filter,source,mode==1?.45f:mode==2?.18f:.28f,slope);
-                }
+                controls.current[2]=resonance;controls.base_cutoff=cutoff;controls.filter_slope_mix=slope;
+                float l=0,r=0;voice.render(l,r,controls,false);
+                const double output=voice.run_ladder(voice.side_filter,source,mode==1?.45f:mode==2?.18f:.28f,slope);
                 bounded=bounded&&std::isfinite(output)&&std::abs(output)<8;
                 last=float(output);
             }
             check(bounded,"All synth filters remain bounded under resonance/cutoff automation at every rate/slope");
             check(std::abs(last)<.03f,"Synth filters return to silence after a modulated input");
         }
-        redbird_engine_destroy(engine);
+    }
+}
+static void openRBStability() {
+    for (double rate : {22050., 44100., 48000., 96000., 192000.}) {
+        redbird::OpenRB303Voice voice;
+        voice.init(rate);
+        voice.param_waveform = 1;
+        voice.note_on(48, 1, true, false);
+        bool bounded = true;
+        float peak = 0;
+        for (int frame = 0; frame < int(rate * .5); ++frame) {
+            voice.param_cutoff = float(frame % 2999) / 2998;
+            voice.param_resonance = float(frame % 1999) / 1998;
+            const float sample = voice.render_sample();
+            peak = std::max(peak, std::abs(sample));
+            bounded = bounded && std::isfinite(sample) && std::abs(sample) < 8;
+        }
+        check(bounded && peak > .001f, "OpenRB remains audible and bounded under automation at every rate");
+        voice.reset();
+        check(voice.render_sample() == 0, "OpenRB hard reset clears the pending block and resampler");
     }
 }
 static void benchmark() {
@@ -210,4 +216,4 @@ static void realtimeLiveChordsAndDrums() {
     check(render_allocations==0&&render_frees==0,"Live-note/drum event handling must not allocate or free");
     redbird_engine_destroy(engine);
 }
-int main() { originalFilterLandmarks();originalEnvelopeRules();stableStereoAndRates();highRatePoleStability();synthResonancePassband();synthResonanceLandmarksAndStability();realtimeLiveChordsAndDrums();benchmark();std::printf("PCF checks: %d failures\n",failures);return failures?1:0; }
+int main() { originalFilterLandmarks();originalEnvelopeRules();stableStereoAndRates();highRatePoleStability();synthResonancePassband();synthResonanceLandmarksAndStability();openRBStability();realtimeLiveChordsAndDrums();benchmark();std::printf("PCF checks: %d failures\n",failures);return failures?1:0; }

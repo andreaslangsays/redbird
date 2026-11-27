@@ -89,3 +89,20 @@ if (fs.existsSync(file)) {
    assert.equal(M.trackPatternAtBar(imported, 3, 0), null);
  });
 }
+
+test('engine patches default to Acid Bass in old sessions and roundtrip through both formats', () => {
+  const M = require(file);
+  const old = M.demo(0);
+  old.tracks.slice(0, 2).forEach(track => delete track.synthPatch);
+  const session = M.validateSession(old);
+  assert.equal(session.tracks[0].synthPatch.kind, 0);
+  session.tracks[0].synthPatch.kind = 4;
+  session.tracks[0].synthPatch.shape = .8;
+  session.tracks[1].synthPatch.kind = 5;
+  assert.deepEqual(M.validateSession(JSON.parse(JSON.stringify(session))), session);
+  const desktop = M.toDesktopSong(session);
+  assert.deepEqual(desktop.synthPatches.map(patch => patch.kind), [4, 5]);
+  assert.deepEqual(M.fromDesktopSong(desktop).tracks.slice(0, 2).map(t => t.synthPatch), desktop.synthPatches);
+  session.tracks[0].synthPatch.kind = 99;
+  assert.throws(() => M.validateSession(session));
+});

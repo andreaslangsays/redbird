@@ -448,6 +448,31 @@ output {
   gap:12px;
 }
 
+.engine-select {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  min-width:0;
+  color:var(--amber);
+  font:9px var(--mono);
+  letter-spacing:.12em;
+}
+
+.engine-select select {
+  color:#e5e1d7;
+  max-width:100%;
+  padding:4px 6px;
+  font:inherit;
+  font-size:13px;
+  letter-spacing:normal;
+}
+
+@media (max-width:460px) {
+  .synth-topline {gap:6px;}
+  .engine-select {flex:1;flex-direction:column;align-items:flex-start;gap:3px;}
+  .engine-select select {width:100%;min-width:0;font-size:11px;}
+}
+
 .instrument-name {
   display:flex;
   align-items:baseline;

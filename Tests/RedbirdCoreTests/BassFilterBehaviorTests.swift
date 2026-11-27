@@ -47,23 +47,24 @@ final class BassFilterBehaviorTests: XCTestCase {
             }
         }
     }
-    func testHeldNoteCutoffEditAffectsTheVeryNextSampleAfterDeclaredLatency() throws {
-        for unit in [Int32(0), 1] {
-            let a = try XCTUnwrap(redbird_engine_create(48000, 512))
-            let b = try XCTUnwrap(redbird_engine_create(48000, 512))
-            defer { redbird_engine_destroy(a); redbird_engine_destroy(b) }
-            for e in [a, b] { redbird_engine_trigger_bass(e, unit, 60, 1, false, false) }
-            var l = [Float](repeating: 0, count: 17), r = l, baseline = l, other = l
-            redbird_engine_render(a, 17, &l, &r)
-            redbird_engine_render(b, 17, &baseline, &other)
-            XCTAssertEqual(l, baseline)
-            redbird_engine_set_parameter(a, unit == 0 ? 0x1001 : 0x2001, 0)
-            let delay = Int(redbird_engine_latency_frames(a))
-            l = [Float](repeating: 0, count: delay + 1); r = l; baseline = l; other = l
-            redbird_engine_render(a, Int32(l.count), &l, &r)
-            redbird_engine_render(b, Int32(l.count), &baseline, &other)
-            XCTAssertEqual(Array(l.prefix(delay)), Array(baseline.prefix(delay)))
-            XCTAssertNotEqual(l[delay], baseline[delay], "Cutoff edits must invalidate the control interval at the exact declared output delay")
+    func testHeldNoteCutoffEditTakesEffectInTheNextOpenRBBlock() throws {
+        for unit: Int32 in [0, 1] {
+            let edited = try XCTUnwrap(redbird_engine_create(44100, 512))
+            let baseline = try XCTUnwrap(redbird_engine_create(44100, 512))
+            defer { redbird_engine_destroy(edited); redbird_engine_destroy(baseline) }
+            func render(_ engine: OpaquePointer, _ frames: Int) -> [Float] {
+                var left = [Float](repeating: 0, count: frames), right = left
+                redbird_engine_render(engine, Int32(frames), &left, &right)
+                return left
+            }
+            for engine in [edited, baseline] {
+                redbird_engine_trigger_bass(engine, unit, 60, 1, false, false)
+            }
+            // Change the cutoff 17 samples into the third OpenRB block.
+            XCTAssertEqual(render(edited, 145), render(baseline, 145))
+            redbird_engine_set_parameter(edited, unit == 0 ? 0x1001 : 0x2001, 0)
+            XCTAssertEqual(render(edited, 47), render(baseline, 47))
+            XCTAssertNotEqual(render(edited, 64), render(baseline, 64))
         }
     }
 

@@ -30,4 +30,30 @@ final class OriginalDrumDynamicsTests: XCTestCase {
             XCTAssertLessThan(difference,1e-7,"unit \(unit), hit \(value), accent \(accented): wrong step gain")
         }
     }
+
+    func testHighFlamKeepsItsAccentAndRepeats() throws {
+        let samples = try RenderKernelTests.samples()
+        func render(_ hit: UInt8) throws -> [Float] {
+            let adapter = try CxxDirectAdapter(sampleRate: 44100, maxFrames: 1024, samples: samples)
+            adapter.setParameter(.d9FlamTime, value: 0)
+            var pattern = FixedPattern()
+            pattern.setHit(instrument: 2, step: 0, value: hit)
+            var rack = RackPatternSnapshot()
+            rack.setPattern(pattern, unit: .tr909, id: PatternID(bank: 0, slot: 0)!)
+            XCTAssertNotNil(EngineMailbox().publishPatternSnapshot(rack))
+            adapter.start()
+            var left = [Float](repeating: 0, count: 1024), right = left
+            _ = adapter.render(frameCount: 1024, left: &left, right: &right, rack: &rack.storage,
+                               playing: true, bpm: 120, shuffle: 0)
+            return left
+        }
+
+        let low = try render(1), lowFlam = try render(3)
+        let high = try render(2), highFlam = try render(4)
+        XCTAssertTrue(high.prefix(192).elementsEqual(highFlam.prefix(192)))
+        XCTAssertTrue(low.prefix(192).elementsEqual(lowFlam.prefix(192)))
+        XCTAssertFalse(lowFlam.prefix(192).elementsEqual(highFlam.prefix(192)))
+        XCTAssertTrue(highFlam.prefix(256).elementsEqual(high.prefix(256)))
+        XCTAssertFalse(highFlam.dropFirst(256).elementsEqual(high.dropFirst(256)))
+    }
 }

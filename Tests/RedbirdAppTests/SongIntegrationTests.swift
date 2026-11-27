@@ -57,7 +57,7 @@ import RedbirdCore
         let engine = AudioEngine(startDevice: false, startPolling: false)
         defer { engine.shutdown() }
 
-        let noteStep: [String: Any] = ["on": true, "note": 48, "accent": true, "slide": true]
+        let noteStep: [String: Any] = ["on": true, "note": 48, "accent": true, "slide": true, "gate": 0.36]
         let restStep: [String: Any] = ["on": false, "note": 36, "accent": false, "slide": false]
         let synthPattern: [[String: Any]] = [noteStep] + Array(repeating: restStep, count: 15)
         let blankSynthPattern: [[String: Any]] = Array(repeating: restStep, count: 16)
@@ -70,6 +70,8 @@ import RedbirdCore
         let drumPattern: [[Int]] = [drumRow0] + Array(repeating: emptyDrumRow, count: 10)
         let emptyDrumPattern: [[Int]] = Array(repeating: emptyDrumRow, count: 11)
         let drumPatterns: [[[Int]]] = [drumPattern] + Array(repeating: emptyDrumPattern, count: 7)
+        var patterns909 = drumPatterns
+        patterns909[0][0][0] = 4
         let voices: [[String: Any]] = Array(repeating: ["level": 0.8, "tune": 0, "decay": 0.5], count: 11)
 
         let webSession: [String: Any] = [
@@ -88,11 +90,12 @@ import RedbirdCore
                 ["type": "808", "pattern": 0, "level": 0.85, "pan": 0.0, "mute": false, "solo": false,
                  "voices": voices, "patterns": drumPatterns],
                 ["type": "909", "pattern": 0, "level": 0.8, "pan": 0.0, "mute": true, "solo": false,
-                 "voices": voices, "patterns": drumPatterns]
+                 "voices": voices, "patterns": patterns909]
             ],
+            "nativeSettings": ["12288": 1, "20493": 0.25],
             "fx": [
                 "volume": 0.78, "distOn": true, "drive": 0.35,
-                "pcfOn": true, "pcfCutoff": 0.6, "pcfRes": 0.4, "pcfDepth": 0.5, "pcfType": "bandpass", "pcfPattern": 2,
+                "pcfOn": true, "pcfCutoff": 0.6, "pcfRes": 0.4, "pcfDepth": 0.5, "pcfType": "bandpass", "pcfPattern": 37,
                 "delayOn": true, "delayTime": 3, "feedback": 0.4, "delayMix": 0.25,
                 "compOn": true, "threshold": -16, "ratio": 4.0
             ],
@@ -128,7 +131,12 @@ import RedbirdCore
         XCTAssertTrue(engine.synth1State.patterns[0].steps[0].isAccent)
         XCTAssertTrue(engine.synth1State.patterns[0].steps[0].isSlide)
         XCTAssertEqual(engine.synth1State.patterns[0].steps[0].octave, 1)
+        XCTAssertEqual(decoded.patterns303One[0].steps[0].gateFraction, 0.36, accuracy: 0.0001)
         XCTAssertTrue(decoded.patterns808[0].steps[1][0])
         XCTAssertTrue(decoded.patterns808[0].steps[0][0]) // accent row
+        XCTAssertEqual(decoded.patterns909[0].steps[1][0], 4)
+        XCTAssertEqual(decoded.parameters.first { $0.address == 0x3000 }?.value, 1)
+        XCTAssertEqual(decoded.parameters.first { $0.address == 0x500d }?.value, 0.25)
+        XCTAssertEqual(decoded.parameters.first { $0.address == 0x5003 }?.value, 37)
     }
 }

@@ -82,9 +82,9 @@ final class AlternativeRackAdapter {
             let value=rt_hit(pattern,UInt32(inst),index)
             guard value>0 else { continue }
             if oh>0 && ch>0 && inst==(unit==2 ? 11 : 8) { continue }
-            let velocity:Float = (value==2 ? 1 : value==3 ? 0.7 : 0.65)*accent
+            let velocity:Float = (value==2 || value==4 ? 1 : value==3 ? 0.7 : 0.65)*accent
             engine.apply(DSPEvent(kind:.drum,unit:unit,value:velocity,note:UInt8(inst),flags:1))
-            if unit==3 && value==3 {
+            if unit==3 && value>=3 {
                 for i in 0..<12 where flam[i].remaining==0 {
                     flam[i]=PendingFlam(remaining:Int(sampleRate*(0.01+Double(engine.currentValue(.d9FlamTime))*0.05)),instrument:UInt8(inst),velocity:accent)
                     break

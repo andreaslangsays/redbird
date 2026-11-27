@@ -36,7 +36,7 @@ public enum TR909Instrument: Int, CaseIterable, Identifiable {
     }
 }
 
-/// Up to 64-step matrix pattern for TR-909 (supports 0=off, 1=soft, 2=accent, 3=flam)
+/// Up to 64-step matrix pattern for TR-909 (supports 0=off, 1=soft, 2=accent, 3=low flam, 4=high flam)
 public struct TR909Pattern: Codable, Equatable {
     public static let stepCapacity = 64
     public var steps: [[UInt8]] // 12 instruments x 64 retained steps
@@ -70,7 +70,7 @@ public struct TR909Pattern: Codable, Equatable {
         guard instrument >= 0 && instrument < 12, step >= 0 && step < Self.stepCapacity else { return }
         let current = steps[instrument][step]
         if flamMode {
-            steps[instrument][step] = (current == 3) ? 0 : 3
+            steps[instrument][step] = (current >= 3) ? 0 : 3
         } else {
             switch current {
             case 0: steps[instrument][step] = 1

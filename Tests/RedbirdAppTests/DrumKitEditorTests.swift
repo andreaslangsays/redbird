@@ -23,6 +23,27 @@ import XCTest
             XCTAssertEqual(result.floatChannelData![0][index], source.floatChannelData![0][index] * gain, accuracy: 0.00001)
         }
     }
+    func testLegacy808KitKeepsTheEditedInstrumentWhenSlotNumbersChange() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        let package = root.appendingPathComponent("Old.redbirdkit")
+        var kit = DrumKitManifest.original(.tr808)
+        kit.resourceSampleIDs = nil
+        let audio = try Data(contentsOf: XCTUnwrap(DrumSampleManager.bundledURLs()[1022]))
+        let asset = SampleAssetManifest.make(id: "open-hat", path: "Samples/open.aiff", data: audio)
+        kit.assets = [asset]
+        kit.slots[1014 - 1000] = .init(sampleID: 1014, assetID: asset.id)
+        try PresetPackage.write(.kit(kit), assets: [asset.id: audio], to: package)
+
+        let (migrated, edits) = try UserDrumKits.read(from: package)
+        XCTAssertNil(edits[1014])
+        XCTAssertEqual(edits[1022]?.lastPathComponent, "open.aiff")
+        XCTAssertEqual(migrated.slots.first { $0.sampleID == 1022 }?.assetID, asset.id)
+        XCTAssertEqual(migrated.resourceSampleIDs, true)
+        try migrated.validate()
+    }
+
     func testSongRestoresImported808And909KitsByPortableID() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)

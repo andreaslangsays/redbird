@@ -375,7 +375,7 @@ public struct TR909UnitView: View {
             case 2:
                 // Accented hit: amber-tinted cream with warm gold border
                 return (Gradient(colors: [Color(red: 1.0, green: 0.96, blue: 0.78), Color(red: 0.96, green: 0.86, blue: 0.60)]), Color(red: 0.95, green: 0.70, blue: 0.10))
-            case 3:
+            case 3, 4:
                 // Flam hit: warm orange-tinted cream
                 return (Gradient(colors: [Color(red: 1.0, green: 0.90, blue: 0.74), Color(red: 0.95, green: 0.76, blue: 0.52)]), Color.orange)
             default:
@@ -388,7 +388,7 @@ public struct TR909UnitView: View {
             // Dual LEDs: Runner on top, Hit status below
             HStack(spacing: 2) {
                 PlaybackLED(playback:playback,step:index,color:.red,diameter:3.5)
-                RetroLED(isOn: hitType > 0, color: (hitType == 3) ? .orange : (hitType == 2 ? .yellow : .red), diameter: 3.5)
+                RetroLED(isOn: hitType > 0, color: (hitType >= 3) ? .orange : (hitType == 2 ? .yellow : .red), diameter: 3.5)
             }
             
             Button {

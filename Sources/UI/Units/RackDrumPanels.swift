@@ -152,7 +152,7 @@ import RedbirdCore
                 VStack(spacing: 2) {
                     PlaybackLED(playback: playback, step: index, color: .yellow, diameter: 3)
                     Button { stepAction(index) } label: {
-                        Text(stepValues[index] == 3 ? "F" : "\(index + 1)").font(.system(size: 7, weight: .medium))
+                        Text(stepValues[index] >= 3 ? "F" : "\(index + 1)").font(.system(size: 7, weight: .medium))
                             .foregroundStyle(Color.black.opacity(0.8)).frame(maxWidth: .infinity).frame(height: 22)
                             .background(RoundedRectangle(cornerRadius: 2).fill(stepColor(index)))
                             .overlay(RoundedRectangle(cornerRadius: 2).strokeBorder(stepValues[index] > 0 ? RackDesign.orange : Color.black, lineWidth: 1))
@@ -160,7 +160,7 @@ import RedbirdCore
                     .buttonStyle(.plain)
                     .disabled(index >= length)
                     .accessibilityLabel("\(title) \(channelTitle(selected)) Step \(index + 1)")
-                    .accessibilityValue(stepValues[index] == 0 ? "aus" : stepValues[index] == 3 ? "Flam" : stepValues[index] == 2 ? "Accent" : "an")
+                    .accessibilityValue(stepValues[index] == 0 ? "aus" : stepValues[index] == 4 ? "Flam mit Accent" : stepValues[index] == 3 ? "Flam" : stepValues[index] == 2 ? "Accent" : "an")
                 }
             }
         }
@@ -187,7 +187,7 @@ import RedbirdCore
             switch stepValues[index] {
             case 1: return RackDesign.orange
             case 2: return Color(red: 1, green: 0.85, blue: 0.2)
-            case 3: return Color(red: 0.75, green: 0.55, blue: 0.95)
+            case 3, 4: return Color(red: 0.75, green: 0.55, blue: 0.95)
             default: return Color(red: 0.72, green: 0.71, blue: 0.65)
             }
         }

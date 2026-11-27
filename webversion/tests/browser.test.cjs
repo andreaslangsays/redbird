@@ -277,3 +277,51 @@ test('4-track visual timeline supports adding, repeating, moving and deleting bl
  assert.equal(s.arrangement.tracks[1].length,t1CountBefore-1);
  assert.deepEqual(p.errors,[]);await p.close();
 });
+
+test('engine selectors are independent and persist across reloads and live switching',async()=>{
+ const p=await page();
+ const first=p.locator('[data-engine-track="0"]'),second=p.locator('[data-engine-track="1"]');
+ assert.equal(await first.count(),1);
+ assert.equal(await first.locator('option').count(),6);
+ await first.selectOption('4');await second.selectOption('5');
+ let s=await saveState(p);
+ assert.deepEqual(s.tracks.slice(0,2).map(t=>t.synthPatch.kind),[4,5]);
+ await p.reload();
+ assert.equal(await first.inputValue(),'4');assert.equal(await second.inputValue(),'5');
+ await p.locator('#synth-0 [data-action="solo"]').click();
+ await p.click('#play');
+ await first.selectOption('3');
+ await p.waitForTimeout(450);
+ assert.equal(await p.locator('#transport-status').innerText(),'RUNNING');
+ assert.ok(await rms(p)>.0001);
+ await p.click('#stop');
+ assert.deepEqual(p.errors,[]);
+ await p.close();
+});
+
+test('all six engines render finite, audible and distinct offline signals',async()=>{
+ const p=await page();
+ const results=await p.evaluate(async()=>{
+  const fingerprints=[];
+  for(let kind=0;kind<6;kind++){
+   const s=RedbirdModel.createSession();
+   s.tracks[0].synthPatch={kind,attack:.01,release:.2,sustain:.75,shape:.5,spread:.35,motion:.3};
+   s.fx.delayOn=false;s.fx.compOn=false;
+   const c=new OfflineAudioContext(2,22050,44100),a=new RedbirdAudio(()=>s,()=>{});
+   a.ctx=c;a.build();
+   a.bass(0,{on:true,note:48,slide:true,accent:true},.03,.12);
+   a.bass(0,{on:true,note:55,slide:false,accent:false},.15,.12);
+   const out=await c.startRendering(), samples=out.getChannelData(0);
+   fingerprints.push({
+    finite:samples.every(Number.isFinite),
+    rms:Math.sqrt(samples.reduce((sum,x)=>sum+x*x,0)/samples.length),
+    shape:[...samples.slice(6000,6256)].map(x=>x.toFixed(5)).join(',')
+   });
+  }
+  return fingerprints;
+ });
+ for(const result of results)assert.ok(result.finite&&result.rms>.0001&&result.rms<.5);
+ assert.equal(new Set(results.map(result=>result.shape)).size,6);
+ assert.deepEqual(p.errors,[]);
+ await p.close();
+});

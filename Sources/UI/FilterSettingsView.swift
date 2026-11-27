@@ -45,7 +45,7 @@ import RedbirdCore
                 }
                 Divider()
                 Text("Filtercharakter pro Synth-Engine").font(.headline)
-                Text("Gilt für beide Synth-Spuren, auch bei einem Engine-Wechsel im Pattern. 12 dB klingt offener, 24 dB filtert stärker. Die Resonanzintensität verändert die Wirkung des RESO-Reglers.")
+                Text("Gilt für beide Synth-Spuren, auch bei einem Engine-Wechsel im Pattern. OpenRB verwendet einen festen Zweipol-Tiefpass. Bei den anderen Engines ist die Flankensteilheit wählbar. Die Resonanzintensität verändert die Wirkung des RESO-Reglers.")
                     .font(.callout).foregroundStyle(.secondary)
                 HStack {
                     Text("Engine").frame(width: 120, alignment: .leading)
@@ -55,10 +55,14 @@ import RedbirdCore
                 ForEach(Array(SynthEngineKind.allCases.enumerated()), id: \.offset) { i, kind in
                     HStack(spacing: 12) {
                         Text(kind.title).frame(width: 120, alignment: .leading)
-                        Picker("\(kind.title) Flankensteilheit", selection: slopeBinding(i)) {
-                            Text("12 dB/Okt.").tag(12)
-                            Text("24 dB/Okt.").tag(24)
-                        }.pickerStyle(.segmented).labelsHidden().frame(width: 170)
+                        if kind == .tb303 {
+                            Text("12 dB/Okt.").foregroundStyle(.secondary).frame(width: 170)
+                        } else {
+                            Picker("\(kind.title) Flankensteilheit", selection: slopeBinding(i)) {
+                                Text("12 dB/Okt.").tag(12)
+                                Text("24 dB/Okt.").tag(24)
+                            }.pickerStyle(.segmented).labelsHidden().frame(width: 170)
+                        }
                         Slider(value: resonanceBinding(i), in: 0...1.5, step: 0.01)
                             .accessibilityLabel("\(kind.title) Resonanzintensität")
                         Text(percent(resonanceBinding(i).wrappedValue)).monospacedDigit().frame(width: 55, alignment: .trailing)
@@ -70,7 +74,7 @@ import RedbirdCore
                     let defaults = SettingsProfile()
                     peakBinding.wrappedValue = defaults.peakProtection
                     for i in 0..<6 {
-                        slopeBinding(i).wrappedValue = defaults.synthFilterSlopes[i]
+                        if i != SynthEngineKind.tb303.rawValue { slopeBinding(i).wrappedValue = defaults.synthFilterSlopes[i] }
                         resonanceBinding(i).wrappedValue = defaults.synthResonanceScales[i]
                     }
                 }

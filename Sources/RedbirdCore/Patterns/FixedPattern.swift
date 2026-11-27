@@ -23,6 +23,6 @@ public struct FixedPattern {
     }
     public mutating func setHit(instrument: Int, step: Int, value: UInt8) {
         guard (0..<12).contains(instrument), (0..<64).contains(step) else { return }
-        rt_set_hit(&storage, UInt32(instrument), UInt32(step), min(3, value))
+        rt_set_hit(&storage, UInt32(instrument), UInt32(step), min(4, value))
     }
 }

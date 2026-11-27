@@ -178,7 +178,8 @@ uint64_t rt_publish_snapshot(RTMailbox *m,const RTRackSnapshot *rack) {
         for (size_t s=0;s<64;s++) {
             const RTStep *step=&rack->patterns[p].steps[s];
             if (step->note<0 || step->note>127 || step->flags>7 || step->reserved>127) return 0;
-            for (size_t i=0;i<12;i++) if(step->hits[i]>3) return 0;
+            /* High flam is a 909 instrument hit, not a global accent value. */
+            for (size_t i=0;i<12;i++) if(step->hits[i]>(p>=96 && i>0 ? 4 : 3)) return 0;
         }
     }
     for (uint32_t p=0;p<64;p++) if (!rt_valid_synth_pattern(&rack->synthPatterns[p],&rack->patterns[p])) return 0;

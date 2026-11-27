@@ -49,7 +49,7 @@ final class SynthEngineTests: XCTestCase {
         XCTAssertLessThan(l.map(abs).max()!,0.000001)
     }
 
-    func testEngineCharacterChangesRenderInEveryMode() throws {
+    func testEngineCharacterChangesOnlyModernEngines() throws {
         for mode in 0...5 {
             func render(address: UInt32? = nil, value: Float = 0) throws -> [Float] {
                 let engine = try XCTUnwrap(redbird_engine_create(48_000, 1024))
@@ -70,8 +70,12 @@ final class SynthEngineTests: XCTestCase {
             for (address, value) in controls {
                 let edited = try render(address: address, value: value)
                 XCTAssertTrue(edited.allSatisfy(\.isFinite))
-                XCTAssertTrue(zip(edited, baseline).contains { abs($0 - $1) > 0.000001 },
-                              "Engine \(mode), parameter \(address)")
+                if mode == 0 {
+                    XCTAssertEqual(edited, baseline, "OpenRB has a fixed oscillator and signal path")
+                } else {
+                    XCTAssertTrue(zip(edited, baseline).contains { abs($0 - $1) > 0.000001 },
+                                  "Engine \(mode), parameter \(address)")
+                }
                 if address == 0x7060 { XCTAssertEqual(edited, try render(address: address, value: value)) }
             }
         }
