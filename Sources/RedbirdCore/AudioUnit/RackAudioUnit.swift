@@ -182,6 +182,9 @@ import RealtimeSupport
             var pcf = current.pcfConfiguration ?? PCFConfiguration()
             for id in ParameterID.customPCFIDs { pcf.setParameter(id, value: parameterValue(id)) }
             if pcf != PCFConfiguration() || current.pcfConfiguration != nil { current.pcfConfiguration = pcf; current.version = max(4, current.version) }
+            var linn = current.linnDrumPatch ?? LinnDrumPatch()
+            for id in ParameterID.linnDrumIDs { linn.setParameter(id, value: parameterValue(id)) }
+            current.linnDrumPatch = linn == LinnDrumPatch() ? nil : linn
             current.mixerConfiguration = capturedMixerConfiguration()
             if current.mixerConfiguration != nil { current.version = max(5, current.version) }
             if current.arrangement != nil { current.version = max(6, current.version) }
@@ -245,8 +248,12 @@ import RealtimeSupport
         if result.automation != nil { result.version = max(7, result.version) }
         return result
     }
-    public func replaceSamples(_ samples: PreparedSampleLibrary) throws {
+    public func replaceSamples(_ samples: PreparedSampleLibrary, unit: Int? = nil) throws {
         hostLock.lock(); defer { hostLock.unlock() }
+        if renderResourcesAllocated && preparedSamples != nil && kernel.hotSwapSamples(samples, unit: unit) {
+            preparedSamples = samples
+            return
+        }
         let mixer = capturedMixerConfiguration()
         renderer.close()
         try automationSession.replaceRuntime(automationRuntime)
@@ -305,9 +312,15 @@ import RealtimeSupport
         renderer.publishMixer(configuration)
         song.mixerConfiguration = configuration
         if configuration != nil { song.version = max(5, song.version) }
+        let linnPatch = document.linnDrumPatch ?? LinnDrumPatch()
+        LinnDrumCatalog.preburnPatch(linnPatch)
         for id in ParameterID.allCases where id != .mixerEnabled && id.mixerLocation == nil {
             let stored = document.parameters.first { UInt64($0.address) == id.audioUnitAddress }?.value
-            let v = values?[String(id.audioUnitAddress)] ?? (ParameterID.customPCFIDs.contains(id) ? (document.pcfConfiguration ?? PCFConfiguration()).parameterValue(id) : stored) ?? id.auDefault
+            let v = values?[String(id.audioUnitAddress)]
+                ?? (ParameterID.customPCFIDs.contains(id) ? (document.pcfConfiguration ?? PCFConfiguration()).parameterValue(id) : nil)
+                ?? linnPatch.parameterValue(id)
+                ?? stored
+                ?? id.auDefault
             guard let value = id.auValidated(v) else { continue }
             parameterTree?.parameter(withAddress: id.audioUnitAddress)?.value = value
             renderer.storeParameter(id, value: value, dirty: true)

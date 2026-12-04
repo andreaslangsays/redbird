@@ -24,6 +24,8 @@ public struct RackSongDocument: Codable, Equatable {
     public var mixerConfiguration: MixerConfiguration?
     public var pcfConfiguration: PCFConfiguration?
     public var synthPatches: [SynthPatch]?
+    /// Optional Drum 2 LinnDrum / LM-1 / Linn 9000 configuration; absent means original TR-909.
+    public var linnDrumPatch: LinnDrumPatch?
     /// Song-only timeline; absent from older documents and rack presets.
     public var arrangement: SongArrangement?
     /// Song-only control automation; absent from documents before version 7.
@@ -47,6 +49,7 @@ public struct RackSongDocument: Codable, Equatable {
             guard version >= 4, pcfConfiguration.isValid else { throw RackDocumentError.invalid("Ungültige Custom-PCF oder Dokumentversion.") }
         }
         if let patches = synthPatches { guard patches.count == 2 else { throw RackDocumentError.invalid("Ungültige Synth-Auswahl.") }; for patch in patches { try patch.validate() } }
+        if let linnDrumPatch { try linnDrumPatch.validate() }
         if let kits = drumKitIDs {
             guard kits.count == 2, kits.compactMap({ $0 }).allSatisfy({ BuiltinModCatalog.preset(id: $0) != nil || UserDrumKits.uuid(for: $0) != nil }) else { throw RackDocumentError.invalid("Unbekanntes internes Klangset.") }
         }

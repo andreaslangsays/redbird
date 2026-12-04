@@ -163,6 +163,10 @@ import RedbirdCore
     func newSong() {
         stopPlayback()
         rewind()
+        try? automationState.session.load(nil)
+        automationState.synchronize()
+        songState.load(SongArrangement())
+        soloState.reset()
         documentURL = nil
         documentTitle = "Unbenannt"
         synth1State.patterns = (0..<32).map { _ in TB303Pattern() }

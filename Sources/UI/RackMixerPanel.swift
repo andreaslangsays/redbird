@@ -30,15 +30,23 @@ import RedbirdCore
                     .buttonStyle(RackButtonStyle(compact: true, height: 22))
             }.padding(.horizontal, 24).frame(height: Self.collapsedHeight)
             if expanded {
+                let globalPower = mixerFlags(engine.fxState.$delayOn, engine.fxState.$distOn,
+                                             engine.fxState.$pcfOn, engine.fxState.$compOn)
+                let initialGlobal = MixerFlags(mix: engine.fxState.delayOn, dist: engine.fxState.distOn,
+                                               pcf: engine.fxState.pcfOn, comp: engine.fxState.compOn)
                 HStack(alignment: .top, spacing: 10) {
                     MixerChannel(state: engine.synth1State, engine: engine, unit: 0,
-                                 flags: mixerFlags(engine.synth1State))
+                                 flags: mixerFlags(engine.synth1State),
+                                 globalFlags: globalPower, initialGlobal: initialGlobal)
                     MixerChannel(state: engine.synth2State, engine: engine, unit: 1,
-                                 flags: mixerFlags(engine.synth2State))
+                                 flags: mixerFlags(engine.synth2State),
+                                 globalFlags: globalPower, initialGlobal: initialGlobal)
                     MixerChannel(state: engine.tr808State, engine: engine, unit: 2,
-                                 flags: mixerFlags(engine.tr808State))
+                                 flags: mixerFlags(engine.tr808State),
+                                 globalFlags: globalPower, initialGlobal: initialGlobal)
                     MixerChannel(state: engine.tr909State, engine: engine, unit: 3,
-                                 flags: mixerFlags(engine.tr909State))
+                                 flags: mixerFlags(engine.tr909State),
+                                 globalFlags: globalPower, initialGlobal: initialGlobal)
                     MixerMaster(state: engine.fxState, meter: engine.vuMeter)
                         .frame(width: 190)
                 }.padding(.horizontal, 24).padding(.bottom, 10)
@@ -102,6 +110,8 @@ private func mixerFlags(_ state: TR909State) -> AnyPublisher<MixerFlags, Never> 
     let engine: AudioEngine
     let unit: Int
     let flags: AnyPublisher<MixerFlags, Never>
+    let globalFlags: AnyPublisher<MixerFlags, Never>
+    let initialGlobal: MixerFlags
 
     private var title: String { ["Synth 1", "Synth 2", "Drum 1", "Drum 2"][unit] }
     private var ids: [ParameterID] {
@@ -131,14 +141,21 @@ private func mixerFlags(_ state: TR909State) -> AnyPublisher<MixerFlags, Never> 
             }
             Rectangle().fill(Color.white.opacity(0.1)).frame(height: 1)
             HStack(alignment: .top, spacing: 8) {
-                MixerAmountControl(title: "DELAY", value: state.controlBinding(\.delaySend),
-                                   publisher: state.rackDelayPublisher, parameter: ids[2],
-                                   accessibilityTitle: "\(title) Delay-Send", defaultValue: 0)
-                MixerEffectControl(engine: engine, unit: unit, effect: .pcf, channel: title)
-                MixerEffectControl(engine: engine, unit: unit, effect: .distortion, channel: title)
-                MixerEffectControl(engine: engine, unit: unit, effect: .compressor, channel: title)
+                MixerDelayControl(value: state.controlBinding(\.delaySend),
+                                  publisher: state.rackDelayPublisher, parameter: ids[2],
+                                  channel: title, globalFlags: globalFlags, initialGlobal: initialGlobal.mix)
+                MixerEffectControl(engine: engine, unit: unit, effect: .pcf, channel: title,
+                                   channelFlags: flags, globalFlags: globalFlags,
+                                   initialChannel: state.pcfOn, initialGlobal: initialGlobal.pcf)
+                MixerEffectControl(engine: engine, unit: unit, effect: .distortion, channel: title,
+                                   channelFlags: flags, globalFlags: globalFlags,
+                                   initialChannel: state.distOn, initialGlobal: initialGlobal.dist)
+                MixerEffectControl(engine: engine, unit: unit, effect: .compressor, channel: title,
+                                   channelFlags: flags, globalFlags: globalFlags,
+                                   initialChannel: state.compOn, initialGlobal: initialGlobal.comp)
             }
-            MixerBypassButtons(state: state, title: title, publisher: flags)
+            MixerBypassButtons(state: state, title: title, publisher: flags,
+                               globalFlags: globalFlags, initialGlobal: initialGlobal)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
@@ -164,14 +181,41 @@ private func mixerFlags(_ state: TR909State) -> AnyPublisher<MixerFlags, Never> 
     let parameter: ParameterID
     let accessibilityTitle: String
     var defaultValue: Float = 1
+    var isActive: Bool = true
 
     var body: some View {
         VStack(spacing: 3) {
-            RackKnob(title, value: value, publisher: publisher, diameter: 32, dark: true,
+            RackKnob(title, value: value, publisher: publisher, diameter: 32,
+                     tint: isActive ? RackDesign.cyan : Color(white: 0.45), dark: true,
                      defaultValue: defaultValue, accessibilityTitle: accessibilityTitle)
                 .midiLearnParameter(parameter)
-            MixerPercentReadout(initial: value.wrappedValue, publisher: publisher)
-        }.frame(maxWidth: .infinity)
+            MixerPercentReadout(initial: value.wrappedValue, publisher: publisher, isActive: isActive)
+        }
+        .opacity(isActive ? 1.0 : 0.45)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+@MainActor private struct MixerDelayControl: View {
+    let value: Binding<Float>
+    let publisher: AnyPublisher<Float, Never>
+    let parameter: ParameterID
+    let channel: String
+    let globalFlags: AnyPublisher<MixerFlags, Never>
+    @State private var globalOn: Bool
+
+    init(value: Binding<Float>, publisher: AnyPublisher<Float, Never>, parameter: ParameterID,
+         channel: String, globalFlags: AnyPublisher<MixerFlags, Never>, initialGlobal: Bool) {
+        self.value = value; self.publisher = publisher; self.parameter = parameter
+        self.channel = channel; self.globalFlags = globalFlags
+        _globalOn = State(initialValue: initialGlobal)
+    }
+
+    var body: some View {
+        MixerAmountControl(title: "DELAY", value: value, publisher: publisher, parameter: parameter,
+                           accessibilityTitle: "\(channel) Delay-Send", defaultValue: 0, isActive: globalOn)
+            .help(globalOn ? "\(channel) Delay-Send" : "\(channel) Delay-Send (Global DELAY ist AUS)")
+            .onReceive(globalFlags.map(\.mix).removeDuplicates()) { if globalOn != $0 { globalOn = $0 } }
     }
 }
 
@@ -180,6 +224,26 @@ private func mixerFlags(_ state: TR909State) -> AnyPublisher<MixerFlags, Never> 
     let unit: Int
     let effect: MixerEffect
     let channel: String
+    let channelFlags: AnyPublisher<MixerFlags, Never>
+    let globalFlags: AnyPublisher<MixerFlags, Never>
+    @State private var channelOn: Bool
+    @State private var globalOn: Bool
+
+    init(engine: AudioEngine, unit: Int, effect: MixerEffect, channel: String,
+         channelFlags: AnyPublisher<MixerFlags, Never>, globalFlags: AnyPublisher<MixerFlags, Never>,
+         initialChannel: Bool, initialGlobal: Bool) {
+        self.engine = engine; self.unit = unit; self.effect = effect; self.channel = channel
+        self.channelFlags = channelFlags; self.globalFlags = globalFlags
+        _channelOn = State(initialValue: initialChannel)
+        _globalOn = State(initialValue: initialGlobal)
+    }
+
+    private var isActive: Bool { channelOn && globalOn }
+    private var helpText: String {
+        if !channelOn { return "\(channel) \(effect.title)-Mix (im Kanal ausgeschaltet · unten unter KANAL-EFFEKTE aktivieren)" }
+        if !globalOn { return "\(channel) \(effect.title)-Mix (im Kanal aktiv, aber Global \(effect.title) ist AUS)" }
+        return "\(channel) \(effect.title)-Mix (aktiv im Signalweg)"
+    }
 
     var body: some View {
         MixerAmountControl(title: effect.title,
@@ -187,19 +251,37 @@ private func mixerFlags(_ state: TR909State) -> AnyPublisher<MixerFlags, Never> 
                                           set: { engine.setMixerMix(unit: unit, effect: effect, value: $0) }),
                            publisher: engine.mixerMixPublisher(unit: unit, effect: effect),
                            parameter: ParameterID.mixerMixID(unit: unit, effect: effect),
-                           accessibilityTitle: "\(channel) \(effect.title)-Mix")
+                           accessibilityTitle: "\(channel) \(effect.title)-Mix",
+                           isActive: isActive)
+            .help(helpText)
+            .onReceive(channelFlags.map { Self.flag($0, for: effect) }.removeDuplicates()) {
+                if channelOn != $0 { channelOn = $0 }
+            }
+            .onReceive(globalFlags.map { Self.flag($0, for: effect) }.removeDuplicates()) {
+                if globalOn != $0 { globalOn = $0 }
+            }
+    }
+
+    private static func flag(_ flags: MixerFlags, for effect: MixerEffect) -> Bool {
+        switch effect {
+        case .distortion: return flags.dist
+        case .pcf: return flags.pcf
+        case .compressor: return flags.comp
+        }
     }
 }
 
 @MainActor private struct MixerPercentReadout: View {
     @StateObject private var observer: ParameterValueObserver
-    init(initial: Float, publisher: AnyPublisher<Float, Never>) {
+    let isActive: Bool
+    init(initial: Float, publisher: AnyPublisher<Float, Never>, isActive: Bool = true) {
+        self.isActive = isActive
         _observer = StateObject(wrappedValue: ParameterValueObserver(initial: initial, publisher: publisher))
     }
     var body: some View {
         Text("\(Int((observer.value * 100).rounded())) %")
             .font(.system(size: 10, design: .monospaced))
-            .foregroundStyle(RackDesign.amber).monospacedDigit()
+            .foregroundStyle(isActive ? RackDesign.amber : Color.gray).monospacedDigit()
             .accessibilityHidden(true)
     }
 }
@@ -241,36 +323,57 @@ private func mixerFlags(_ state: TR909State) -> AnyPublisher<MixerFlags, Never> 
     let state: State
     let title: String
     let publisher: AnyPublisher<MixerFlags, Never>
+    let globalFlags: AnyPublisher<MixerFlags, Never>
     @State private var flags: MixerFlags
+    @State private var global: MixerFlags
 
-    init(state: State, title: String, publisher: AnyPublisher<MixerFlags, Never>) {
-        self.state = state; self.title = title; self.publisher = publisher
+    init(state: State, title: String, publisher: AnyPublisher<MixerFlags, Never>,
+         globalFlags: AnyPublisher<MixerFlags, Never>, initialGlobal: MixerFlags) {
+        self.state = state; self.title = title; self.publisher = publisher; self.globalFlags = globalFlags
         _flags = SwiftUI.State(initialValue: MixerFlags(mix: state.isMixOn, dist: state.distOn,
                                                 pcf: state.pcfOn, comp: state.compOn))
+        _global = SwiftUI.State(initialValue: initialGlobal)
     }
     var body: some View {
         VStack(spacing: 5) {
-            Text("KANAL-BYPASS").font(.system(size: 8, weight: .medium, design: .monospaced))
+            Text("KANAL-EFFEKTE").font(.system(size: 8, weight: .medium, design: .monospaced))
                 .foregroundStyle(Color.gray)
             HStack(spacing: 5) {
-                bypass("DIST", enabled: flags.dist) { state.distOn.toggle() }
-                bypass("PCF", enabled: flags.pcf) { state.pcfOn.toggle() }
-                bypass("COMP", enabled: flags.comp) { state.compOn.toggle() }
+                effectButton("DIST", enabled: flags.dist, globalOn: global.dist) { state.distOn.toggle() }
+                effectButton("PCF", enabled: flags.pcf, globalOn: global.pcf) { state.pcfOn.toggle() }
+                effectButton("COMP", enabled: flags.comp, globalOn: global.comp) { state.compOn.toggle() }
             }
-        }.onReceive(publisher) { if flags != $0 { flags = $0 } }
+        }
+        .onReceive(publisher) { if flags != $0 { flags = $0 } }
+        .onReceive(globalFlags) { if global != $0 { global = $0 } }
     }
-    private func bypass(_ effect: String, enabled: Bool, action: @escaping () -> Void) -> some View {
-        Button(effect, action: action)
-            .buttonStyle(RackButtonStyle(selected: enabled, compact: true, height: 23))
+    private func effectButton(_ effect: String, enabled: Bool, globalOn: Bool, action: @escaping () -> Void) -> some View {
+        let effective = enabled && globalOn
+        let helpText: String
+        if effective { helpText = "\(effect): aktiv im Signalweg · Mix-Wert bleibt erhalten" }
+        else if enabled { helpText = "\(effect): im Kanal aktiviert, aber Global \(effect) ist AUS" }
+        else { helpText = "\(effect): aus (Bypass) · Mix-Wert bleibt erhalten" }
+        return Button(effect, action: action)
+            .buttonStyle(RackButtonStyle(selected: enabled, tint: globalOn ? RackDesign.orange : Color(white: 0.48), compact: true, height: 23))
             .accessibilityLabel("\(title) \(effect) Kanal-Effekt")
-            .accessibilityValue(enabled ? "aktiv" : "Bypass")
-            .help("\(effect): \(enabled ? "aktiv" : "Bypass") · Mix-Wert bleibt erhalten")
+            .accessibilityValue(effective ? "aktiv" : (enabled ? "global aus" : "Bypass"))
+            .help(helpText)
     }
 }
 
 @MainActor private struct MixerMaster: View {
     let state: MasterFXState
     let meter: VUMeterState
+    @State private var masterCompOn: Bool
+    @State private var globalCompOn: Bool
+
+    init(state: MasterFXState, meter: VUMeterState) {
+        self.state = state
+        self.meter = meter
+        _masterCompOn = State(initialValue: state.masterCompOn)
+        _globalCompOn = State(initialValue: state.compOn)
+    }
+
     var body: some View {
         VStack(spacing: 8) {
             HStack {
@@ -278,10 +381,14 @@ private func mixerFlags(_ state: TR909State) -> AnyPublisher<MixerFlags, Never> 
                     .foregroundStyle(RackDesign.amber)
                 Spacer()
                 Button("COMP") { state.masterCompOn.toggle() }
-                    .buttonStyle(RackButtonStyle(selected: state.masterCompOn, compact: true, height: 20))
-                    .help("Kompressor auf Master-Summe schalten")
+                    .buttonStyle(RackButtonStyle(selected: masterCompOn,
+                                                tint: globalCompOn ? RackDesign.orange : Color(white: 0.48),
+                                                compact: true, height: 20))
+                    .help(masterCompOn && !globalCompOn
+                          ? "Master-Kompressor aktiviert, aber Global COMP ist AUS"
+                          : "Kompressor auf Master-Summe schalten")
                     .accessibilityLabel("Master Kompressor")
-                    .accessibilityValue(state.masterCompOn ? "an" : "aus")
+                    .accessibilityValue(masterCompOn ? (globalCompOn ? "an" : "global aus") : "aus")
             }.padding(.horizontal, 10)
             HStack(alignment: .top, spacing: 20) {
                 VStack(spacing: 4) {
@@ -300,6 +407,8 @@ private func mixerFlags(_ state: TR909State) -> AnyPublisher<MixerFlags, Never> 
         }.padding(.vertical, 8).frame(maxWidth: .infinity).frame(height: 290)
             .background(RackDesign.graphite).clipShape(RoundedRectangle(cornerRadius: 4))
             .overlay(RoundedRectangle(cornerRadius: 4).stroke(Color.white.opacity(0.1)))
+            .onReceive(state.$masterCompOn.removeDuplicates()) { if masterCompOn != $0 { masterCompOn = $0 } }
+            .onReceive(state.$compOn.removeDuplicates()) { if globalCompOn != $0 { globalCompOn = $0 } }
     }
 }
 
@@ -312,27 +421,30 @@ private func mixerFlags(_ state: TR909State) -> AnyPublisher<MixerFlags, Never> 
                                                 pcf: state.pcfOn, comp: state.compOn))
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             Text("GLOBAL POWER").font(.system(size: 9, weight: .bold, design: .monospaced))
-            status("DELAY", enabled: flags.mix)
-            status("PCF", enabled: flags.pcf)
-            status("DIST", enabled: flags.dist)
-            status("COMP", enabled: flags.comp)
+            status("DELAY", enabled: flags.mix) { state.delayOn.toggle() }
+            status("PCF", enabled: flags.pcf) { state.pcfOn.toggle() }
+            status("DIST", enabled: flags.dist) { state.distOn.toggle() }
+            status("COMP", enabled: flags.comp) { state.compOn.toggle() }
         }
         .onReceive(mixerFlags(state.$delayOn, state.$distOn, state.$pcfOn, state.$compOn)) {
             if flags != $0 { flags = $0 }
         }
     }
-    private func status(_ title: String, enabled: Bool) -> some View {
-        HStack(spacing: 6) {
-            Circle().fill(enabled ? RackDesign.amber : Color.gray.opacity(0.35)).frame(width: 5, height: 5)
-            Text(title).font(.system(size: 9, design: .monospaced))
-            Spacer(minLength: 10)
-            Text(enabled ? "AN" : "AUS").font(.system(size: 9, design: .monospaced))
-                .foregroundStyle(enabled ? RackDesign.amber : Color.gray)
-        }.frame(width: 120)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(title) global")
-            .accessibilityValue(enabled ? "an" : "aus")
+    private func status(_ title: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Circle().fill(enabled ? RackDesign.amber : Color.gray.opacity(0.35)).frame(width: 5, height: 5)
+                Text(title).font(.system(size: 9, design: .monospaced))
+                Spacer(minLength: 10)
+                Text(enabled ? "AN" : "AUS").font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(enabled ? RackDesign.amber : Color.gray)
+            }.frame(width: 120)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(title) global")
+        .accessibilityValue(enabled ? "an" : "aus")
+        .help("Global \(title) ein-/ausschalten")
     }
 }

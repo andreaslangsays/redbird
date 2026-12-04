@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Swift-5.9-orange?style=flat&logo=swift" alt="Swift 5.9">
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20%7C%20Intel-blue?style=flat" alt="Universal Binary">
   <img src="https://img.shields.io/badge/Plugin-AUv3-green?style=flat" alt="AUv3">
-  <img src="https://img.shields.io/badge/Version-1.5.0-crimson?style=flat" alt="v1.5.0">
+  <img src="https://img.shields.io/badge/Version-1.6.0-crimson?style=flat" alt="v1.6.0">
   <img src="https://img.shields.io/badge/License-GPLv3-blue?style=flat" alt="License">
 </p>
 
@@ -23,6 +23,16 @@
 **Redbird** is a high-performance virtual analog studio rack workstation inspired by legendary hardware synthesizers and drum machines. Designed from the ground up for macOS using modern Swift, SwiftUI, and lock-free C++ DSP, Redbird combines vintage analog warmth, tactile hardware ergonomics, and seamless DAW integration.
 
 ---
+
+## What's new in 1.6.0
+
+- **LinnDrum / LM-1 / Linn 9000 Engine on Drum 2**: Switch Drum 2 live between **TR-909**, **Linn 1980 (LM-1)**, **Linn 1982 (LinnDrum)**, and **Linn 1984 (Linn 9000)** with 2× oversampled 8-bit μ-law procedural EPROM synthesis, sample-clock tuning (`-12..+12 st`), Hi-Hat Decay VCA & choke, analog reconstruction filters, per-voice stereo panning, 20 classic/genre kits, a one-click Percussion set, and 378 swappable PROM chips via the **PROM** editor. All parameters persist in songs, presets, automation, and AUv3 state.
+- **Glitch-free live drum sample-set switching**: Changing built-in sound packs, factory samples, or custom `.redbirdkit` packages on Drum 1 (TR-808) and/or Drum 2 (TR-909) now hot-swaps drum instances lock-free in C++ (`active` + decaying `tail` slot) while playback continues without stopping transport, cutting decaying voices, or producing audio clicks — in both the standalone app and AUv3.
+- **Signal-flow & FX routing accuracy**:
+  - Updated the native **Stereo Compressor** to a logarithmic dB threshold curve (`-6 dB` to `-36 dB`), matching the reference engine so per-channel compression audibly engages across the full knob range on drums and synths.
+  - Bypassed channel-FX processors (Distortion, PCF, Compressor, and Master Compressor) now reset/drain cleanly when inactive so resonant PCF energy never accumulates while bypassed.
+  - Fixed the Mixer's **Master COMP** button observation, made **GLOBAL POWER** rows clickable directly in the Mixer, renamed the misleading **KANAL-BYPASS** header to **KANAL-EFFEKTE**, dimmed bypassed/globally-off FX knobs and channel buttons, and added live clickable **S1 / S2 / D1 / D2** routing pills plus signal-aware mini-meters in the Master Effects bar.
+  - **Neuer Song** and `.rbs` imports now cleanly reset Song Arrangement, Automation, Solo, and stale channel compressor states.
 
 ## Browser version
 
@@ -38,6 +48,7 @@ In standalone **Settings → Audio**, choose an output device or **Systemstandar
 
 - In the standalone app, choose **Ablage → Audio exportieren …** (⇧⌘E) for a 24-bit stereo WAV at 44.1 kHz. Song mode renders the arrangement once with an optional effect tail. Pattern mode renders the active patterns for the chosen number of bars. The export uses the current mixer, effects and solo selection.
 - Choose **Presets → Drumkit-Editor …** to build a TR-808 or TR-909 kit. Each sample slot accepts a mono or stereo file and has preview, level, high-pass and low-pass controls. Saving bakes the processing into mono samples and creates a portable `.redbirdkit` package. Songs refer to the kit installed in the local library. On another Mac, import the same package before opening the song.
+- **Drum 2 (TR-909)** also includes a switchable **LinnDrum** sound engine (**Linn 1980 (LM-1)**, **Linn 1982 (LinnDrum)**, and **Linn 1984 (Linn 9000)**) with 8-bit μ-law companded procedural EPROM synthesis, sample-clock tuning (`-12..+12 st`), Hi-Hat Decay VCA, analog reconstruction filters, per-voice stereo panning, a one-click Percussion set (Congas, Cowbell, Cabasa, Tambourine), 20 classic/genre kits, and 378 swappable PROM chips accessible via the **PROM** editor on Drum 2.
 - Open **Einstellungen → Synth-Engines** for the oscillator, modulation and signal path of all six engines. For the modern engines, phase shape, analog drift and VCF/VCA order apply to both synth tracks. Juno DCO and Wavetable also offer an LFO rate multiplier. These settings live in the app preferences, or in the plugin state for an Audio Unit.
 
 ## 🎛 The Rack Architecture
@@ -165,26 +176,29 @@ Standalone preferences are global; hosted controls belong to each AU instance.
   - **Octave Zoom**: Compact (8 pt · 5–6 octaves visible simultaneously), Normal (10 pt), and Large (12 pt).
   - **Free & Pattern Modes**: Polyphonic chord editing, slide ties, gate fraction trimming, and live MIDI recording.
 
-### 🥁 Drum Machines (DRUM 808 & DRUM 909)
+### 🥁 Drum Machines (DRUM 808 & DRUM 909 / LINNDRUM)
 - **OpenRB TR-808 and TR-909**:
   - The native macOS engine uses OpenRB’s Rust drum voices and the original sample slots for both machines.
   - Original tuning, decay, accent, hi-hat choke and 909 flam behavior, with the existing Audio Unit drum stems.
-- **27 Built-in Vintage Sound Packs**:
-  - Instant switching between iconic drum kits: TR-606, CR-78, LinnDrum, SP-1200, Oberheim DMX, and more.
+- **LinnDrum / LM-1 / Linn 9000 Engine (Drum 2)**:
+  - Switch Drum 2 seamlessly between **TR-909**, **Linn 1980 (LM-1)**, **Linn 1982 (LinnDrum)**, and **Linn 1984 (Linn 9000)**.
+  - 2× oversampled 8-bit μ-law procedural EPROM synthesis, sample-clock tuning (`-12..+12 st`), Hi-Hat Decay VCA & choke, analog reconstruction filters, per-voice stereo panning, 20 classic/genre kits, a one-click Percussion set, and 378 swappable PROM chips in the **PROM** editor.
+- **27 Built-in Vintage Sound Packs (Live Hot-Swap)**:
+  - Instant, click-free switching during active playback (standalone & AUv3) between factory samples, iconic kits (TR-606, CR-78, LinnDrum, SP-1200, Oberheim DMX, and more), and custom `.redbirdkit` packages without stopping transport or cutting decaying hits.
 - **Tactile Step Sequencer**:
   - **Drag-to-Paint**: Click and drag across step buttons to swiftly enable or disable sequences.
   - Velocity and Flam accent editing per step.
 
 ### ⚡️ Master Effects & Routing
 - **Pattern-Controlled Filter (PCF)**:
-  - Tempo-synced resonant lowpass and bandpass filter with rhythmic pattern modulation.
+  - Tempo-synced resonant lowpass and bandpass filter with Classic (55 patterns) and Custom (16/32/64-step) modes.
 - **Stereo Delay**:
   - Straight and triplet delay modes, feedback control, pan spread, and tempo sync.
 - **Analog Distortion & Compressor**:
   - Soft-clip to heavy overdrive with shape control.
-  - Punchy VCA compressor with variable ratio and threshold.
-- **Flexible Audio Routing**:
-  - Individual instruments can be routed independently through the Distortion, PCF, or Compressor.
+  - Punchy VCA compressor with logarithmic dB threshold (`-6 dB` to `-36 dB`) and variable ratio for both individual channels and Master.
+- **Transparent Signal-Flow Routing**:
+  - Independent per-channel wet mix & enable controls (**KANAL-EFFEKTE**) in the Mixer with clickable **GLOBAL POWER** switches, dimmed indicators for inactive/globally-off paths, clickable **S1 / S2 / D1 / D2** routing pills, and signal-aware effect mini-meters in the Master Effects bar.
 
 ### 💾 Session Management & Compatibility
 - **Reliable Auto-Save & State Restoration**:
@@ -292,8 +306,14 @@ Click empty space to insert a note using the last edited length, or drag to draw
 
 ## 📄 License
 
-The macOS build that combines Redbird and OpenRB-338 is licensed under
-[GNU GPL version 3](LICENSE). The original Redbird MIT notice is retained in
-[LICENSE-MIT](LICENSE-MIT). OpenRB-338 is copyright © 2026 the OpenRB-338 authors.
-See [the vendored source notes](Vendor/OpenRB/README.md) for the exact revision,
-local changes and build instructions.
+**Redbird** is licensed under the [GNU General Public License v3.0 (GPLv3)](LICENSE)
+(combining Redbird's original MIT-licensed codebase in [LICENSE-MIT](LICENSE-MIT),
+the GPLv3-licensed OpenRB-338 engine, and the AGPLv3-licensed LinnDrum procedural
+EPROM synthesis headers under GPLv3 Section 13 compatibility).
+
+- OpenRB-338 is copyright © 2026 the OpenRB-338 authors; see
+  [the vendored source notes](Vendor/OpenRB/README.md).
+- The LinnDrum synthesis and PROM library headers in
+  [Sources/RedbirdNativeEngine/src/LinnDrum](Sources/RedbirdNativeEngine/src/LinnDrum/README.md)
+  are adapted from the AGPLv3 open-source project KnightDrum (copyright © 2026
+  Knightsnare).

@@ -59,6 +59,17 @@ float redbird_engine_get_parameter(RedbirdNativeEngine* engine, uint32_t param_i
 /* Sample management for TR-808 & TR-909 (IDs 1000 to 1045) */
 void redbird_engine_load_sample(RedbirdNativeEngine* engine, int sample_id, const float* data, int num_samples, double source_sample_rate);
 
+/* Lock-free live sample-bank hot-swapping for TR-808 (unit 2) & TR-909 (unit 3).
+ * Build and populate RedbirdSampleBank completely off the audio thread, then
+ * hand ownership to redbird_engine_swap_drum_samples on the host thread while
+ * audio keeps playing. Passing unit=2 swaps 808, unit=3 swaps 909. */
+typedef struct RedbirdSampleBank RedbirdSampleBank;
+RedbirdSampleBank* redbird_sample_bank_create(void);
+void redbird_sample_bank_set(RedbirdSampleBank* bank, int sample_id, const float* data, int num_samples, double source_sample_rate);
+void redbird_sample_bank_destroy(RedbirdSampleBank* bank);
+bool redbird_engine_swap_drum_samples(RedbirdNativeEngine* engine, int unit, RedbirdSampleBank* bank);
+void redbird_engine_reclaim_drum_samples(RedbirdNativeEngine* engine);
+
 /* Instrument triggers */
 // Units 0/1, MIDI notes 0...127, finite velocity (0,1]. Modern modes only.
 // Tokens remain unique across both units for the engine lifetime, including reset.
@@ -107,6 +118,19 @@ uint8_t redbird_pcf_cell(int pattern, int step);
 
 /* Peak monitoring */
 void redbird_engine_get_peaks(RedbirdNativeEngine* engine, float* out_peak_l, float* out_peak_r);
+
+/* LinnDrum / LM-1 / Linn 9000 PROM & Kit catalog (Drum 2 extended engine, 0x7500..0x7539).
+ * All pointers returned by chip/kit info functions have static lifetime. */
+int redbird_linn_chip_count(void);
+bool redbird_linn_chip_info(int index, const char** id, const char** name, const char** line2, int* group, int* kitIndex, uint32_t* fitsMask);
+int redbird_linn_chip_index_by_id(const char* id);
+int redbird_linn_kit_count(void);
+bool redbird_linn_kit_info(int kitIndex, const char** id, const char** name, const char** tag, bool* isGenre);
+int redbird_linn_kit_chip_for_socket(int kitIndex, int socket);
+int redbird_linn_factory_chip_for_socket(int era, int socket);
+uint32_t redbird_linn_socket_accept_mask(int socket);
+void redbird_linn_preburn_chip(int era, int socket, int chipIndex);
+void redbird_linn_preburn_kit(int era, int kitIndex);
 
 #ifdef __cplusplus
 }

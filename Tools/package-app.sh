@@ -39,6 +39,7 @@ cp "$RB_ROOT/LICENSE" "$RB_APP/Contents/Resources/GPL-3.0.txt"
 cp "$RB_ROOT/LICENSE-MIT" "$RB_APP/Contents/Resources/LICENSE-MIT.txt"
 cp "$RB_ROOT/Vendor/OpenRB/LICENSE-libm.txt" "$RB_APP/Contents/Resources/LICENSE-libm.txt"
 cp "$RB_ROOT/Vendor/OpenRB/README.md" "$RB_APP/Contents/Resources/OpenRB-338.txt"
+cp "$RB_ROOT/Sources/RedbirdNativeEngine/src/LinnDrum/README.md" "$RB_APP/Contents/Resources/LinnDrum-Engine.txt"
 ditto "$RB_PRODUCTS/Redbird_Redbird.bundle" "$RB_APP/Contents/Resources/Redbird_Redbird.bundle"
 RB_CORE="$RB_APP/Contents/Resources/Redbird_RedbirdCore.bundle/Contents"
 mkdir -p "$RB_CORE/Resources"
@@ -58,8 +59,8 @@ cat > "$RB_APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Redbird</string>
 <key>CFBundleDisplayName</key><string>Redbird</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.5.0</string>
-<key>CFBundleVersion</key><string>37</string>
+<key>CFBundleShortVersionString</key><string>1.6.0</string>
+<key>CFBundleVersion</key><string>38</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -87,7 +88,7 @@ sh "$RB_ROOT/Tools/package-audio-unit.sh" "$RB_APP" "$RB_PRODUCTS" "$RB_IDENTIFI
 RB_DESTINATION="$RB_ROOT/.build/$RB_NAME.app"
 if [ -e "$RB_DESTINATION" ]; then mv "$RB_DESTINATION" "$RB_STAGE/previous.app"; fi
 mv "$RB_APP" "$RB_DESTINATION"
-RB_VERSION="1.5.0"
+RB_VERSION="1.6.0"
 sh "$RB_ROOT/Tools/package-installer.sh" "$RB_DESTINATION" "$RB_ROOT/.build/$RB_NAME-Installer.pkg" "$RB_IDENTIFIER" "$RB_VERSION"
 cp "$RB_ROOT/.build/$RB_NAME-Installer.pkg" "$RB_ROOT/.build/$RB_NAME-v$RB_VERSION-Installer.pkg"
 # Post-build cleanup of temporary files and stale artifacts

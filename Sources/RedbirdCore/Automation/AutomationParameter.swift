@@ -8,7 +8,8 @@ extension ParameterID {
         case Self.s1Tune.rawValue...Self.s1CompOn.rawValue, Self.s1Engine.rawValue...Self.s1Motion.rawValue: return .synthOne
         case Self.s2Tune.rawValue...Self.s2CompOn.rawValue, Self.s2Engine.rawValue...Self.s2Motion.rawValue: return .synthTwo
         case Self.d8LtIsConga.rawValue...Self.d8CompOn.rawValue: return .tr808
-        case Self.d9AccentLevel.rawValue...Self.d9CompOn.rawValue: return .tr909
+        case Self.d9AccentLevel.rawValue...Self.d9CompOn.rawValue,
+             Self.d9Engine.rawValue...Self.d9LinnChipRD.rawValue: return .tr909
         case Self.fxMasterVolume.rawValue...Self.fxCompThres.rawValue: return .fxMaster
         default: return Self.customPCFIDs.contains(self) || self == .mixerEnabled ? .fxMaster : nil
         }

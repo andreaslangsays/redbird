@@ -47,6 +47,7 @@ public struct InstrumentSoundPreset: Codable, Equatable {
     public var parameters: [StoredParameter]
     public var kit: DrumKitManifest?
     public var synthPatch: SynthPatch?
+    public var linnDrumPatch: LinnDrumPatch?
     public init(metadata: PresetMetadata, family: InstrumentFamily, engine: EngineDescriptor, parameters: [StoredParameter], kit: DrumKitManifest? = nil) {
         self.metadata = metadata; self.family = family; self.engine = engine; self.parameters = parameters; self.kit = kit
     }
@@ -60,6 +61,7 @@ public struct InstrumentSoundPreset: Codable, Equatable {
         guard engine.isValid else { throw RackDocumentError.invalid("Ungültige Engine-Kennung.") }
         try PresetParameterSchema.validate(parameters, expected: family.soundIDs)
         if let patch = synthPatch { try patch.validate(); guard family == .tb303, patch.kind.descriptor == engine else { throw RackDocumentError.invalid("Synth-Patch und Engine passen nicht zusammen.") } }
+        if let linn = linnDrumPatch { try linn.validate(); guard family == .tr909, linn.engine.descriptor == engine else { throw RackDocumentError.invalid("Linn-Drum-Patch und Engine passen nicht zusammen.") } }
         if family == .tb303 {
             guard kit == nil else { throw RackDocumentError.invalid("Ein 303-Preset enthält kein Drum-Kit.") }
         } else {

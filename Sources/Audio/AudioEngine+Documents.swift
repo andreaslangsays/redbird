@@ -137,6 +137,16 @@ extension AudioEngine {
                   write: { [fxState] value in fxState.pcfConfiguration.setParameter(id, value: value) })
         }
     }
+    func linnDrumParameterBindings() -> [RackParameterBinding] {
+        ParameterID.linnDrumIDs.map { id in
+            .init(id: id, read: { [tr909State] in tr909State.linnDrumPatch.parameterValue(id) ?? 0 },
+                  write: { [tr909State] value in
+                      var patch = tr909State.linnDrumPatch
+                      patch.setParameter(id, value: value)
+                      tr909State.linnDrumPatch = patch
+                  })
+        }
+    }
     func songDocument(title: String, pcfConfiguration: PCFConfiguration? = nil) -> RackSongDocument {
         var document = RackSongDocument(title: title, patterns303One: synth1State.patterns, patterns303Two: synth2State.patterns,
               patterns808: tr808State.patterns, patterns909: tr909State.patterns,
@@ -144,6 +154,7 @@ extension AudioEngine {
               parameters: parameterBindings().map { .init(address: UInt32($0.id.nativeParameter!.rawValue), value: $0.read()) })
         if loadedModIDs.contains(where: { $0 != nil }) { document.drumKitIDs = loadedModIDs }
         if synth1State.synthPatch != SynthPatch() || synth2State.synthPatch != SynthPatch() { document.synthPatches = [synth1State.synthPatch, synth2State.synthPatch] }
+        if tr909State.linnDrumPatch != LinnDrumPatch() { document.linnDrumPatch = tr909State.linnDrumPatch }
         let configuration = pcfConfiguration ?? fxState.pcfConfiguration
         if configuration != PCFConfiguration() {
             document.pcfConfiguration = configuration; document.version = 4
@@ -186,6 +197,7 @@ extension AudioEngine {
         synth1State.compOn = false; synth2State.compOn = false; tr808State.compOn = false; tr909State.compOn = false; fxState.masterCompOn = false
         withSynthControlRestore(units: [0, 1]) {
             synth1State.synthPatch = document.synthPatches?[0] ?? SynthPatch(); synth2State.synthPatch = document.synthPatches?[1] ?? SynthPatch()
+            tr909State.linnDrumPatch = document.linnDrumPatch ?? LinnDrumPatch()
             for binding in bindings { binding.write(values[UInt32(binding.id.nativeParameter!.rawValue)]!) }
         }
         fxState.pcfConfiguration = document.pcfConfiguration ?? PCFConfiguration()

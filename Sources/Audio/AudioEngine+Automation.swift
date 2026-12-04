@@ -2,7 +2,7 @@ import RedbirdCore
 
 @MainActor extension AudioEngine {
     func prepareAutomationFeedbackBindings() {
-        automationFeedbackBindings = parameterBindings() + customPCFParameterBindings() + synthParameterBindings()
+        automationFeedbackBindings = parameterBindings() + customPCFParameterBindings() + synthParameterBindings() + linnDrumParameterBindings()
         for (index, state) in [synth1State, synth2State].enumerated() {
             automationFeedbackBindings.append(.init(id: index == 0 ? .s1Engine : .s2Engine,
                 read: { Float(state.engineKind.rawValue) },

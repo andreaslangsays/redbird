@@ -70,6 +70,12 @@ public final class TR909State: ObservableObject {
     
     @Published public var rcTune: Float = 0.50
     @Published public var rcLevel: Float = 0.75
+
+    // Drum 2 Engine & LinnDrum (LM-1 / LinnDrum / Linn 9000) Voice State
+    @Published public var engineKind: Drum909EngineKind = .tr909
+    @Published public var linnPans: [Float] = Array(repeating: 0.5, count: LinnDrumSocket.allCases.count)
+    @Published public var linnExtraTunes: [Float] = Array(repeating: 0.5, count: 3)
+    @Published public var linnChipIDs: [String?] = Array(repeating: nil, count: LinnDrumSocket.allCases.count)
     
     // Mixer Strip
     @Published public var volume: Float = 0.80
@@ -130,6 +136,78 @@ public final class TR909State: ObservableObject {
     
     public func clearCurrentPattern() {
         currentPattern = TR909Pattern.empty()
+    }
+
+    public var linnDrumPatch: LinnDrumPatch {
+        get {
+            LinnDrumPatch(engine: engineKind, pans: linnPans, extraTunes: linnExtraTunes, chipIDs: linnChipIDs)
+        }
+        set {
+            LinnDrumCatalog.preburnPatch(newValue)
+            if engineKind != newValue.engine { engineKind = newValue.engine }
+            if linnPans != newValue.pans { linnPans = newValue.pans }
+            if linnExtraTunes != newValue.extraTunes { linnExtraTunes = newValue.extraTunes }
+            if linnChipIDs != newValue.chipIDs { linnChipIDs = newValue.chipIDs }
+        }
+    }
+
+    public func setLinnEngine(_ kind: Drum909EngineKind) {
+        if kind.isLinn {
+            var preview = linnDrumPatch
+            preview.engine = kind
+            LinnDrumCatalog.preburnPatch(preview)
+        }
+        engineKind = kind
+    }
+
+    public func setLinnChip(_ chipID: String?, socket: LinnDrumSocket) {
+        guard socket.rawValue < linnChipIDs.count else { return }
+        if engineKind.isLinn {
+            LinnDrumCatalog.preburnChip(era: engineKind.eraIndex, socket: socket, chipID: chipID)
+        }
+        if linnChipIDs[socket.rawValue] != chipID {
+            linnChipIDs[socket.rawValue] = chipID
+        }
+    }
+
+    public func applyLinnKit(_ kitIndex: Int?) {
+        if let kitIndex {
+            LinnDrumCatalog.preburnKit(era: engineKind.eraIndex, kitIndex: kitIndex)
+            linnChipIDs = LinnDrumCatalog.kitChipIDs(kitIndex: kitIndex)
+        } else {
+            linnChipIDs = Array(repeating: nil, count: LinnDrumSocket.allCases.count)
+        }
+    }
+
+    public func applyLinnPercussionSet() {
+        let ids = LinnDrumCatalog.percussionSetChipIDs(era: engineKind.eraIndex)
+        for socket in LinnDrumSocket.allCases {
+            LinnDrumCatalog.preburnChip(era: engineKind.eraIndex, socket: socket, chipID: ids[socket.rawValue])
+        }
+        linnChipIDs = ids
+    }
+
+    public func resetLinnPansAndExtraTunes() {
+        linnPans = Array(repeating: 0.5, count: LinnDrumSocket.allCases.count)
+        linnExtraTunes = Array(repeating: 0.5, count: 3)
+    }
+
+    public var activeLinnKitTitle: String {
+        guard engineKind.isLinn else { return "" }
+        if linnChipIDs.allSatisfy({ $0 == nil }) { return "Werk-EPROMs" }
+        if LinnDrumCatalog.isPercussionSet(linnChipIDs, era: engineKind.eraIndex) { return "Percussion-Set" }
+        if let kitIdx = LinnDrumCatalog.kitIndex(matching: linnChipIDs),
+           kitIdx < LinnDrumCatalog.kits.count {
+            return LinnDrumCatalog.kits[kitIdx].tag
+        }
+        return "Custom EPROMs"
+    }
+
+    public func channelDisplayLabel(for instrument: Int) -> String {
+        guard engineKind.isLinn else {
+            return TR909Instrument(rawValue: instrument)?.label ?? ""
+        }
+        return LinnDrumCatalog.shortChannelLabel(for: instrument, era: engineKind.eraIndex, chipIDs: linnChipIDs)
     }
     
     private func setupDefaultPattern() {

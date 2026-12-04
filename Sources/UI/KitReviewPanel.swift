@@ -77,7 +77,7 @@ import RedbirdCore
                 Spacer()
                 Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            Text("Set laden stoppt die Wiedergabe. Danach „Wiedergabe“ starten oder Einzelklänge vorhören. Patterns bleiben erhalten.")
+            Text("Sets werden im laufenden Betrieb sofort und ohne Unterbrechung gewechselt. Patterns bleiben erhalten.")
                 .font(.caption).foregroundStyle(.secondary)
         }.task { await selection.loadSizes() }
             .alert("Auswahl konnte nicht verarbeitet werden", isPresented: $showsError) { Button("OK", role: .cancel) {} } message: { Text(errorMessage) }

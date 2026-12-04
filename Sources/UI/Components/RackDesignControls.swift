@@ -265,8 +265,9 @@ struct RackKnobFace: View, Equatable {
     let state: State
     let control: RackControlDescriptor<State>
     var dark = false
+    var titleOverride: String? = nil
     var body: some View {
-        RackKnob(control.title, value: state.controlBinding(control.path), publisher: state[keyPath: control.publisher].eraseToAnyPublisher(), diameter: 19, tint: RackDesign.orange, dark: dark, defaultValue: control.defaultValue, accessibilityTitle: MIDIParameterChoice.title(control.id.controlAddress!))
+        RackKnob(titleOverride ?? control.title, value: state.controlBinding(control.path), publisher: state[keyPath: control.publisher].eraseToAnyPublisher(), diameter: 19, tint: RackDesign.orange, dark: dark, defaultValue: control.defaultValue, accessibilityTitle: MIDIParameterChoice.title(control.id.controlAddress!))
             .midiLearnParameter(control.id)
     }
 }

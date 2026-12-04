@@ -315,6 +315,39 @@ public final class VUMeterState: ObservableObject {
         tr909State.$distOn.removeDuplicates().sink { [weak self] v in self?.controller.setParameter(.d9DistOn, value: v ? 1 : 0) }.store(in: &cancellables)
         tr909State.$pcfOn.removeDuplicates().sink { [weak self] v in self?.controller.setParameter(.d9PcfOn, value: v ? 1 : 0) }.store(in: &cancellables)
         tr909State.$compOn.removeDuplicates().sink { [weak self] v in self?.controller.setParameter(.d9CompOn, value: v ? 1 : 0) }.store(in: &cancellables)
+        tr909State.$engineKind.removeDuplicates().sink { [weak self] kind in
+            guard let self else { return }
+            if kind.isLinn { LinnDrumCatalog.preburnPatch(self.tr909State.linnDrumPatch) }
+            self.controller.setParameter(.d9Engine, value: Float(kind.rawValue))
+        }.store(in: &cancellables)
+        var previousLinnPans: [Float]?
+        tr909State.$linnPans.removeDuplicates().sink { [weak self] pans in
+            guard let self else { return }
+            for i in 0..<min(pans.count, ParameterID.linnPanIDs.count) where previousLinnPans?[i] != pans[i] {
+                self.controller.setParameter(ParameterID.linnPanIDs[i], value: pans[i])
+            }
+            previousLinnPans = pans
+        }.store(in: &cancellables)
+        var previousLinnExtraTunes: [Float]?
+        tr909State.$linnExtraTunes.removeDuplicates().sink { [weak self] tunes in
+            guard let self else { return }
+            for i in 0..<min(tunes.count, ParameterID.linnExtraTuneIDs.count) where previousLinnExtraTunes?[i] != tunes[i] {
+                self.controller.setParameter(ParameterID.linnExtraTuneIDs[i], value: tunes[i])
+            }
+            previousLinnExtraTunes = tunes
+        }.store(in: &cancellables)
+        var previousLinnChips: [String?]?
+        tr909State.$linnChipIDs.removeDuplicates().sink { [weak self] chips in
+            guard let self else { return }
+            let era = self.tr909State.engineKind.eraIndex
+            for i in 0..<min(chips.count, ParameterID.linnChipIDs.count) where previousLinnChips?[i] != chips[i] {
+                if let socket = LinnDrumSocket(rawValue: i) {
+                    LinnDrumCatalog.preburnChip(era: era, socket: socket, chipID: chips[i])
+                }
+                self.controller.setParameter(ParameterID.linnChipIDs[i], value: LinnDrumCatalog.parameterValue(forChipID: chips[i]))
+            }
+            previousLinnChips = chips
+        }.store(in: &cancellables)
         fxState.$masterVolume.removeDuplicates().sink { [weak self] v in self?.controller.setParameter(.fxMasterVolume, value: v) }.store(in: &cancellables)
         fxState.$masterCompOn.removeDuplicates().sink { [weak self] v in self?.controller.setParameter(.fxMasterCompOn, value: v ? 1 : 0) }.store(in: &cancellables)
         var previousPCF: PCFConfiguration?
@@ -582,6 +615,7 @@ public final class VUMeterState: ObservableObject {
             outputLatency:presentationLatency + kernel.outputLatency,transportPlaying:clock.isPlaying)
         for unit in 0..<4 { playbackIndicators[unit].update(position:frame.positions[unit],playing:frame.isPlaying,beatPosition:unit < 2 ? frame.synthBeatPositions[unit] : 0) }
         pollCount+=1
+        if pollCount % 60 == 0 { kernel.reclaimDrumSamples() }
         guard pollCount%2 == 0 else { return }
         let l = min(1, max(t.peakL, vuMeter.levelL * 0.72)), r = min(1, max(t.peakR, vuMeter.levelR * 0.72))
         if vuMeter.levelL != l { vuMeter.levelL = l }; if vuMeter.levelR != r { vuMeter.levelR = r }
@@ -637,16 +671,18 @@ public final class VUMeterState: ObservableObject {
         install(replacement:replacement,samples:samples,rate:sampleRate)
         soundEngineBackend=backend
     }
-    public func replaceSamples(urls: [Int: URL]) throws {
+    public func replaceSamples(urls: [Int: URL], unit: Int? = nil) throws {
         let samples = try prepareSamples(urls: urls)
-        if let audioUnitHost { try audioUnitHost.replaceSamples(samples); sampleLibrary = samples; loadedModIDs = [nil, nil]; return }
-        let replacement = RenderKernel(backend:soundEngineBackend)
-        try replacement.prepare(configuration: .init(sampleRate: sampleRate, maxFrames: 1024), samples: samples)
-        install(replacement: replacement, samples: samples, rate: sampleRate)
-        loadedModIDs = [nil, nil]
+        try replacePreparedSamples(samples, unit: unit)
+        if let unit, unit == 2 || unit == 3 { loadedModIDs[unit - 2] = nil }
+        else { loadedModIDs = [nil, nil] }
     }
-    func replacePreparedSamples(_ samples: PreparedSampleLibrary) throws {
-        if let audioUnitHost { try audioUnitHost.replaceSamples(samples); sampleLibrary = samples; return }
+    func replacePreparedSamples(_ samples: PreparedSampleLibrary, unit: Int? = nil) throws {
+        if let audioUnitHost { try audioUnitHost.replaceSamples(samples, unit: unit); sampleLibrary = samples; return }
+        if kernel.hotSwapSamples(samples, unit: unit) {
+            sampleLibrary = samples
+            return
+        }
         let replacement = RenderKernel(backend: soundEngineBackend)
         try replacement.prepare(configuration: .init(sampleRate: sampleRate, maxFrames: 1024), samples: samples)
         install(replacement: replacement, samples: samples, rate: sampleRate)
@@ -713,6 +749,7 @@ public final class VUMeterState: ObservableObject {
         songState.load(SongArrangement())
         soloState.reset()
         synth1State.synthPatch = SynthPatch(); synth2State.synthPatch = SynthPatch()
+        tr909State.linnDrumPatch = LinnDrumPatch()
         documentURL = nil; documentTitle = song.title
         clock.bpm = song.bpm
         
@@ -806,6 +843,8 @@ public final class VUMeterState: ObservableObject {
         tr909State.rcLevel = song.tr909RcLevel
         
         // Load Master FX Parameters
+        synth1State.compOn = false; synth2State.compOn = false
+        tr808State.compOn = false; tr909State.compOn = false
         fxState.masterVolume = song.masterVolume
         fxState.masterCompOn = song.masterCompOn
         fxState.delayOn = song.delayOn

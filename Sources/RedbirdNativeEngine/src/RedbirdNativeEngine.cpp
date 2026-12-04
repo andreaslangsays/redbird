@@ -1,5 +1,6 @@
 #include "OpenRB303Voice.h"
 #include "OpenRBDrumMachine.h"
+#include "LinnDrumMachine.h"
 #include "ModernSynth.h"
 #include "PeakProtection.h"
 #include "CustomPCF.h"
@@ -149,12 +150,18 @@ public:
     float envelope = 0.0f;
     float attack_coeff = 0.9f;
     float release_coeff = 0.999f;
+    float last_threshold = -1.0f;
+    float last_ratio = -1.0f;
+    float thres_linear = 0.5f;
+    float r_eff = 1.0f;
 
     void init(double sr) {
         sample_rate = sr;
-        attack_coeff = static_cast<float>(std::exp(-1.0 / (sr * 0.005)));
+        attack_coeff = static_cast<float>(std::exp(-1.0 / (sr * 0.003)));
         release_coeff = static_cast<float>(std::exp(-1.0 / (sr * 0.100)));
         envelope = 0.0f;
+        last_threshold = -1.0f;
+        last_ratio = -1.0f;
     }
 
     void reset() { envelope = 0.0f; }
@@ -164,11 +171,17 @@ public:
         float coeff = (peak > envelope) ? attack_coeff : release_coeff;
         envelope = peak + (envelope - peak) * coeff;
 
-        float thres_linear = std::max(0.01f, 1.0f - threshold * 0.9f);
+        if (threshold != last_threshold || ratio != last_ratio) {
+            // Logarithmic dB threshold (-6 dB .. -36 dB) so individual channels
+            // scaled by the 0.35 mixer bus headroom compress audibly across the knob.
+            thres_linear = std::pow(10.0f, (-6.0f - 30.0f * std::clamp(threshold, 0.0f, 1.0f)) / 20.0f);
+            r_eff = 1.0f + std::clamp(ratio, 0.0f, 1.0f) * 15.0f;
+            last_threshold = threshold;
+            last_ratio = ratio;
+        }
         float gain = 1.0f;
         if (envelope > thres_linear) {
             float excess = envelope - thres_linear;
-            float r_eff = 1.0f + ratio * 15.0f;
             gain = (thres_linear + excess / r_eff) / envelope;
         }
         l *= gain;
@@ -343,8 +356,10 @@ struct RedbirdNativeEngine {
     float channel_master_wet = 0;
     redbird::TempoDelay channel_delay;
 
-
-
+    // LinnDrum / LM-1 / Linn 9000 extended Drum 2 engine (appended).
+    redbird::LinnDrumMachine linn_drums;
+    float drum2_last_l = 0, drum2_last_r = 0, drum2_transition = 0;
+    float drum2_fade_from_l = 0, drum2_fade_from_r = 0;
 };
 
 extern "C" {
@@ -374,6 +389,7 @@ RedbirdNativeEngine* redbird_engine_create(double sample_rate, int max_frames) {
 
     engine->drums[0].prepare(2, sample_rate);
     engine->drums[1].prepare(3, sample_rate);
+    engine->linn_drums.prepare(sample_rate);
 
     engine->peak_protection.prepare(sample_rate);
     engine->compressor.init(sample_rate);
@@ -424,6 +440,10 @@ void redbird_engine_reset(RedbirdNativeEngine* engine) {
     for(int i=0;i<2;++i){engine->synth_transition[i]=0;engine->synth_last_l[i]=engine->synth_last_r[i]=0;engine->synth_fade_from_l[i]=engine->synth_fade_from_r[i]=0;}
     engine->drums[0].reset();
     engine->drums[1].reset();
+    engine->linn_drums.reset();
+    engine->drum2_transition = 0;
+    engine->drum2_last_l = engine->drum2_last_r = 0;
+    engine->drum2_fade_from_l = engine->drum2_fade_from_r = 0;
     engine->pcf_l.reset();
     engine->pcf_r.reset();
     engine->compressor.reset();
@@ -450,11 +470,38 @@ void redbird_engine_settle_offline_controls(RedbirdNativeEngine* engine) {
         engine->engine_trim_gain[mode] = engine->engine_trim_target[mode];
     }
     for (auto& unit : engine->units) unit.trim_gain = unit.trim_target;
+    engine->linn_drums.settle();
     engine->settle_route_on_next_sample = true;
 }
 
 void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id, float value) {
     if (!engine || !std::isfinite(value)) return;
+
+    if (param_id == 0x7500) {
+        const int mode = std::clamp(static_cast<int>(std::lround(value)), 0, 3);
+        if (mode != engine->linn_drums.engine_mode) {
+            engine->drum2_fade_from_l = engine->drum2_last_l;
+            engine->drum2_fade_from_r = engine->drum2_last_r;
+            engine->drum2_transition = 1.0f;
+            engine->drums[1].reset();
+            engine->linn_drums.reset();
+            engine->linn_drums.engine_mode = mode;
+        }
+        return;
+    }
+    if (param_id >= 0x7510 && param_id <= 0x7519) {
+        engine->linn_drums.param_pan[param_id - 0x7510] = std::clamp(value, 0.0f, 1.0f);
+        return;
+    }
+    if (param_id >= 0x7520 && param_id <= 0x7522) {
+        engine->linn_drums.param_extra_tune[param_id - 0x7520] = std::clamp(value, 0.0f, 1.0f);
+        return;
+    }
+    if (param_id >= 0x7530 && param_id <= 0x7539) {
+        const int maxChip = static_cast<int>(kd::chipLibrary().size());
+        engine->linn_drums.param_chip[param_id - 0x7530] = std::clamp(static_cast<int>(std::lround(value)), 0, maxChip);
+        return;
+    }
 
     if (param_id == 0x7400) {
         const bool enabled=value>.5f;
@@ -611,34 +658,34 @@ void redbird_engine_set_parameter(RedbirdNativeEngine* engine, uint32_t param_id
         case 0x3021: engine->units[2].comp_on = bval(); break;
 
         // --- TR-909 (0x4000) ---
-        case 0x4000: engine->drums[1].param_accent = cl01(); break;
+        case 0x4000: engine->drums[1].param_accent = cl01(); engine->linn_drums.param_accent = cl01(); break;
         case 0x4001: engine->drums[1].param_flam_time = cl01(); break;
-        case 0x4002: engine->drums[1].param_tune[1] = cl01(); break; // bd tune
-        case 0x4003: engine->drums[1].param_tone[1] = cl01(); break; // bd attack
-        case 0x4004: engine->drums[1].param_decay[1] = cl01(); break; // bd decay
-        case 0x4005: engine->drums[1].param_level[1] = cl01(); break; // bd level
-        case 0x4006: engine->drums[1].param_tune[2] = cl01(); break; // sd tune
-        case 0x4007: engine->drums[1].param_tone[2] = cl01(); break; // sd tone
-        case 0x4008: engine->drums[1].param_snappy = cl01(); break; // sd snappy
-        case 0x4009: engine->drums[1].param_level[2] = cl01(); break; // sd level
-        case 0x400a: engine->drums[1].param_tune[3] = cl01(); break; // lt tune
-        case 0x400b: engine->drums[1].param_decay[3] = cl01(); break; // lt decay
-        case 0x400c: engine->drums[1].param_level[3] = cl01(); break; // lt level
-        case 0x400d: engine->drums[1].param_tune[4] = cl01(); break; // mt tune
-        case 0x400e: engine->drums[1].param_decay[4] = cl01(); break; // mt decay
-        case 0x400f: engine->drums[1].param_level[4] = cl01(); break; // mt level
-        case 0x4010: engine->drums[1].param_tune[5] = cl01(); break; // ht tune
-        case 0x4011: engine->drums[1].param_decay[5] = cl01(); break; // ht decay
-        case 0x4012: engine->drums[1].param_level[5] = cl01(); break; // ht level
-        case 0x4013: engine->drums[1].param_level[6] = cl01(); break; // rs level
-        case 0x4014: engine->drums[1].param_level[7] = cl01(); break; // cp level
-        case 0x4015: engine->drums[1].param_decay[8] = cl01(); break; // ch decay (instrument 8)
-        case 0x4016: engine->drums[1].param_decay[9] = cl01(); break; // oh decay (instrument 9)
-        case 0x4017: engine->drums[1].param_level[8] = cl01(); engine->drums[1].param_level[9] = cl01(); break; // hh level (instruments 8 & 9)
-        case 0x4018: engine->drums[1].param_tune[10] = cl01(); break; // cc tune (instrument 10)
-        case 0x4019: engine->drums[1].param_level[10] = cl01(); break; // cc level (instrument 10)
-        case 0x401a: engine->drums[1].param_tune[11] = cl01(); break; // rc tune (instrument 11)
-        case 0x401b: engine->drums[1].param_level[11] = cl01(); break; // rc level (instrument 11)
+        case 0x4002: engine->drums[1].param_tune[1] = cl01(); engine->linn_drums.param_tune[1] = cl01(); break; // bd tune
+        case 0x4003: engine->drums[1].param_tone[1] = cl01(); engine->linn_drums.param_tone[1] = cl01(); break; // bd attack
+        case 0x4004: engine->drums[1].param_decay[1] = cl01(); engine->linn_drums.param_decay[1] = cl01(); break; // bd decay
+        case 0x4005: engine->drums[1].param_level[1] = cl01(); engine->linn_drums.param_level[1] = cl01(); break; // bd level
+        case 0x4006: engine->drums[1].param_tune[2] = cl01(); engine->linn_drums.param_tune[2] = cl01(); break; // sd tune
+        case 0x4007: engine->drums[1].param_tone[2] = cl01(); engine->linn_drums.param_tone[2] = cl01(); break; // sd tone
+        case 0x4008: engine->drums[1].param_snappy = cl01(); engine->linn_drums.param_snappy = cl01(); break; // sd snappy
+        case 0x4009: engine->drums[1].param_level[2] = cl01(); engine->linn_drums.param_level[2] = cl01(); break; // sd level
+        case 0x400a: engine->drums[1].param_tune[3] = cl01(); engine->linn_drums.param_tune[3] = cl01(); break; // lt tune
+        case 0x400b: engine->drums[1].param_decay[3] = cl01(); engine->linn_drums.param_decay[3] = cl01(); break; // lt decay
+        case 0x400c: engine->drums[1].param_level[3] = cl01(); engine->linn_drums.param_level[3] = cl01(); break; // lt level
+        case 0x400d: engine->drums[1].param_tune[4] = cl01(); engine->linn_drums.param_tune[4] = cl01(); break; // mt tune
+        case 0x400e: engine->drums[1].param_decay[4] = cl01(); engine->linn_drums.param_decay[4] = cl01(); break; // mt decay
+        case 0x400f: engine->drums[1].param_level[4] = cl01(); engine->linn_drums.param_level[4] = cl01(); break; // mt level
+        case 0x4010: engine->drums[1].param_tune[5] = cl01(); engine->linn_drums.param_tune[5] = cl01(); break; // ht tune
+        case 0x4011: engine->drums[1].param_decay[5] = cl01(); engine->linn_drums.param_decay[5] = cl01(); break; // ht decay
+        case 0x4012: engine->drums[1].param_level[5] = cl01(); engine->linn_drums.param_level[5] = cl01(); break; // ht level
+        case 0x4013: engine->drums[1].param_level[6] = cl01(); engine->linn_drums.param_level[6] = cl01(); break; // rs level
+        case 0x4014: engine->drums[1].param_level[7] = cl01(); engine->linn_drums.param_level[7] = cl01(); break; // cp level
+        case 0x4015: engine->drums[1].param_decay[8] = cl01(); engine->linn_drums.param_decay[8] = cl01(); break; // ch decay (instrument 8)
+        case 0x4016: engine->drums[1].param_decay[9] = cl01(); engine->linn_drums.param_decay[9] = cl01(); break; // oh decay (instrument 9)
+        case 0x4017: engine->drums[1].param_level[8] = cl01(); engine->drums[1].param_level[9] = cl01(); engine->linn_drums.param_level[8] = cl01(); engine->linn_drums.param_level[9] = cl01(); break; // hh level (instruments 8 & 9)
+        case 0x4018: engine->drums[1].param_tune[10] = cl01(); engine->linn_drums.param_tune[10] = cl01(); break; // cc tune (instrument 10)
+        case 0x4019: engine->drums[1].param_level[10] = cl01(); engine->linn_drums.param_level[10] = cl01(); break; // cc level (instrument 10)
+        case 0x401a: engine->drums[1].param_tune[11] = cl01(); engine->linn_drums.param_tune[11] = cl01(); break; // rc tune (instrument 11)
+        case 0x401b: engine->drums[1].param_level[11] = cl01(); engine->linn_drums.param_level[11] = cl01(); break; // rc level (instrument 11)
         case 0x401c: engine->units[3].volume = cl01(); engine->units[3].volume_gain = redbird::mixer_gain(engine->units[3].volume); break;
         case 0x401d: engine->units[3].pan = cl01(); break;
         case 0x401e: engine->units[3].delay_send = cl01(); engine->units[3].delay_send_gain = redbird::mixer_gain(engine->units[3].delay_send); break;
@@ -683,6 +730,10 @@ float redbird_engine_get_parameter(RedbirdNativeEngine* engine, uint32_t param_i
     if (engine && param_id >= 0x7000 && param_id <= 0x7003) return engine->units[param_id - 0x7000].trim_db;
     if (engine && param_id >= 0x7010 && param_id <= 0x7015) return engine->engine_trim_db[param_id - 0x7010];
     if (!engine) return 0.0f;
+    if (param_id == 0x7500) return static_cast<float>(engine->linn_drums.engine_mode);
+    if (param_id >= 0x7510 && param_id <= 0x7519) return engine->linn_drums.param_pan[param_id - 0x7510];
+    if (param_id >= 0x7520 && param_id <= 0x7522) return engine->linn_drums.param_extra_tune[param_id - 0x7520];
+    if (param_id >= 0x7530 && param_id <= 0x7539) return static_cast<float>(engine->linn_drums.param_chip[param_id - 0x7530]);
     if(param_id==0x7400)return engine->mixer_enabled?1.f:0.f;
     if(param_id>=0x7410 && param_id<=0x7442) {
         const uint32_t offset=param_id-0x7410,unit=offset/16,effect=offset%16;
@@ -841,10 +892,64 @@ void redbird_engine_load_sample(RedbirdNativeEngine* engine, int sample_id, cons
     engine->drums[1].load_sample(sample_id, data, num_samples, source_sample_rate);
 }
 
+struct RedbirdSampleBank {
+    struct Entry {
+        std::vector<float> pcm;
+        double rate = 44100.0;
+    };
+    std::array<Entry, 46> samples{};
+};
+
+RedbirdSampleBank* redbird_sample_bank_create(void) {
+    return new RedbirdSampleBank();
+}
+
+void redbird_sample_bank_set(RedbirdSampleBank* bank, int sample_id, const float* data, int num_samples, double source_sample_rate) {
+    if (!bank || !data || num_samples <= 0 || sample_id < 1000 || sample_id > 1045) return;
+    auto& entry = bank->samples[static_cast<size_t>(sample_id - 1000)];
+    entry.pcm.assign(data, data + num_samples);
+    entry.rate = source_sample_rate;
+}
+
+void redbird_sample_bank_destroy(RedbirdSampleBank* bank) {
+    delete bank;
+}
+
+bool redbird_engine_swap_drum_samples(RedbirdNativeEngine* engine, int unit, RedbirdSampleBank* bank) {
+    if (!bank) return false;
+    if (!engine || (unit != 2 && unit != 3)) {
+        delete bank;
+        return false;
+    }
+    RedbirdOpenRBDrums* next_device = redbird_openrb_drums_create(static_cast<uint8_t>(unit));
+    if (!next_device) {
+        delete bank;
+        return false;
+    }
+    const int first_id = (unit == 2) ? 1000 : 1025;
+    const int last_id = (unit == 2) ? 1024 : 1045;
+    for (int id = first_id; id <= last_id; ++id) {
+        const auto& entry = bank->samples[static_cast<size_t>(id - 1000)];
+        if (!entry.pcm.empty()) {
+            redbird_openrb_drums_load(next_device, static_cast<uint16_t>(id), entry.pcm.data(),
+                                      static_cast<uint32_t>(entry.pcm.size()), entry.rate);
+        }
+    }
+    delete bank;
+    engine->drums[unit - 2].stage_device(next_device);
+    return true;
+}
+
+void redbird_engine_reclaim_drum_samples(RedbirdNativeEngine* engine) {
+    if (!engine) return;
+    engine->drums[0].reclaim_retired_devices();
+    engine->drums[1].reclaim_retired_devices();
+}
+
 void redbird_engine_all_notes_off_unit(RedbirdNativeEngine* engine, int unit) {
     if(!engine || unit<0 || unit>3) return;
     if(unit<2) {engine->bass[unit].reset();engine->synth[unit].reset();engine->scope[unit].reset();engine->synth_transition[unit]=0;}
-    else {engine->drums[unit-2].reset();}
+    else {engine->drums[unit-2].reset(); if (unit == 3) { engine->linn_drums.reset(); engine->drum2_transition = 0; }}
     engine->dist_filter[unit].reset();
 }
 void redbird_engine_all_notes_off(RedbirdNativeEngine* engine) {
@@ -852,6 +957,10 @@ void redbird_engine_all_notes_off(RedbirdNativeEngine* engine) {
     engine->peak_protection.reset();
     engine->bass[0].reset(); engine->bass[1].reset();
     engine->drums[0].reset(); engine->drums[1].reset();
+    engine->linn_drums.reset();
+    engine->drum2_transition = 0;
+    engine->drum2_last_l = engine->drum2_last_r = 0;
+    engine->drum2_fade_from_l = engine->drum2_fade_from_r = 0;
     for(auto& synth:engine->synth)synth.reset();
     for(auto& scope:engine->scope)scope.reset();
     for(auto& filter:engine->dist_filter)filter.reset();
@@ -889,16 +998,28 @@ void redbird_engine_note_off_bass(RedbirdNativeEngine* engine, int unit, uint8_t
 
 void redbird_engine_trigger_drum(RedbirdNativeEngine* engine, int unit, int instrument, float velocity, float tune, float decay, float tone, bool variant, float snappy) {
     if (!engine || unit < 2 || unit > 3) return;
+    if (unit == 3 && engine->linn_drums.active()) {
+        engine->linn_drums.trigger(instrument, velocity, tune, decay, tone, variant, snappy);
+        return;
+    }
     engine->drums[unit - 2].trigger(instrument, velocity, tune, decay, tone, variant, snappy);
 }
 
 void redbird_engine_drum_step(RedbirdNativeEngine* engine, int unit, const uint8_t* row, bool flam) {
     if (!engine || unit < 2 || unit > 3 || !row) return;
+    if (unit == 3 && engine->linn_drums.active()) {
+        engine->linn_drums.step(row, flam);
+        return;
+    }
     engine->drums[unit - 2].step(row, flam);
 }
 
 void redbird_engine_choke_hi_hats(RedbirdNativeEngine* engine, int unit) {
     if (!engine || unit < 2 || unit > 3) return;
+    if (unit == 3 && engine->linn_drums.active()) {
+        engine->linn_drums.choke_hi_hats();
+        return;
+    }
     engine->drums[unit - 2].choke_hi_hats();
 }
 
@@ -1013,7 +1134,20 @@ static inline void process_sample_multibus(
     float drum_groups_808[4]{};
     float drum_groups_909[4]{};
     raw_l[2] = raw_r[2] = engine->drums[0].render_sample_groups(drum_groups_808);
-    raw_l[3] = raw_r[3] = engine->drums[1].render_sample_groups(drum_groups_909);
+    if (engine->linn_drums.active()) {
+        engine->linn_drums.render_sample_stereo_groups(raw_l[3], raw_r[3], drum_groups_909);
+    } else {
+        raw_l[3] = raw_r[3] = engine->drums[1].render_sample_groups(drum_groups_909);
+    }
+    if (engine->drum2_transition > 0.0f) {
+        const float t = engine->drum2_transition;
+        raw_l[3] = raw_l[3] * (1.0f - t) + engine->drum2_fade_from_l * t;
+        raw_r[3] = raw_r[3] * (1.0f - t) + engine->drum2_fade_from_r * t;
+        engine->drum2_transition *= engine->synth_transition_coefficient;
+        if (engine->drum2_transition < 1e-6f) engine->drum2_transition = 0.0f;
+    }
+    engine->drum2_last_l = raw_l[3];
+    engine->drum2_last_r = raw_r[3];
 
     if(engine->sample_clock==0)engine->mixer_topology=engine->mixer_enabled?1.f:0.f;
     else if(engine->mixer_enabled)engine->mixer_topology=std::min(1.f,engine->mixer_topology+engine->mixer_topology_step);
@@ -1233,12 +1367,13 @@ static inline void process_sample_multibus(
                     // Full Mix means the complete channel when explicitly active.
                     // Otherwise remove active dry group sources BEFORE nonlinear FX.
                     float residual=0;
+                    const bool any_stem_active = (mask & (0xFu << first)) != 0;
                     for(int g=0;g<4;++g) {
                         channel_bus_l[first+g]=groups[g]*dry_gain_l[u];
                         channel_bus_r[first+g]=groups[g]*dry_gain_r[u];
                         if(!(mask&(1u<<(first+g))))residual+=groups[g];
                     }
-                    if(!(mask&(1u<<bus)))left=right=residual;
+                    if(!(mask&(1u<<bus)) && (any_stem_active || u != 3 || !engine->linn_drums.active()))left=right=residual;
                 }
             }
             const float effective[3]{engine->dist_enabled&&unit.dist_on?fx.target[0]:0,
@@ -1249,25 +1384,46 @@ static inline void process_sample_multibus(
                 else fx.wet[i]+=(effective[i]-fx.wet[i])*engine->trim_smoothing;
                 if(std::abs(effective[i]-fx.wet[i])<1e-6f)fx.wet[i]=effective[i];
             }
-            float wet_l=left,wet_r=right;
-            fx.distortion.process(wet_l,wet_r,true,engine->dist_amount,engine->dist_shape,engine->distortion);
-            left+=(wet_l-left)*fx.wet[0];right+=(wet_r-right)*fx.wet[0];
+            if (fx.wet[0] > 0.0f || effective[0] > 0.0f) {
+                float wet_l=left,wet_r=right;
+                fx.distortion.process(wet_l,wet_r,true,engine->dist_amount,engine->dist_shape,engine->distortion);
+                left+=(wet_l-left)*fx.wet[0];right+=(wet_r-right)*fx.wet[0];
+            } else {
+                fx.distortion.reset();
+            }
             // Preserve original distortion-before-preamp, PCF/COMP-after-pan positions.
             const float pan=unit.pan;
             left*=.35f*std::min(1.f,2*(1-pan));right*=.35f*std::min(1.f,2*pan);
             fx.left.set_smoothing(pcf_slew);
             fx.right.set_smoothing(pcf_slew);
-            if (left == right && fx.left.state_equals(fx.right)) {
-                wet_l = wet_r = fx.left.process(left, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
-                fx.right = fx.left;
+            if (fx.wet[1] > 0.0f || effective[1] > 0.0f) {
+                float wet_l=left,wet_r=right;
+                if (left == right && fx.left.state_equals(fx.right)) {
+                    wet_l = wet_r = fx.left.process(left, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
+                    fx.right = fx.left;
+                } else {
+                    wet_l = fx.left.process(left, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
+                    wet_r = fx.right.process(right, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
+                }
+                left+=(wet_l-left)*fx.wet[1];right+=(wet_r-right)*fx.wet[1];
             } else {
-                wet_l = fx.left.process(left, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
-                wet_r = fx.right.process(right, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
+                // Drain silently when bypassed so resonant energy never accumulates
+                // or replays when PCF is re-enabled on this channel.
+                if (fx.left.state_equals(fx.right)) {
+                    fx.left.process(0.0f, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
+                    fx.right = fx.left;
+                } else {
+                    fx.left.process(0.0f, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
+                    fx.right.process(0.0f, current_pcf_cutoff, current_pcf_q, current_pcf_bp, current_pcf_maximum);
+                }
             }
-            left+=(wet_l-left)*fx.wet[1];right+=(wet_r-right)*fx.wet[1];
-            wet_l=left;wet_r=right;
-            fx.compressor.process(wet_l,wet_r,engine->comp_thres,engine->comp_ratio);
-            left+=(wet_l-left)*fx.wet[2];right+=(wet_r-right)*fx.wet[2];
+            if (fx.wet[2] > 0.0f || effective[2] > 0.0f) {
+                float wet_l=left,wet_r=right;
+                fx.compressor.process(wet_l,wet_r,engine->comp_thres,engine->comp_ratio);
+                left+=(wet_l-left)*fx.wet[2];right+=(wet_r-right)*fx.wet[2];
+            } else {
+                fx.compressor.reset();
+            }
             const float engine_trim=u<2?engine->engine_trim_gain[std::clamp(engine->synth[u].mode,0,5)]:1.f;
             const float fader=unit.trim_gain*engine_trim*unit.volume_gain*(unit.mix_on?1.f:0.f);
             left*=fader;right*=fader;
@@ -1286,10 +1442,15 @@ static inline void process_sample_multibus(
         const float master_target=engine->comp_enabled&&engine->master_comp_on?1.f:0.f;
         if(engine->sample_clock==0)engine->channel_master_wet=master_target;
         else engine->channel_master_wet+=(master_target-engine->channel_master_wet)*engine->trim_smoothing;
-        float wet_l=channel_mix_l,wet_r=channel_mix_r;
-        engine->channel_master_compressor.process(wet_l,wet_r,engine->comp_thres,engine->comp_ratio);
-        channel_mix_l+=(wet_l-channel_mix_l)*engine->channel_master_wet;
-        channel_mix_r+=(wet_r-channel_mix_r)*engine->channel_master_wet;
+        if (std::abs(master_target - engine->channel_master_wet) < 1e-6f) engine->channel_master_wet = master_target;
+        if (engine->channel_master_wet > 0.0f || master_target > 0.0f) {
+            float wet_l=channel_mix_l,wet_r=channel_mix_r;
+            engine->channel_master_compressor.process(wet_l,wet_r,engine->comp_thres,engine->comp_ratio);
+            channel_mix_l+=(wet_l-channel_mix_l)*engine->channel_master_wet;
+            channel_mix_r+=(wet_r-channel_mix_r)*engine->channel_master_wet;
+        } else {
+            engine->channel_master_compressor.reset();
+        }
         const float blend=engine->mixer_topology;
         if(blend==1) {
             mix_l=channel_mix_l;mix_r=channel_mix_r;
@@ -1422,6 +1583,64 @@ void redbird_engine_get_peaks(RedbirdNativeEngine* engine, float* out_peak_l, fl
     if (!engine) return;
     if (out_peak_l) *out_peak_l = engine->peak_left;
     if (out_peak_r) *out_peak_r = engine->peak_right;
+}
+
+int redbird_linn_chip_count(void) {
+    return static_cast<int>(kd::chipLibrary().size());
+}
+
+bool redbird_linn_chip_info(int index, const char** id, const char** name, const char** line2,
+                            int* group, int* kitIndex, uint32_t* fitsMask) {
+    const auto& lib = kd::chipLibrary();
+    if (index < 0 || index >= static_cast<int>(lib.size())) return false;
+    const auto& c = lib[static_cast<size_t>(index)];
+    if (id) *id = c.id.c_str();
+    if (name) *name = c.name.c_str();
+    if (line2) *line2 = c.line2.c_str();
+    if (group) *group = kd::chipGroup(c);
+    if (kitIndex) *kitIndex = c.kit;
+    if (fitsMask) *fitsMask = c.fits;
+    return true;
+}
+
+int redbird_linn_chip_index_by_id(const char* id) {
+    if (!id || !*id) return -1;
+    return kd::chipIndexById(std::string(id));
+}
+
+int redbird_linn_kit_count(void) {
+    return static_cast<int>(kd::kitLibrary().size());
+}
+
+bool redbird_linn_kit_info(int kitIndex, const char** id, const char** name, const char** tag, bool* isGenre) {
+    const auto& kits = kd::kitLibrary();
+    if (kitIndex < 0 || kitIndex >= static_cast<int>(kits.size())) return false;
+    const auto& k = kits[static_cast<size_t>(kitIndex)];
+    if (id) *id = k.id.c_str();
+    if (name) *name = k.name.c_str();
+    if (tag) *tag = k.tag.c_str();
+    if (isGenre) *isGenre = k.genre;
+    return true;
+}
+
+int redbird_linn_kit_chip_for_socket(int kitIndex, int socket) {
+    return redbird::LinnDrumCatalogCache::kitChipForSocket(kitIndex, socket);
+}
+
+int redbird_linn_factory_chip_for_socket(int era, int socket) {
+    return redbird::LinnDrumCatalogCache::factoryChipForSocket(era, socket);
+}
+
+uint32_t redbird_linn_socket_accept_mask(int socket) {
+    return redbird::LinnDrumCatalogCache::socketAcceptMask(socket);
+}
+
+void redbird_linn_preburn_chip(int era, int socket, int chipIndex) {
+    redbird::LinnDrumCatalogCache::shared().preburnChip(era, socket, chipIndex);
+}
+
+void redbird_linn_preburn_kit(int era, int kitIndex) {
+    redbird::LinnDrumCatalogCache::shared().preburnKit(era, kitIndex);
 }
 
 } // extern "C"

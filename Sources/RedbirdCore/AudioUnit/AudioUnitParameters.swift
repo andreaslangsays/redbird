@@ -33,6 +33,7 @@ extension ParameterID {
         if Self.resonanceScaleIDs.contains(self) || Self.lfoRateIDs.contains(self) { return 1 }
         if self == .peakProtection { return 0.5 }
         if Self.customPCFIDs.contains(self) { return PCFConfiguration().parameterValue(self) }
+        if Self.linnPanIDs.contains(self) || Self.linnExtraTuneIDs.contains(self) { return 0.5 }
         switch self {
         case .s1Attack, .s2Attack: return 0.01
         case .s1Release, .s2Release: return 0.2
@@ -48,7 +49,9 @@ extension ParameterID {
         if Self.waveSkewIDs.contains(self) { return -1...1 }
         if Self.filterSlopeIDs.contains(self) { return 12...24 }
         if Self.resonanceScaleIDs.contains(self) { return 0...1.5 }
+        if Self.linnChipIDs.contains(self) { return 0...Float(max(1, LinnDrumCatalog.chips.count)) }
         switch self {
+        case .d9Engine: return 0...3
         case .tempo: return 20...240
         case .trim303One, .trim303Two, .trim808, .trim909,
              .trimEngine303, .trimEngineMini3, .trimEngineJunoDCO,

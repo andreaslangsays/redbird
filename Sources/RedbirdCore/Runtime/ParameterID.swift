@@ -134,6 +134,20 @@ public enum ParameterID: UInt32, CaseIterable {
     case analogDrift303, analogDriftMini3, analogDriftJunoDCO, analogDriftSupersaw, analogDriftFM2, analogDriftWavetable
     case filterOrder303, filterOrderMini3, filterOrderJunoDCO, filterOrderSupersaw, filterOrderFM2, filterOrderWavetable
     case lfoRateJunoDCO, lfoRateWavetable
+    case d9Engine
+    case d9LinnPanBD, d9LinnPanSD, d9LinnPanLT, d9LinnPanMT, d9LinnPanHT, d9LinnPanRS, d9LinnPanCP, d9LinnPanHH, d9LinnPanCR, d9LinnPanRD
+    case d9LinnTuneRS, d9LinnTuneCP, d9LinnTuneHH
+    case d9LinnChipBD, d9LinnChipSD, d9LinnChipLT, d9LinnChipMT, d9LinnChipHT, d9LinnChipRS, d9LinnChipCP, d9LinnChipHH, d9LinnChipCR, d9LinnChipRD
+    public static let linnPanIDs: [ParameterID] = [
+        .d9LinnPanBD, .d9LinnPanSD, .d9LinnPanLT, .d9LinnPanMT, .d9LinnPanHT,
+        .d9LinnPanRS, .d9LinnPanCP, .d9LinnPanHH, .d9LinnPanCR, .d9LinnPanRD
+    ]
+    public static let linnExtraTuneIDs: [ParameterID] = [.d9LinnTuneRS, .d9LinnTuneCP, .d9LinnTuneHH]
+    public static let linnChipIDs: [ParameterID] = [
+        .d9LinnChipBD, .d9LinnChipSD, .d9LinnChipLT, .d9LinnChipMT, .d9LinnChipHT,
+        .d9LinnChipRS, .d9LinnChipCP, .d9LinnChipHH, .d9LinnChipCR, .d9LinnChipRD
+    ]
+    public static let linnDrumIDs: [ParameterID] = [.d9Engine] + linnPanIDs + linnExtraTuneIDs + linnChipIDs
     public static let lfoRateIDs: [ParameterID] = [.lfoRateJunoDCO, .lfoRateWavetable]
     public static let customPCFIDs: [ParameterID] = [.pcfMode,.customPcfFrequency,.customPcfResonance,.customPcfAmount,.customPcfSmoothing,.customPcfMaxOpening,.customPcfMaxResonance,.customPcfBandpass]
     public static let filterSlopeIDs: [ParameterID] = [.slopeEngine303, .slopeEngineMini3, .slopeEngineJunoDCO, .slopeEngineSupersaw, .slopeEngineFM2, .slopeEngineWavetable]
@@ -153,6 +167,10 @@ public enum ParameterID: UInt32, CaseIterable {
         if let index = Self.filterOrderIDs.firstIndex(of: self) { return 0x7070 + UInt32(index) }
         if self == .lfoRateJunoDCO { return 0x7082 }
         if self == .lfoRateWavetable { return 0x7085 }
+        if self == .d9Engine { return 0x7500 }
+        if let index = Self.linnPanIDs.firstIndex(of: self) { return 0x7510 + UInt32(index) }
+        if let index = Self.linnExtraTuneIDs.firstIndex(of: self) { return 0x7520 + UInt32(index) }
+        if let index = Self.linnChipIDs.firstIndex(of: self) { return 0x7530 + UInt32(index) }
         return nil
     }
     public static let engineTrimIDs: [ParameterID] = [
@@ -166,7 +184,9 @@ public enum ParameterID: UInt32, CaseIterable {
         if Self.filterOrderIDs.contains(self) { return value >= 0.5 ? 1 : 0 }
         if Self.filterSlopeIDs.contains(self) { return value < 18 ? 12 : 24 }
         if Self.resonanceScaleIDs.contains(self) { return max(0, min(1.5, value)) }
+        if Self.linnChipIDs.contains(self) { return max(0, min(Float(LinnDrumCatalog.chips.count), value.rounded())) }
         switch self {
+        case .d9Engine: return max(0, min(3, value.rounded()))
         case .mixerEnabled, .pcfMode, .customPcfBandpass: return value >= 0.5 ? 1 : 0
         case .trim303One, .trim303Two, .trim808, .trim909,
              .trimEngine303, .trimEngineMini3, .trimEngineJunoDCO,

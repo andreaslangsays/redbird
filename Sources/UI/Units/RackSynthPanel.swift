@@ -198,7 +198,7 @@ import RedbirdCore
                     controlRow(Array(controls.dropFirst(6)), kind: kind, palette: palette)
                 }
             }.frame(width: 480)
-            RackMixerStrip(state: state, solo: engine.soloState, unit: unit)
+            RackMixerStrip(state: state, solo: engine.soloState, unit: unit, fxState: engine.fxState)
         }
         .foregroundStyle(palette.foreground)
         .padding(.horizontal, 8).frame(height: RackDesignLayout.synthHeight)

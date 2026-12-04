@@ -404,7 +404,7 @@ struct CompactStepPagePicker: View {
             publishers += [patternChanges(s8.$patterns),patternChanges(s8.$selectedBank),patternChanges(s8.$selectedPatternInBank),patternChanges(s8.$ltIsConga),patternChanges(s8.$mtIsConga),patternChanges(s8.$htIsConga),patternChanges(s8.$rsIsClaves),patternChanges(s8.$cpIsMaracas)]
         }
         if let s9 = extraObserved909 ?? state909 {
-            publishers += [patternChanges(s9.$patterns),patternChanges(s9.$selectedBank),patternChanges(s9.$selectedPatternInBank)]
+            publishers += [patternChanges(s9.$patterns),patternChanges(s9.$selectedBank),patternChanges(s9.$selectedPatternInBank),patternChanges(s9.$engineKind),patternChanges(s9.$linnChipIDs)]
         }
         _observer=StateObject(wrappedValue:PatternEditorObserver(publishers))
     }
@@ -415,6 +415,7 @@ struct CompactStepPagePicker: View {
     private func edit(_ row:Int,_ step:Int,_ v:UInt8){if let state808{state808.editGridStep(instrument:row,step:step,value:min(1,v))}else{state909?.editGridStep(instrument:row,step:step,value:row==0 ? min(1,v):v)}}
     private func label(_ row:Int)->String {
         if let s=state808 {return ["AC","BD","SD",s.ltIsConga ? "LC":"LT",s.mtIsConga ? "MC":"MT",s.htIsConga ? "HC":"HT",s.rsIsClaves ? "CL":"RS",s.cpIsMaracas ? "MA":"CP","CB","CY","OH","CH"][row]}
+        if let s9=state909 { return s9.channelDisplayLabel(for: row) }
         return TR909Instrument(rawValue:row)!.label
     }
     var body:some View {

@@ -29,6 +29,6 @@ extension ParameterID {
         let offset = rawValue - start
         return UInt32((offset < 7 ? 0x7100 : 0x7200) + offset % 7)
     }
-    public var controlAddress: UInt32? { ((Self.customPCFIDs.contains(self) || mixerLocation != nil) ? globalSoundAddress : nil) ?? synthAddress ?? nativeParameter.map { UInt32($0.rawValue) } }
-    public var isContinuousControl: Bool { if mixerLocation != nil { return true }; if self == .mixerEnabled { return false }; if Self.customPCFIDs.contains(self) { return self != .pcfMode && self != .customPcfBandpass }; return synthAddress != nil ? self != .s1Engine && self != .s2Engine : nativeParameter?.isDiscrete == false }
+    public var controlAddress: UInt32? { ((Self.customPCFIDs.contains(self) || mixerLocation != nil || Self.linnDrumIDs.contains(self)) ? globalSoundAddress : nil) ?? synthAddress ?? nativeParameter.map { UInt32($0.rawValue) } }
+    public var isContinuousControl: Bool { if mixerLocation != nil { return true }; if self == .mixerEnabled { return false }; if Self.linnPanIDs.contains(self) || Self.linnExtraTuneIDs.contains(self) { return true }; if self == .d9Engine || Self.linnChipIDs.contains(self) { return false }; if Self.customPCFIDs.contains(self) { return self != .pcfMode && self != .customPcfBandpass }; return synthAddress != nil ? self != .s1Engine && self != .s2Engine : nativeParameter?.isDiscrete == false }
 }

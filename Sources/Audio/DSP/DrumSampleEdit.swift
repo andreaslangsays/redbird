@@ -90,7 +90,7 @@ struct DrumSampleEdit: Sendable {
             for id in kit.family.sampleIDs { sources[id] = installed[id] }
             return (kit, try prepareSamples(urls: sources))
         }.value
-        try replacePreparedSamples(prepared.1)
+        try replacePreparedSamples(prepared.1, unit: prepared.0.family == .tr808 ? 2 : 3)
         loadedModIDs[prepared.0.family == .tr808 ? 0 : 1] = UserDrumKits.identifier(for: prepared.0.metadata.id)
         return prepared.0
     }

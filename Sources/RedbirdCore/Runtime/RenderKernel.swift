@@ -127,6 +127,25 @@ public final class RenderKernel {
         cxxAdapter?.setScopeEnabled(unit: unit, enabled: enabled)
     }
 
+    /// HOST-only: lock-free, glitch-free live drum sample-set hot swap while playing.
+    /// Returns true if swapped in place (C++ engine), false if caller must rebuild.
+    @discardableResult public func hotSwapSamples(_ samples: PreparedSampleLibrary, unit: Int? = nil) -> Bool {
+        guard backend == .cxxDirect, samples.sourceURLs.count == 46 else { return false }
+        scopeHostLock.lock()
+        defer { scopeHostLock.unlock() }
+        guard prepared, let adapter = cxxAdapter else { return false }
+        adapter.hotSwapSamples(samples, unit: unit)
+        return true
+    }
+
+    /// HOST-only: reclaims retired drum sample banks once audio voices have released them.
+    public func reclaimDrumSamples() {
+        guard backend == .cxxDirect else { return }
+        scopeHostLock.lock()
+        defer { scopeHostLock.unlock() }
+        cxxAdapter?.reclaimDrumSamples()
+    }
+
     /// Copies into a caller-owned prepared frame. The lock only protects host
     /// replacement/lifetime; native exchange allows audio to continue freely.
     public func copyScope(unit: Int, into destination: UnsafeMutablePointer<RedbirdScopeFrame>) -> Bool {
@@ -355,6 +374,12 @@ public final class RenderKernel {
         }
         switch id {
         case .lfoRateJunoDCO, .lfoRateWavetable: break
+        case .d9Engine,
+             .d9LinnPanBD, .d9LinnPanSD, .d9LinnPanLT, .d9LinnPanMT, .d9LinnPanHT,
+             .d9LinnPanRS, .d9LinnPanCP, .d9LinnPanHH, .d9LinnPanCR, .d9LinnPanRD,
+             .d9LinnTuneRS, .d9LinnTuneCP, .d9LinnTuneHH,
+             .d9LinnChipBD, .d9LinnChipSD, .d9LinnChipLT, .d9LinnChipMT, .d9LinnChipHT,
+             .d9LinnChipRS, .d9LinnChipCP, .d9LinnChipHH, .d9LinnChipCR, .d9LinnChipRD: break
         case .waveSkew303, .waveSkewMini3, .waveSkewJunoDCO, .waveSkewSupersaw, .waveSkewFM2, .waveSkewWavetable: break
         case .analogDrift303, .analogDriftMini3, .analogDriftJunoDCO, .analogDriftSupersaw, .analogDriftFM2, .analogDriftWavetable: break
         case .filterOrder303, .filterOrderMini3, .filterOrderJunoDCO, .filterOrderSupersaw, .filterOrderFM2, .filterOrderWavetable: break

@@ -124,6 +124,9 @@ extension AudioEngine {
             patch.shape = au.parameterValue(ids[i][4]); patch.spread = au.parameterValue(ids[i][5]); patch.motion = au.parameterValue(ids[i][6])
             if patch != state.synthPatch { state.synthPatch = patch }
         }
+        var linn = tr909State.linnDrumPatch
+        for id in ParameterID.linnDrumIDs { linn.setParameter(id, value: au.parameterValue(id)) }
+        if linn != tr909State.linnDrumPatch { tr909State.linnDrumPatch = linn }
         }
     }
 }
@@ -229,7 +232,7 @@ extension AudioEngine {
         VStack(alignment: .leading, spacing: 0) {
             // AU Control bar
             HStack(spacing: 12) {
-                Text("AUv3 · v1.5.0").font(.system(size: 10, weight: .bold, design: .monospaced))
+                Text("AUv3 · v1.6.0").font(.system(size: 10, weight: .bold, design: .monospaced))
                     .padding(.horizontal, 6).padding(.vertical, 3)
                     .background(RackDesign.cyan.opacity(0.2))
                     .foregroundColor(RackDesign.cyan)

@@ -5,6 +5,9 @@ import RedbirdCore
     func builtinModID(unit: Int) -> String? { (2...3).contains(unit) ? loadedModIDs[unit - 2] : nil }
 
     func drumKitTitle(unit: Int) -> String {
+        if unit == 3 && tr909State.engineKind.isLinn {
+            return tr909State.engineKind.shortTitle
+        }
         guard let id = builtinModID(unit: unit) else { return "Werkssamples" }
         if UserDrumKits.uuid(for: id) != nil { return "Eigenes Kit" }
         return BuiltinModCatalog.preset(id: id)?.name ?? "Werkssamples"
@@ -30,7 +33,7 @@ import RedbirdCore
             }
             return try prepareSamples(urls: urls)
         }.value
-        try replacePreparedSamples(samples)
+        try replacePreparedSamples(samples, unit: unit)
         loadedModIDs = ids
         audioUnitHost?.updateSongDocument(songDocument(title: documentTitle))
     }
@@ -56,7 +59,7 @@ import RedbirdCore
         guard !isLoadingBuiltinMod else { throw RackDocumentError.invalid("Ein Klangset wird bereits vorbereitet.") }
         let urls = try Self.urlsForBuiltinKits(ids, fallback: DrumSampleManager.bundledURLs(), current: presetSampleURLs, unit: unit)
         guard ids != loadedModIDs || urls != presetSampleURLs else { return }
-        try replaceSamples(urls: urls)
+        try replaceSamples(urls: urls, unit: unit)
         loadedModIDs = ids
         audioUnitHost?.updateSongDocument(songDocument(title: documentTitle))
     }

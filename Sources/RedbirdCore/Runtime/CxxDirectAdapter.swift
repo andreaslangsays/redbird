@@ -192,6 +192,29 @@ final class CxxDirectAdapter {
         redbird_engine_set_scope_enabled(engine, Int32(unit), enabled)
     }
 
+    /// HOST access. Prepares new OpenRB drum sample bank(s) off the audio thread
+    /// and stages them atomically for click-free, live playback adoption.
+    func hotSwapSamples(_ samples: PreparedSampleLibrary, unit: Int? = nil) {
+        let targets: [Int]
+        if let unit, unit == 2 || unit == 3 { targets = [unit] }
+        else { targets = [2, 3] }
+        for target in targets {
+            guard let bank = redbird_sample_bank_create() else { continue }
+            let range = target == 2 ? (1000...1024) : (1025...1045)
+            for id in range {
+                if let s = samples.getSample(id: id) {
+                    redbird_sample_bank_set(bank, Int32(id), s.ptr, Int32(s.count), s.sourceSampleRate)
+                }
+            }
+            _ = redbird_engine_swap_drum_samples(engine, Int32(target), bank)
+        }
+    }
+
+    /// HOST access. Reclaims retired drum sample banks once no audio voice uses them.
+    func reclaimDrumSamples() {
+        redbird_engine_reclaim_drum_samples(engine)
+    }
+
     func copyScope(unit: Int, into destination: UnsafeMutablePointer<RedbirdScopeFrame>) -> Bool {
         guard (0..<2).contains(unit) else {
             destination.pointee.generation = 0

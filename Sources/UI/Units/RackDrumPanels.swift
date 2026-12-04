@@ -18,7 +18,13 @@ import RedbirdCore
             stepAction: { state.toggleStepForSelectedInstrument(step: $0) },
             setStepAction: { step, val in state.setStepForSelectedInstrument(step: step, on: val > 0) },
             channelTitle: channelTitle, variant: variant,
-            audition: { if $0 > 0 { engine.controller.liveNoteOn(unit: 2, note: $0, velocity: 0.8) } }) {
+            audition: { if $0 > 0 { engine.controller.liveNoteOn(unit: 2, note: $0, velocity: 0.8) } },
+            headerAccessory: {
+                RackPopupMenu(engine.builtinModID(unit: 2).flatMap(BuiltinModCatalog.preset)?.name ?? "Werkssamples", width: 135,
+                    items: [RackPopupItem("Werkssamples") { engine.openBuiltinMod(nil, unit: 2) }] + BuiltinModCatalog.presets.map { preset in
+                        RackPopupItem(preset.name, id: preset.id) { engine.openBuiltinMod(preset, unit: 2) }
+                    }).accessibilityLabel("Drum 1 Klangset")
+            }) {
                 RackPatternRail(title: "PATTERN", bank: state.controlBinding(\.selectedBank), pattern: state.controlBinding(\.selectedPatternInBank), length: Binding(get: { state.currentPattern.stepCount }, set: { state.currentPattern.stepCount = $0 }), editorTitle: "Raster", editorActive: editorTarget == 2,
                     toggleEditor: { editorTarget = editorTarget == 2 ? nil : 2 }, randomize: { PatternOperations.randomizeTR808(pattern: &state.currentPattern) }, clear: { state.clearCurrentPattern() },
                     copy: { PatternClipboard.shared.copy(state.currentPattern) }, paste: { if let pattern = PatternClipboard.shared.copiedTR808 { state.currentPattern = pattern } },
@@ -52,27 +58,81 @@ import RedbirdCore
     @Binding var editorTarget: Int?
     private var state: TR909State { engine.tr909State }
     @StateObject private var presentation: RackPresentationObserver
+    @State private var showsLinnEditor = false
     init(engine: AudioEngine, editorTarget: Binding<Int?>) {
         self.engine = engine; _editorTarget = editorTarget
         _presentation = StateObject(wrappedValue: RackPresentationObserver.drums909(engine.tr909State))
     }
     var body: some View {
         let _ = presentation
-        RackDrumMachine(state: state, engine: engine, title: "Drum 2", unit: 3, channels: RackDrumCatalog.channels909, playback: engine.playbackIndicators[3], selected: state.controlBinding(\.selectedInstrument),
+        let isLinn = state.engineKind.isLinn
+        RackDrumMachine(state: state, engine: engine, title: isLinn ? state.engineKind.shortTitle : "Drum 2", unit: 3, channels: RackDrumCatalog.channels909, playback: engine.playbackIndicators[3], selected: state.controlBinding(\.selectedInstrument),
             stepValues: state.currentPattern.steps[state.selectedInstrument], length: state.currentPattern.stepCount,
             stepAction: { state.handleStepClick(step: $0, commandKey: NSEvent.modifierFlags.contains(.command), optionKey: NSEvent.modifierFlags.contains(.option)) },
             setStepAction: { step, val in state.setStepForSelectedInstrument(step: step, value: val) },
-            channelTitle: { RackDrumCatalog.channels909[$0].title }, variant: { _ in nil },
-            audition: { if $0 > 0 { engine.controller.liveNoteOn(unit: 3, note: $0, velocity: 0.8) } }, flam: state.controlBinding(\.flamButtonActive)) {
+            channelTitle: { state.channelDisplayLabel(for: $0) }, variant: { _ in nil },
+            audition: { if $0 > 0 { engine.controller.liveNoteOn(unit: 3, note: $0, velocity: 0.8) } }, flam: state.controlBinding(\.flamButtonActive),
+            darkOverride: isLinn,
+            subtitleOverride: isLinn ? "LINN EPROM" : "RHYTHM COMPOSER",
+            controlTitle: { id, fallback in
+                guard isLinn else { return fallback }
+                switch id {
+                case .d9BdAttack, .d9SdTone: return "FILT"
+                case .d9SdSnappy: return "DEC"
+                case .d9ChDecay: return "HH.D"
+                default: return fallback
+                }
+            },
+            headerAccessory: {
+                HStack(spacing: 4) {
+                    RackPopupMenu(state.engineKind.shortTitle, width: 78, items: Drum909EngineKind.allCases.map { kind in
+                        RackPopupItem(kind.title, id: "d9_eng_\(kind.rawValue)") { state.setLinnEngine(kind) }
+                    }).accessibilityLabel("Drum 2 Engine")
+                    if isLinn {
+                        RackPopupMenu(state.activeLinnKitTitle, width: 112, items: linnKitMenuItems)
+                            .accessibilityLabel("Linn PROM-Kit")
+                        Button("PROM") { showsLinnEditor = true }
+                            .buttonStyle(RackButtonStyle(selected: !state.linnChipIDs.allSatisfy({ $0 == nil }), tint: RackDesign.amber, compact: true, height: 18))
+                            .accessibilityLabel("Linn Sound- und PROM-Editor öffnen")
+                            .help("LinnDrum PROM-Chips (378 Chips), Tuning & Stereo-Pan bearbeiten")
+                    } else {
+                        RackPopupMenu(engine.builtinModID(unit: 3).flatMap(BuiltinModCatalog.preset)?.name ?? "Werkssamples", width: 120,
+                            items: [RackPopupItem("Werkssamples") { engine.openBuiltinMod(nil, unit: 3) }] + BuiltinModCatalog.presets.map { preset in
+                                RackPopupItem(preset.name, id: preset.id) { engine.openBuiltinMod(preset, unit: 3) }
+                            }).accessibilityLabel("Drum 2 Klangset")
+                    }
+                }
+            }) {
                 RackPatternRail(title: "PATTERN", bank: state.controlBinding(\.selectedBank), pattern: state.controlBinding(\.selectedPatternInBank), length: Binding(get: { state.currentPattern.stepCount }, set: { state.currentPattern.stepCount = $0 }), editorTitle: "Raster", editorActive: editorTarget == 3,
                     toggleEditor: { editorTarget = editorTarget == 3 ? nil : 3 }, randomize: { PatternOperations.randomizeTR909(pattern: &state.currentPattern) }, clear: { state.clearCurrentPattern() },
                     copy: { PatternClipboard.shared.copy(state.currentPattern) }, paste: { if let pattern = PatternClipboard.shared.copiedTR909 { state.currentPattern = pattern } },
                     load: { engine.openPattern(unit: 3) }, save: { engine.savePattern(unit: 3) }, compact: true)
         }
+        .sheet(isPresented: $showsLinnEditor) {
+            LinnDrumVoiceEditor(state: state) { inst in
+                engine.controller.liveNoteOn(unit: 3, note: inst, velocity: 0.85)
+            }
+        }
+    }
+
+    private var linnKitMenuItems: [RackPopupItem] {
+        var items: [RackPopupItem] = [
+            RackPopupItem("Werk-EPROMs (\(state.engineKind.shortTitle))", id: "linn_factory") { state.applyLinnKit(nil) },
+            RackPopupItem("Percussion (Congas · CB · Cab · Tamb)", id: "linn_perc") { state.applyLinnPercussionSet() },
+            RackPopupItem("── KLASSIKER-KITS ──") {}
+        ]
+        for kit in LinnDrumCatalog.classicKits {
+            items.append(RackPopupItem(kit.name, id: "linn_kit_\(kit.id)") { state.applyLinnKit(kit.index) })
+        }
+        items.append(RackPopupItem("── GENRE-KITS ──") {})
+        for kit in LinnDrumCatalog.genreKits {
+            items.append(RackPopupItem(kit.name, id: "linn_kit_\(kit.id)") { state.applyLinnKit(kit.index) })
+        }
+        return items
     }
 }
 
-@MainActor private struct RackDrumMachine<State: RackMixState, Rail: View>: View {
+@MainActor private struct RackDrumMachine<State: RackMixState, HeaderAccessory: View, Rail: View>: View {
     let state: State
     let engine: AudioEngine
     let title: String
@@ -88,19 +148,25 @@ import RedbirdCore
     let variant: (Int) -> Binding<Bool>?
     let audition: (Int) -> Void
     var flam: Binding<Bool>?
+    var darkOverride: Bool? = nil
+    var subtitleOverride: String? = nil
+    var controlTitle: ((ParameterID, String) -> String)? = nil
+    @ViewBuilder let headerAccessory: () -> HeaderAccessory
     @ViewBuilder let rail: () -> Rail
-    private var dark: Bool { unit == 2 }
+    private var dark: Bool { darkOverride ?? (unit == 2) }
+    private var isLinnTheme: Bool { unit == 3 && dark }
     @State private var stepPage = 0
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(title).font(.system(size: 18, weight: .heavy, design: .rounded))
-                    .foregroundStyle(dark ? RackDesign.orange : Color(white: 0.2))
-                RackPopupMenu(engine.builtinModID(unit: unit).flatMap(BuiltinModCatalog.preset)?.name ?? "Werkssamples", width:135, items:[RackPopupItem("Werkssamples"){engine.openBuiltinMod(nil,unit:unit)}] + BuiltinModCatalog.presets.map { preset in RackPopupItem(preset.name,id:preset.id){engine.openBuiltinMod(preset,unit:unit)} }).accessibilityLabel("\(title) Klangset")
-                Spacer()
-                Text("RHYTHM COMPOSER").font(.system(size: 8, weight: .bold, design: .monospaced)).foregroundStyle(dark ? Color(white: 0.6) : Color(white: 0.35))
-            }.padding(.horizontal, 16).frame(height: 26)
+            HStack(spacing: 6) {
+                Text(title).font(.system(size: isLinnTheme ? 15 : 18, weight: .heavy, design: .rounded))
+                    .foregroundStyle(isLinnTheme ? RackDesign.amber : dark ? RackDesign.orange : Color(white: 0.2))
+                    .lineLimit(1)
+                headerAccessory()
+                Spacer(minLength: 2)
+                Text(subtitleOverride ?? "RHYTHM COMPOSER").font(.system(size: 8, weight: .bold, design: .monospaced)).foregroundStyle(dark ? Color(white: 0.6) : Color(white: 0.35)).lineLimit(1)
+            }.padding(.horizontal, unit == 3 ? 10 : 16).frame(height: 26)
             HStack(alignment: .top, spacing: 0) {
                 rail().frame(height: RackDesignLayout.drumBodyHeight)
                 VStack(spacing: 2) {
@@ -109,11 +175,11 @@ import RedbirdCore
                             VStack(spacing: 2) {
                                 Button(channelTitle(channel.id)) { selected = channel.id; audition(channel.id) }
                                     .font(.system(size: 9, weight: .heavy, design: .monospaced))
-                                    .foregroundStyle(selected == channel.id ? RackDesign.orange : dark ? Color(white: 0.85) : Color(white: 0.15))
+                                    .foregroundStyle(selected == channel.id ? (isLinnTheme ? RackDesign.amber : RackDesign.orange) : dark ? Color(white: 0.85) : Color(white: 0.15))
                                     .buttonStyle(.plain).frame(height: 16)
                                     .accessibilityLabel("\(title) \(channelTitle(channel.id)) auswählen und vorhören")
                                 ForEach(channel.controls) { control in
-                                    RackDescriptorKnob(state: state, control: control, dark: dark)
+                                    RackDescriptorKnob(state: state, control: control, dark: dark, titleOverride: controlTitle?(control.id, control.title))
                                 }
                                 if let binding = variant(channel.id) {
                                     Button { binding.wrappedValue.toggle() } label: {
@@ -122,13 +188,13 @@ import RedbirdCore
                                     }.buttonStyle(.plain).accessibilityLabel("\(title) \(channel.title) Variante")
                                 }
                             }.frame(maxWidth: .infinity).frame(height: 126, alignment: .top)
-                                .background(selected == channel.id ? RackDesign.orange.opacity(0.08) : Color.clear)
+                                .background(selected == channel.id ? (isLinnTheme ? RackDesign.amber : RackDesign.orange).opacity(0.09) : Color.clear)
                         }
                     }
                     if let flam {
                         HStack {
                             Button("FLAM") { flam.wrappedValue.toggle() }.buttonStyle(RackButtonStyle(selected: flam.wrappedValue, compact: true, height: 16))
-                            Text("⌘ Hit · ⌥ Accent · ⌘⌥ Flam").font(.system(size: 8)).foregroundStyle(Color(white: 0.3))
+                            Text("⌘ Hit · ⌥ Accent · ⌘⌥ Flam").font(.system(size: 8)).foregroundStyle(dark ? Color(white: 0.65) : Color(white: 0.3))
                             Spacer()
                         }.frame(height: 16)
                     } else {
@@ -137,11 +203,12 @@ import RedbirdCore
                     CompactStepPagePicker(page: $stepPage)
                     stepKeys
                 }.padding(.horizontal, 6)
-                RackMixerStrip(state: state, solo: engine.soloState, unit: unit, compact: true).frame(height: RackDesignLayout.drumBodyHeight)
+                RackMixerStrip(state: state, solo: engine.soloState, unit: unit, compact: true, fxState: engine.fxState).frame(height: RackDesignLayout.drumBodyHeight)
             }
         }
         .background {
-            if dark { LinearGradient(colors: [Color(red: 0.24, green: 0.21, blue: 0.18), Color(white: 0.1)], startPoint: .top, endPoint: .bottom) }
+            if isLinnTheme { LinearGradient(colors: [Color(red: 0.22, green: 0.19, blue: 0.17), Color(red: 0.11, green: 0.095, blue: 0.085)], startPoint: .top, endPoint: .bottom) }
+            else if dark { LinearGradient(colors: [Color(red: 0.24, green: 0.21, blue: 0.18), Color(white: 0.1)], startPoint: .top, endPoint: .bottom) }
             else { LinearGradient(colors: [Color(red: 0.84, green: 0.83, blue: 0.77), Color(red: 0.73, green: 0.72, blue: 0.66)], startPoint: .top, endPoint: .bottom) }
         }.frame(height: RackDesignLayout.drumHeight).overlay(RoundedRectangle(cornerRadius: 3).stroke(Color.black))
     }
@@ -183,12 +250,12 @@ import RedbirdCore
     }
     private func stepColor(_ index: Int) -> Color {
         guard index < length else { return Color(white: 0.3) }
-        if !dark {
+        if unit == 3 {
             switch stepValues[index] {
             case 1: return RackDesign.orange
             case 2: return Color(red: 1, green: 0.85, blue: 0.2)
             case 3, 4: return Color(red: 0.75, green: 0.55, blue: 0.95)
-            default: return Color(red: 0.72, green: 0.71, blue: 0.65)
+            default: return isLinnTheme ? Color(red: 0.40, green: 0.37, blue: 0.33) : Color(red: 0.72, green: 0.71, blue: 0.65)
             }
         }
         return [Color(red: 0.85, green: 0.19, blue: 0.12), RackDesign.orange, Color(red: 0.95, green: 0.77, blue: 0.15), Color(white: 0.8)][index % 16 / 4]

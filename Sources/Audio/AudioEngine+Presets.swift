@@ -21,6 +21,11 @@ import RedbirdCore
         var preset = InstrumentSoundPreset(metadata: .init(name: name), family: family, engine: family == .tb303 ? .cxx303 : .cxxDrums,
                                            parameters: parameters, kit: kit)
         if unit < 2 { let patch = unit == 0 ? synth1State.synthPatch : synth2State.synthPatch; preset.engine = patch.kind.descriptor; if patch.kind != .tb303 { preset.synthPatch = patch } }
+        if unit == 3 {
+            let patch = tr909State.linnDrumPatch
+            preset.engine = patch.engine.descriptor
+            if patch != LinnDrumPatch() { preset.linnDrumPatch = patch }
+        }
         try preset.validate(); return preset
     }
     func rackPreset(name: String) throws -> RackSoundPreset {
@@ -62,8 +67,11 @@ import RedbirdCore
         withSynthControlRestore(units: synthUnits) {
             if document.kind == .instrument, let unit, unit < 2, let preset = document.instrument {
                 if unit == 0 { synth1State.synthPatch = preset.synthPatch ?? SynthPatch() } else { synth2State.synthPatch = preset.synthPatch ?? SynthPatch() }
+            } else if document.kind == .instrument, unit == 3, let preset = document.instrument {
+                tr909State.linnDrumPatch = preset.linnDrumPatch ?? LinnDrumPatch()
             } else if let rack = document.rack {
                 synth1State.synthPatch = rack.instruments[0].synthPatch ?? SynthPatch(); synth2State.synthPatch = rack.instruments[1].synthPatch ?? SynthPatch()
+                tr909State.linnDrumPatch = rack.instruments[3].linnDrumPatch ?? LinnDrumPatch()
             }
             let values = Dictionary(uniqueKeysWithValues: assignments.map { ($0.address, $0.value) })
             if document.kind == .rack {
@@ -79,7 +87,10 @@ import RedbirdCore
     private func checkCompatible(_ preset: InstrumentSoundPreset, unit: Int) throws {
         let expected: InstrumentFamily = unit < 2 ? .tb303 : unit == 2 ? .tr808 : .tr909
         guard preset.family == expected else { throw RackDocumentError.invalid("Preset gehört zu einem anderen Instrumententyp.") }
-        guard preset.engine == (expected == .tb303 ? (preset.synthPatch?.kind.descriptor ?? .cxx303) : .cxxDrums) else { throw RackDocumentError.invalid("Diese Engine oder Engine-Version ist noch nicht verfügbar: \(preset.engine.id) v\(preset.engine.version).") }
+        let expectedEngine: EngineDescriptor = expected == .tb303
+            ? (preset.synthPatch?.kind.descriptor ?? .cxx303)
+            : (expected == .tr909 ? (preset.linnDrumPatch?.engine.descriptor ?? .cxxDrums) : .cxxDrums)
+        guard preset.engine == expectedEngine else { throw RackDocumentError.invalid("Diese Engine oder Engine-Version ist noch nicht verfügbar: \(preset.engine.id) v\(preset.engine.version).") }
         if let kit = preset.kit {
             guard usesFactoryKit(expected) || builtinModID(unit: unit) != nil else {
                 throw RackDocumentError.invalid("Die aktuell geladenen Samples gehören zu keinem registrierten Drumkit.")

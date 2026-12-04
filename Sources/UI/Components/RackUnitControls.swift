@@ -74,11 +74,38 @@ extension TR909State: RackMixState {
     }
 }
 
+@MainActor private final class GlobalFXPowerObserver: ObservableObject {
+    @Published var distOn: Bool
+    @Published var pcfOn: Bool
+    @Published var compOn: Bool
+    @Published var delayOn: Bool
+    private var cancellables = Set<AnyCancellable>()
+    init(_ fxState: MasterFXState?) {
+        distOn = fxState?.distOn ?? true
+        pcfOn = fxState?.pcfOn ?? true
+        compOn = fxState?.compOn ?? true
+        delayOn = fxState?.delayOn ?? true
+        guard let fxState else { return }
+        fxState.$distOn.removeDuplicates().sink { [weak self] v in if self?.distOn != v { self?.distOn = v } }.store(in: &cancellables)
+        fxState.$pcfOn.removeDuplicates().sink { [weak self] v in if self?.pcfOn != v { self?.pcfOn = v } }.store(in: &cancellables)
+        fxState.$compOn.removeDuplicates().sink { [weak self] v in if self?.compOn != v { self?.compOn = v } }.store(in: &cancellables)
+        fxState.$delayOn.removeDuplicates().sink { [weak self] v in if self?.delayOn != v { self?.delayOn = v } }.store(in: &cancellables)
+    }
+}
+
 @MainActor struct RackMixerStrip<State: RackMixState>: View {
     @ObservedObject var state: State
     @ObservedObject var solo: RackSoloState
+    @StateObject private var globalPower: GlobalFXPowerObserver
     let unit: Int
     var compact = false
+    init(state: State, solo: RackSoloState, unit: Int, compact: Bool = false, fxState: MasterFXState? = nil) {
+        self.state = state
+        self.solo = solo
+        self.unit = unit
+        self.compact = compact
+        _globalPower = StateObject(wrappedValue: GlobalFXPowerObserver(fxState))
+    }
     private var ids: [ParameterID] { [[.s1Volume, .s1Pan, .s1DelaySend], [.s2Volume, .s2Pan, .s2DelaySend], [.d8Volume, .d8Pan, .d8DelaySend], [.d9Volume, .d9Pan, .d9DelaySend]][unit] }
     var body: some View {
         Group {
@@ -118,10 +145,10 @@ extension TR909State: RackMixState {
                 RackFader("VOL", value: state.controlBinding(\.volume), publisher: state.rackVolumePublisher, height: 52, showMixerGain:true).midiLearnParameter(ids[0])
             }
             HStack(spacing: 3) {
-                Button("DIST") { state.distOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.distOn, compact: true, height: 18))
-                Button("PCF") { state.pcfOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.pcfOn, compact: true, height: 18))
+                fxButton("DIST", enabled: state.distOn, globalOn: globalPower.distOn, height: 18) { state.distOn.toggle() }
+                fxButton("PCF", enabled: state.pcfOn, globalOn: globalPower.pcfOn, height: 18) { state.pcfOn.toggle() }
             }
-            Button("COMP") { state.compOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.compOn, compact: true, height: 18))
+            fxButton("COMP", enabled: state.compOn, globalOn: globalPower.compOn, height: 18) { state.compOn.toggle() }
         }.padding(4).frame(height: RackDesignLayout.drumBodyHeight, alignment: .top)
     }
     private var soloButton: some View {
@@ -135,12 +162,24 @@ extension TR909State: RackMixState {
         RackKnob("PAN", value: state.controlBinding(\.pan), publisher: state.rackPanPublisher, diameter: size, dark: dark).midiLearnParameter(ids[1])
     }
     private func delayKnob(_ size: CGFloat, dark: Bool) -> some View {
-        RackKnob("DLY", value: state.controlBinding(\.delaySend), publisher: state.rackDelayPublisher, diameter: size, dark: dark, defaultValue: 0).midiLearnParameter(ids[2])
+        RackKnob("DLY", value: state.controlBinding(\.delaySend), publisher: state.rackDelayPublisher, diameter: size, tint: globalPower.delayOn ? RackDesign.cyan : Color(white: 0.45), dark: dark, defaultValue: 0)
+            .opacity(globalPower.delayOn ? 1.0 : 0.55)
+            .help(globalPower.delayOn ? "Delay-Send" : "Delay-Send (Global DELAY ist AUS)")
+            .midiLearnParameter(ids[2])
+    }
+    private func fxButton(_ title: String, enabled: Bool, globalOn: Bool, height: CGFloat, action: @escaping () -> Void) -> some View {
+        let helpText: String
+        if enabled && globalOn { helpText = "\(title): aktiv im Signalweg" }
+        else if enabled { helpText = "\(title): im Kanal aktiviert, aber Global \(title) ist AUS (Master-Effekte)" }
+        else { helpText = "\(title): aus (Bypass)" }
+        return Button(title, action: action)
+            .buttonStyle(RackButtonStyle(selected: enabled, tint: globalOn ? RackDesign.orange : Color(white: 0.48), compact: true, height: height))
+            .help(helpText)
     }
     @ViewBuilder private var routingButtons: some View {
-        Button("DIST") { state.distOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.distOn, compact: true, height: 21))
-        Button("PCF") { state.pcfOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.pcfOn, compact: true, height: 21))
-        Button("COMP") { state.compOn.toggle() }.buttonStyle(RackButtonStyle(selected: state.compOn, compact: true, height: 21))
+        fxButton("DIST", enabled: state.distOn, globalOn: globalPower.distOn, height: 21) { state.distOn.toggle() }
+        fxButton("PCF", enabled: state.pcfOn, globalOn: globalPower.pcfOn, height: 21) { state.pcfOn.toggle() }
+        fxButton("COMP", enabled: state.compOn, globalOn: globalPower.compOn, height: 21) { state.compOn.toggle() }
     }
 }
 
