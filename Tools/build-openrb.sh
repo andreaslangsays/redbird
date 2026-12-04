@@ -34,10 +34,21 @@ if ! cmp -s "$RB_TEMP/libredbird_openrb.a" "$RB_BUILD/libredbird_openrb.a" ||
         -output "$RB_TEMP/RedbirdOpenRB.xcframework"
     set -- "$RB_TEMP/RedbirdOpenRB.xcframework/"*/libredbird_openrb.a
     RB_SLICE=$(basename "$(dirname "$1")")
+    RB_SLICE_CHANGED=false
+    for RB_OLD_SLICE in "$RB_FRAMEWORK"/macos-*; do
+        [ -d "$RB_OLD_SLICE" ] || continue
+        if [ "$(basename "$RB_OLD_SLICE")" != "$RB_SLICE" ]; then
+            rm -rf "$RB_OLD_SLICE"
+            RB_SLICE_CHANGED=true
+        fi
+    done
     mkdir -p "$RB_FRAMEWORK/$RB_SLICE"
     mv "$1" "$RB_FRAMEWORK/$RB_SLICE/libredbird_openrb.a"
     if ! cmp -s "$RB_TEMP/RedbirdOpenRB.xcframework/Info.plist" "$RB_FRAMEWORK/Info.plist"; then
         mv "$RB_TEMP/RedbirdOpenRB.xcframework/Info.plist" "$RB_FRAMEWORK/Info.plist"
     fi
     mv "$RB_TEMP/libredbird_openrb.a" "$RB_BUILD/libredbird_openrb.a"
+    if [ "$RB_SLICE_CHANGED" = true ]; then
+        rm -rf "$RB_ROOT/.build/build.db" "$RB_ROOT/.build/workspace-state.json"
+    fi
 fi

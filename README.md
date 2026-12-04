@@ -24,6 +24,19 @@
 
 ---
 
+## ⬇️ Download (macOS Standalone + AUv3)
+
+Each release provides native macOS `.pkg` installers (including `Redbird.app` and the embedded `Redbird: Rack` AUv3 plugin) on the [GitHub Releases](https://github.com/andreaslangsays/redbird/releases/latest) page:
+
+| Variant | Architecture | Download (Latest) | Download (v1.6.0) |
+| :--- | :--- | :--- | :--- |
+| **Apple Silicon** | `arm64` (M1 / M2 / M3 / M4) | [Redbird-arm64-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/latest/download/Redbird-arm64-Installer.pkg) | [Redbird-v1.6.0-arm64-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/download/v1.6.0/Redbird-v1.6.0-arm64-Installer.pkg) |
+| **Universal Binary** | `arm64 + x86_64` (Apple Silicon & Intel) | [Redbird-universal-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/latest/download/Redbird-universal-Installer.pkg) | [Redbird-v1.6.0-universal-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/download/v1.6.0/Redbird-v1.6.0-universal-Installer.pkg) |
+
+> Checksums: [SHA256SUMS.txt](https://github.com/andreaslangsays/redbird/releases/latest/download/SHA256SUMS.txt) · All releases: [github.com/andreaslangsays/redbird/releases](https://github.com/andreaslangsays/redbird/releases)
+
+---
+
 ## What's new in 1.6.0
 
 - **LinnDrum / LM-1 / Linn 9000 Engine on Drum 2**: Switch Drum 2 live between **TR-909**, **Linn 1980 (LM-1)**, **Linn 1982 (LinnDrum)**, and **Linn 1984 (Linn 9000)** with 2× oversampled 8-bit μ-law procedural EPROM synthesis, sample-clock tuning (`-12..+12 st`), Hi-Hat Decay VCA & choke, analog reconstruction filters, per-voice stereo panning, 20 classic/genre kits, a one-click Percussion set, and 378 swappable PROM chips via the **PROM** editor. All parameters persist in songs, presets, automation, and AUv3 state.
@@ -249,15 +262,20 @@ swift test
 
 ### Packaging Application & Installer
 
-Run the included packaging script to build the OpenRB library and create the local `.app` bundle and standalone `.pkg` installer:
+Run the included packaging script to build the OpenRB library and create the local `.app` bundle and standalone `.pkg` installer (defaults to the host architecture, e.g. `arm64` on Apple Silicon):
 
 ```bash
+# Host architecture only (e.g. arm64 on Apple Silicon)
 sh Tools/package-app.sh
+
+# Universal Binary (arm64 + x86_64; requires Rust targets aarch64-apple-darwin & x86_64-apple-darwin)
+sh Tools/package-app.sh --universal
 ```
 
 The output artifacts will be available in `.build/`:
-- `.build/Redbird.app`
+- `.build/Redbird.app` (with embedded `RedbirdAU.appex`)
 - `.build/Redbird-Installer.pkg`
+- `.build/Redbird-v1.6.0-<arch>-Installer.pkg` (`arm64` or `universal`)
 
 ---
 

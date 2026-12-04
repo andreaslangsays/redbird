@@ -31,10 +31,16 @@ CURRENT_VERSION=$(sed -n 's/.*<key>CFBundleShortVersionString<\/key><string>\(.*
 if [ -n "$CURRENT_VERSION" ] && [ -d "$RB_ROOT/.build" ]; then
     for pkg in "$RB_ROOT/.build/Redbird-v"*-Installer.pkg; do
         [ -f "$pkg" ] || continue
-        if [ "$pkg" != "$RB_ROOT/.build/Redbird-v$CURRENT_VERSION-Installer.pkg" ]; then
-            rm -f "$pkg"
-            printf 'Veraltetes Paket entfernt: %s\n' "$(basename "$pkg")"
-        fi
+        case "$pkg" in
+            "$RB_ROOT/.build/Redbird-v$CURRENT_VERSION-Installer.pkg"|\
+            "$RB_ROOT/.build/Redbird-v$CURRENT_VERSION-arm64-Installer.pkg"|\
+            "$RB_ROOT/.build/Redbird-v$CURRENT_VERSION-x86_64-Installer.pkg"|\
+            "$RB_ROOT/.build/Redbird-v$CURRENT_VERSION-universal-Installer.pkg") ;;
+            *)
+                rm -f "$pkg"
+                printf 'Veraltetes Paket entfernt: %s\n' "$(basename "$pkg")"
+                ;;
+        esac
     done
 fi
 
