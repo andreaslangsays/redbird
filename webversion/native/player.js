@@ -35,7 +35,7 @@
     async build(){
       const [wasm,bank]=await Promise.all([
         bytes('redbird.wasm'),bytes('factory.pcm'),
-        this.ctx.audioWorklet.addModule(new URL('worklet.mjs',assetBase))
+        this.ctx.audioWorklet.addModule(new URL('worklet.js',assetBase))
       ]);
       const node=new root.AudioWorkletNode(this.ctx,'redbird-native',{
         numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[2]

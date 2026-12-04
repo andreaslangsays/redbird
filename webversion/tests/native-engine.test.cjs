@@ -16,8 +16,8 @@ const wasm=readFileSync(path.join(__dirname,'../native/redbird.wasm'));
 const model=require('../model.js');
 const rms=samples=>Math.sqrt(samples.reduce((sum,x)=>sum+x*x,0)/samples.length);
 const audio=async()=>{
-  const {NativeEngine}=await import('../native/engine.mjs');
-  const {NativeSequencer}=await import('../native/sequencer.mjs');
+  const {NativeEngine}=await import('../native/engine.js');
+  const {NativeSequencer}=await import('../native/sequencer.js');
   return {NativeEngine,NativeSequencer};
 };
 

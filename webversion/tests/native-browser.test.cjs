@@ -6,7 +6,8 @@ const path=require('node:path');
 const {chromium,webkit}=require('playwright');
 
 const root=path.resolve(__dirname,'..');
-const types={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript','.css':'text/css',
+// Some static hosts serve unregistered extensions as binary downloads.
+const types={'.html':'text/html','.js':'application/javascript','.css':'text/css',
   '.webmanifest':'application/manifest+json','.wasm':'application/wasm','.pcm':'application/octet-stream'};
 let server,browser,url;
 
@@ -40,7 +41,10 @@ test('HTTP playback uses the native AudioWorklet and continues after an offline 
     });
     const ready=async()=>{
       await page.click('#play');
-      await page.waitForFunction(()=>document.documentElement.dataset.audioEngine==='webassembly');
+      await page.waitForFunction(()=>document.documentElement.dataset.audioEngine==='webassembly' ||
+        document.querySelector('#notice.visible'));
+      assert.equal(await page.locator('html').getAttribute('data-audio-engine'),'webassembly',
+        await page.locator('#notice').textContent());
       await page.waitForFunction(()=>{
         const meter=window.__redbirdMeter,data=new Float32Array(256);
         meter?.getFloatTimeDomainData(data);

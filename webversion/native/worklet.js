@@ -1,5 +1,5 @@
-import {NativeEngine} from './engine.mjs';
-import {NativeSequencer} from './sequencer.mjs';
+import {NativeEngine} from './engine.js';
+import {NativeSequencer} from './sequencer.js';
 
 class RedbirdProcessor extends AudioWorkletProcessor {
   constructor() {

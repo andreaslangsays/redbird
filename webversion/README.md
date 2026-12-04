@@ -22,6 +22,16 @@ Offline-Betrieb bereit. Sessions und Audio bleiben lokal auf dem Gerät.
 Beim direkten Öffnen von `index.html` per `file://` läuft die separate
 Web-Audio-Vorschau. Im Rack-Fuß steht jeweils der verwendete DSP-Modus.
 
+## Auf dem Webserver aktualisieren
+
+Die Webdateien einschließlich `sw.js` und `native/` gemeinsam hochladen.
+Der Server muss die Worklet-Module unter `native/*.js` mit einem
+JavaScript-Content-Type wie `text/javascript` oder `application/javascript`
+ausliefern. Ältere Deployments verwendeten `.mjs`. Deren Worklet wird
+abgewiesen, wenn der Server `.mjs` als `application/octet-stream` ausliefert.
+Nach dem Upload die Seite neu laden, damit der neue Service Worker den
+Offline-Cache aktualisiert.
+
 ## Instrumente und Bedienung
 
 - **Zwei Synth-Spuren:** Das Menü **ENGINE** wählt für jede Spur unabhängig
