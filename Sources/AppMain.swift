@@ -25,8 +25,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 public struct RedbirdApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-    
-    public init() {
+
+    /// Executes headless CLI verification flags before SwiftUI/AppKit initializes WindowServer.
+    public static func handleCLIFlagsIfNeeded() {
         if CommandLine.arguments.contains("--verify-builtin-kits") {
             do {
                 let fallback = DrumSampleManager.bundledURLs()
@@ -47,6 +48,10 @@ public struct RedbirdApp: App {
             testParserAndAudio()
             exit(0)
         }
+    }
+    
+    public init() {
+        Self.handleCLIFlagsIfNeeded()
         AppPreferenceMigration.migrateLegacyDomain()
     }
     

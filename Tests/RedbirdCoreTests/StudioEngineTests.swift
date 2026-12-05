@@ -145,4 +145,40 @@ final class StudioEngineTests: XCTestCase {
         XCTAssertTrue(redbird_studio_copy_scope(engine, &scopeFrame))
         XCTAssertGreaterThan(scopeFrame.bucketCount, 0)
     }
+
+    func testMasterPCFAndMasterDistortionFilterMainMix() {
+        guard let engine = redbird_studio_create(44100, 512) else {
+            return XCTFail("Failed to create studio engine")
+        }
+        defer { redbird_studio_destroy(engine) }
+
+        XCTAssertTrue(redbird_studio_configure_track(engine, 0, Int32(REDBIRD_STUDIO_TRACK_DRUMS.rawValue)))
+        let hiSine = makeSineSample(frequency: 6000, frames: 2048)
+        hiSine.withUnsafeBufferPointer { ptr in
+            redbird_studio_load_pad_sample(engine, 0, 0, ptr.baseAddress, Int32(ptr.count), 44100)
+        }
+
+        // Dry Main Mix baseline (PCF disabled)
+        redbird_studio_set_master_param(engine, Int32(RB_STUDIO_MASTER_PCF_ENABLED.rawValue), 0)
+        redbird_studio_trigger_drum(engine, 0, 0, 0.9, false, false)
+        var dryL = [Float](repeating: 0, count: 1024)
+        var dryR = [Float](repeating: 0, count: 1024)
+        redbird_studio_render(engine, 1024, &dryL, &dryR)
+        let dryEnergy = rms(dryL)
+        XCTAssertGreaterThan(dryEnergy, 0.05)
+
+        // Enable PCF globally with masterPcfOn = true -> Main Mix must be strongly low-pass filtered
+        redbird_studio_reset(engine)
+        redbird_studio_set_master_param(engine, Int32(RB_STUDIO_MASTER_PCF_ENABLED.rawValue), 1)
+        redbird_studio_set_master_param(engine, Int32(RB_STUDIO_MASTER_PCF_MASTER_ON.rawValue), 1)
+        redbird_studio_set_master_param(engine, Int32(RB_STUDIO_MASTER_PCF_FREQ.rawValue), 0.05)
+        redbird_studio_set_master_param(engine, Int32(RB_STUDIO_MASTER_PCF_AMT.rawValue), 0.0)
+        redbird_studio_set_master_param(engine, Int32(RB_STUDIO_MASTER_PCF_Q.rawValue), 0.1)
+        redbird_studio_trigger_drum(engine, 0, 0, 0.9, false, false)
+        var wetL = [Float](repeating: 0, count: 1024)
+        var wetR = [Float](repeating: 0, count: 1024)
+        redbird_studio_render(engine, 1024, &wetL, &wetR)
+        let filteredEnergy = rms(wetL)
+        XCTAssertLessThan(filteredEnergy, dryEnergy * 0.45, "Master PCF must audibly filter the Main Mix when enabled")
+    }
 }

@@ -1113,6 +1113,8 @@ import RedbirdNativeEngine
         kernel.enqueue(.setMasterParam(param: RB_STUDIO_MASTER_BPM, value: Float(project.tempo)))
         kernel.enqueue(.setMasterParam(param: RB_STUDIO_MASTER_SHUFFLE, value: project.shuffle))
         kernel.enqueue(.setMasterParam(param: RB_STUDIO_MASTER_VOLUME, value: fx.masterVolume))
+        kernel.enqueue(.setMasterParam(param: RB_STUDIO_MASTER_DIST_MASTER_ON, value: fx.masterDistOn ? 1 : 0))
+        kernel.enqueue(.setMasterParam(param: RB_STUDIO_MASTER_PCF_MASTER_ON, value: fx.masterPcfOn ? 1 : 0))
         kernel.enqueue(.setMasterParam(param: RB_STUDIO_MASTER_COMP_ON, value: fx.masterCompOn ? 1 : 0))
         kernel.enqueue(.setMasterParam(param: RB_STUDIO_MASTER_PEAK_PROTECTION, value: fx.peakProtection))
         kernel.enqueue(.setMasterParam(param: RB_STUDIO_MASTER_PCF_ENABLED, value: fx.pcfEnabled ? 1 : 0))

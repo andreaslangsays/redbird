@@ -18,6 +18,9 @@ jobs:
   build-and-release:
     name: Build arm64 & Universal macOS Installers
     runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      RB_CODESIGN_IDENTITY: "-"
 
     steps:
       - name: Checkout repository

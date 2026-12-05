@@ -183,6 +183,8 @@
   function makeMasterFX(overrides = {}) {
     return Object.assign({
       masterVolume: 0.82,
+      masterDistOn: true,
+      masterPcfOn: true,
       masterCompOn: false,
       peakProtection: 0.5,
       distEnabled: false,

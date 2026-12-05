@@ -362,6 +362,8 @@ public struct StudioTrack: Codable, Equatable, Identifiable {
 /// Shared master effects bus configuration for Studio Mode.
 public struct StudioMasterFX: Codable, Equatable {
     public var masterVolume: Float = 0.82
+    public var masterDistOn: Bool = true
+    public var masterPcfOn: Bool = true
     public var masterCompOn: Bool = false
     public var peakProtection: Float = 0.5
     // PCF
@@ -389,6 +391,34 @@ public struct StudioMasterFX: Codable, Equatable {
     public var compThreshold: Float = 0.5
 
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        masterVolume = try c.decodeIfPresent(Float.self, forKey: .masterVolume) ?? 0.82
+        masterDistOn = try c.decodeIfPresent(Bool.self, forKey: .masterDistOn) ?? true
+        masterPcfOn = try c.decodeIfPresent(Bool.self, forKey: .masterPcfOn) ?? true
+        masterCompOn = try c.decodeIfPresent(Bool.self, forKey: .masterCompOn) ?? false
+        peakProtection = try c.decodeIfPresent(Float.self, forKey: .peakProtection) ?? 0.5
+        pcfEnabled = try c.decodeIfPresent(Bool.self, forKey: .pcfEnabled) ?? false
+        pcfPattern = try c.decodeIfPresent(Int.self, forKey: .pcfPattern) ?? 0
+        pcfIsBP = try c.decodeIfPresent(Bool.self, forKey: .pcfIsBP) ?? false
+        pcfFreq = try c.decodeIfPresent(Float.self, forKey: .pcfFreq) ?? 0.5
+        pcfQ = try c.decodeIfPresent(Float.self, forKey: .pcfQ) ?? 0.5
+        pcfAmt = try c.decodeIfPresent(Float.self, forKey: .pcfAmt) ?? 0.5
+        pcfDec = try c.decodeIfPresent(Float.self, forKey: .pcfDec) ?? 0.5
+        pcfConfiguration = try c.decodeIfPresent(PCFConfiguration.self, forKey: .pcfConfiguration) ?? PCFConfiguration()
+        distEnabled = try c.decodeIfPresent(Bool.self, forKey: .distEnabled) ?? false
+        distAmount = try c.decodeIfPresent(Float.self, forKey: .distAmount) ?? 0.5
+        distShape = try c.decodeIfPresent(Float.self, forKey: .distShape) ?? 0.5
+        delayEnabled = try c.decodeIfPresent(Bool.self, forKey: .delayEnabled) ?? false
+        delaySteps = try c.decodeIfPresent(Int.self, forKey: .delaySteps) ?? 3
+        delayIsTriplet = try c.decodeIfPresent(Bool.self, forKey: .delayIsTriplet) ?? false
+        delayFeedback = try c.decodeIfPresent(Float.self, forKey: .delayFeedback) ?? 0.4
+        delayPan = try c.decodeIfPresent(Float.self, forKey: .delayPan) ?? 0.5
+        compEnabled = try c.decodeIfPresent(Bool.self, forKey: .compEnabled) ?? false
+        compRatio = try c.decodeIfPresent(Float.self, forKey: .compRatio) ?? 0.5
+        compThreshold = try c.decodeIfPresent(Float.self, forKey: .compThreshold) ?? 0.5
+    }
 
     public func validate() throws {
         guard [masterVolume, peakProtection, pcfFreq, pcfQ, pcfAmt, pcfDec, distAmount, distShape, delayFeedback, delayPan, compRatio, compThreshold]

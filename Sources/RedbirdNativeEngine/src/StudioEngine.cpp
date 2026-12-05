@@ -168,6 +168,9 @@ struct RedbirdStudioEngine {
     redbird::NativePCFEnvelope pcf_envelope;
     redbird::CustomPCF custom_pcf;
     redbird::TempoDelay delay;
+    redbird::WarmDistortion master_distortion;
+    redbird::PatternFilter master_pcf_l;
+    redbird::PatternFilter master_pcf_r;
     redbird::StereoCompressor master_compressor;
     redbird::PeakProtection peak_protection;
     redbird::StudioMetronome metronome;
@@ -175,6 +178,8 @@ struct RedbirdStudioEngine {
     // Master parameters
     float master_volume = 0.82f;
     float master_gain = 2.0f * redbird::mixer_gain(0.82f);
+    bool master_dist_on = true;
+    bool master_pcf_on = true;
     bool master_comp_on = false;
     double bpm = 124.0;
     float shuffle = 0.0f;
@@ -228,6 +233,9 @@ RedbirdStudioEngine* redbird_studio_create(double sample_rate, int max_frames) {
     engine->pcf_coefficients.prepare(sample_rate);
     engine->pcf_envelope.prepare(sample_rate);
     engine->delay.init(sample_rate);
+    engine->master_distortion.prepare(sample_rate);
+    engine->master_pcf_l.prepare(sample_rate, engine->pcf_coefficients);
+    engine->master_pcf_r.prepare(sample_rate, engine->pcf_coefficients);
     engine->master_compressor.init(sample_rate);
     engine->peak_protection.prepare(sample_rate);
     engine->metronome.prepare(sample_rate);
@@ -249,6 +257,9 @@ void redbird_studio_reset(RedbirdStudioEngine* engine) {
     engine->pcf_envelope.reset();
     engine->custom_pcf.reset_clock();
     engine->delay.reset();
+    engine->master_distortion.reset();
+    engine->master_pcf_l.reset();
+    engine->master_pcf_r.reset();
     engine->master_compressor.reset();
     engine->peak_protection.reset();
     engine->metronome.reset();
@@ -534,6 +545,8 @@ void redbird_studio_set_master_param(RedbirdStudioEngine* engine, int param_id, 
         case RB_STUDIO_MASTER_COMP_ENABLED: engine->comp_enabled = (value >= 0.5f); break;
         case RB_STUDIO_MASTER_COMP_RATIO: engine->comp_ratio = u; break;
         case RB_STUDIO_MASTER_COMP_THRESHOLD: engine->comp_thres = u; break;
+        case RB_STUDIO_MASTER_PCF_MASTER_ON: engine->master_pcf_on = (value >= 0.5f); break;
+        case RB_STUDIO_MASTER_DIST_MASTER_ON: engine->master_dist_on = (value >= 0.5f); break;
         default: break;
     }
 }
@@ -572,6 +585,8 @@ float redbird_studio_get_master_param(const RedbirdStudioEngine* engine, int par
         case RB_STUDIO_MASTER_COMP_ENABLED: return engine->comp_enabled ? 1.0f : 0.0f;
         case RB_STUDIO_MASTER_COMP_RATIO: return engine->comp_ratio;
         case RB_STUDIO_MASTER_COMP_THRESHOLD: return engine->comp_thres;
+        case RB_STUDIO_MASTER_PCF_MASTER_ON: return engine->master_pcf_on ? 1.0f : 0.0f;
+        case RB_STUDIO_MASTER_DIST_MASTER_ON: return engine->master_dist_on ? 1.0f : 0.0f;
         default: return 0.0f;
     }
 }
@@ -829,6 +844,25 @@ void redbird_studio_render(RedbirdStudioEngine* engine, int num_frames, float* o
             mix_r += dr;
         } else {
             engine->delay.reset();
+        }
+
+        // Master Distortion on Main Mix
+        if (engine->dist_enabled && engine->master_dist_on) {
+            engine->master_distortion.process(mix_l, mix_r, true, engine->dist_amount, engine->dist_shape, engine->distortion_table);
+        } else {
+            engine->master_distortion.reset();
+        }
+
+        // Master PCF (Pattern Controlled Filter) on Main Mix
+        if (engine->pcf_enabled && engine->master_pcf_on) {
+            const double slew = use_custom_pcf ? engine->custom_pcf.slew_seconds() : 0.003;
+            engine->master_pcf_l.set_smoothing(slew);
+            engine->master_pcf_r.set_smoothing(slew);
+            mix_l = engine->master_pcf_l.process(mix_l, pcf_cutoff, pcf_q, pcf_bp, pcf_max_open);
+            mix_r = engine->master_pcf_r.process(mix_r, pcf_cutoff, pcf_q, pcf_bp, pcf_max_open);
+        } else {
+            engine->master_pcf_l.reset();
+            engine->master_pcf_r.reset();
         }
 
         // Master Compressor

@@ -114,7 +114,10 @@ enum RedbirdStudioMasterParam {
     // Compressor
     RB_STUDIO_MASTER_COMP_ENABLED = 50,
     RB_STUDIO_MASTER_COMP_RATIO = 51,
-    RB_STUDIO_MASTER_COMP_THRESHOLD = 52
+    RB_STUDIO_MASTER_COMP_THRESHOLD = 52,
+    // Main Mix Master Bus Inserts (PCF & Distortion)
+    RB_STUDIO_MASTER_PCF_MASTER_ON = 53,
+    RB_STUDIO_MASTER_DIST_MASTER_ON = 54
 };
 
 // Lifecycle

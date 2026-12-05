@@ -229,18 +229,20 @@ enum StudioBottomDockMode: String, CaseIterable, Identifiable {
 
     private func masterStrip(fx: StudioMasterFX) -> some View {
         VStack(spacing: 7) {
-            HStack {
+            HStack(spacing: 4) {
                 Text("MASTER")
                     .font(.system(size: 11.5, weight: .bold, design: .monospaced))
                     .foregroundStyle(RackDesign.amber)
-                Spacer()
-                Button("M-COMP") {
-                    engine.updateMasterFX { $0.masterCompOn.toggle() }
-                }
-                .buttonStyle(RackButtonStyle(selected: fx.masterCompOn, tint: fx.compEnabled ? RackDesign.orange : Color(white: 0.48), compact: true, height: 19))
-                .help(fx.masterCompOn && !fx.compEnabled
-                      ? "Master-Kompressor aktiv, aber Global COMP ist AUS"
-                      : "Kompressor auf die Master-Summe schalten")
+                Spacer(minLength: 2)
+                Button("DST") { engine.updateMasterFX { $0.masterDistOn.toggle() } }
+                    .buttonStyle(RackButtonStyle(selected: fx.masterDistOn, tint: fx.distEnabled ? RackDesign.orange : Color(white: 0.48), compact: true, height: 18))
+                    .help("Distortion auf den Main Mix schalten")
+                Button("PCF") { engine.updateMasterFX { $0.masterPcfOn.toggle() } }
+                    .buttonStyle(RackButtonStyle(selected: fx.masterPcfOn, tint: fx.pcfEnabled ? RackDesign.orange : Color(white: 0.48), compact: true, height: 18))
+                    .help("PCF Filter auf den Main Mix schalten")
+                Button("CMP") { engine.updateMasterFX { $0.masterCompOn.toggle() } }
+                    .buttonStyle(RackButtonStyle(selected: fx.masterCompOn, tint: fx.compEnabled ? RackDesign.orange : Color(white: 0.48), compact: true, height: 18))
+                    .help("Kompressor auf die Master-Summe schalten")
             }
 
             HStack(alignment: .top, spacing: 12) {
@@ -388,8 +390,14 @@ enum StudioBottomDockMode: String, CaseIterable, Identifiable {
     // MARK: - 1. Distortion
     private func distortionSection(fx: StudioMasterFX) -> some View {
         VStack(spacing: 7) {
-            fxPowerHeader("DISTORTION", isOn: fx.distEnabled) {
-                engine.updateMasterFX { $0.distEnabled.toggle() }
+            HStack(spacing: 6) {
+                fxPowerHeader("DISTORTION", isOn: fx.distEnabled) {
+                    engine.updateMasterFX { $0.distEnabled.toggle() }
+                }
+                Spacer(minLength: 4)
+                Button("MASTER") { engine.updateMasterFX { $0.masterDistOn.toggle() } }
+                    .buttonStyle(RackButtonStyle(selected: fx.masterDistOn, tint: fx.distEnabled ? RackDesign.orange : Color(white: 0.48), compact: true, height: 19))
+                    .help("Distortion auf den gesamten Main Mix schalten")
             }
             HStack(spacing: 20) {
                 StudioKnob(
@@ -429,6 +437,9 @@ enum StudioBottomDockMode: String, CaseIterable, Identifiable {
                 fxPowerHeader("PCF", isOn: fx.pcfEnabled) {
                     engine.updateMasterFX { $0.pcfEnabled.toggle() }
                 }
+                Button("MASTER") { engine.updateMasterFX { $0.masterPcfOn.toggle() } }
+                    .buttonStyle(RackButtonStyle(selected: fx.masterPcfOn, tint: fx.pcfEnabled ? RackDesign.orange : Color(white: 0.48), compact: true, height: 19))
+                    .help("PCF Filter auf den gesamten Main Mix schalten")
                 Spacer(minLength: 4)
                 HStack(spacing: 3) {
                     Button("LP") { engine.updateMasterFX { $0.pcfIsBP = false } }

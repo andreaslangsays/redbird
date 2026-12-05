@@ -181,6 +181,16 @@ test('Web Studio Main Mixer & Master FX route per-track DIST/PCF/COMP inserts an
   const addedFilters = mockCtx.created.filters.slice(filtersBefore);
   assert.ok(addedFilters.some(f => f.type === 'bandpass'), 'Track PCF insert inserts a BP filter when pcfIsBP is true');
   assert.ok(audio.masterCompWet.gain.value > 1.0, 'Master Compressor routes wet output when masterCompOn is active');
+  assert.equal(audio.masterPcfWet.gain.value, 1.0, 'Master PCF routes Main Mix wet when pcfEnabled & masterPcfOn are active');
+  assert.equal(audio.masterPcfDry.gain.value, 0.0, 'Master PCF mutes dry bypass when active on Main Mix');
+  assert.equal(audio.masterPcf.type, 'bandpass', 'Master PCF honors LP/BP mode on Main Mix');
+  assert.ok(audio.masterDistWet.gain.value > 0.5, 'Master Distortion routes Main Mix wet when distEnabled & masterDistOn are active');
+
+  // Disabling masterPcfOn cleanly bypasses Master PCF without affecting per-track inserts
+  project.masterFX.masterPcfOn = false;
+  audio.updateMasterFX();
+  assert.equal(audio.masterPcfWet.gain.value, 0.0, 'Master PCF bypasses Main Mix when masterPcfOn is false');
+  assert.equal(audio.masterPcfDry.gain.value, 1.0, 'Master PCF restores dry Main Mix when masterPcfOn is false');
 });
 
 test('Web Studio Piano Roll quantizes start and length of long notes cleanly', () => {

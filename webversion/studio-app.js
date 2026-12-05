@@ -644,11 +644,16 @@
           <div class="st-mix-master">
             <div class="st-mix-ch-head">
               <span style="color:var(--st-amber);font-weight:800">MASTER</span>
-              <button class="st-btn sm ${fx.masterCompOn ? 'active' : ''}" style="margin-left:auto" data-mfx-toggle="masterCompOn">M-COMP</button>
             </div>
             <div class="st-mix-master-knobs">
               ${sliderCtrl('MASTER', fx.masterVolume ?? 0.82, 0, 1, 0.01, 'data-mfx-knob="masterVolume"', null, 0.82, amber)}
               ${sliderCtrl('PEAK', fx.peakProtection ?? 0.5, 0, 1, 0.01, 'data-mfx-knob="peakProtection"', null, 0.5, amber)}
+            </div>
+            <div class="st-mix-inserts" style="border-top:1px solid rgba(255,255,255,0.08);padding-top:4px">
+              <span class="st-led-label" style="width:100%;text-align:center">MAIN-MIX INSERTS</span>
+              <button class="st-btn sm ${(fx.masterDistOn ?? true) ? 'active' : ''}" data-mfx-toggle="masterDistOn" title="Distortion auf Main Mix">DIST</button>
+              <button class="st-btn sm ${(fx.masterPcfOn ?? true) ? 'active' : ''}" data-mfx-toggle="masterPcfOn" title="PCF Filter auf Main Mix">PCF</button>
+              <button class="st-btn sm ${fx.masterCompOn ? 'active' : ''}" data-mfx-toggle="masterCompOn" title="Kompressor auf Main Mix">COMP</button>
             </div>
             <div class="st-mix-power">
               <span class="st-led-label">GLOBAL FX POWER</span>
@@ -687,6 +692,7 @@
           <div class="st-fx-unit">
             <div class="st-fx-head">
               <button class="st-btn sm ${fx.distEnabled ? 'active' : ''}" data-mfx-toggle="distEnabled"><span class="st-hw-led ${fx.distEnabled ? 'on' : ''}"></span>DISTORTION</button>
+              <button class="st-btn sm ${(fx.masterDistOn ?? true) ? 'active' : ''}" style="margin-left:auto" data-mfx-toggle="masterDistOn" title="Distortion auf den Main Mix schalten">MASTER</button>
             </div>
             <div class="st-fx-knobs">
               ${sliderCtrl('AMOUNT', fx.distAmount ?? 0.45, 0, 1, 0.01, 'data-mfx-knob="distAmount"', null, 0.45, amber)}
@@ -698,6 +704,7 @@
           <div class="st-fx-unit wide">
             <div class="st-fx-head">
               <button class="st-btn sm ${fx.pcfEnabled ? 'active' : ''}" data-mfx-toggle="pcfEnabled"><span class="st-hw-led ${fx.pcfEnabled ? 'on' : ''}"></span>PCF</button>
+              <button class="st-btn sm ${(fx.masterPcfOn ?? true) ? 'active' : ''}" data-mfx-toggle="masterPcfOn" title="PCF Filter auf den Main Mix schalten">MASTER</button>
               <div class="st-fx-stepper">
                 <button class="st-btn sm" data-mfx-step="pcfPattern:-1">◀</button>
                 <span class="st-led-num">${String((fx.pcfPattern || 0) + 1).padStart(2, '0')}</span>

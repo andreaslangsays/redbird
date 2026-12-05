@@ -69,6 +69,31 @@
         const ch = this.noiseBuffer.getChannelData(0);
         for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
 
+        this.masterBusIn = this.ctx.createGain();
+        this.masterBusIn.gain.value = 1.0;
+
+        // Master Distortion stage on Main Mix (bypassable via masterDistDry / masterDistWet)
+        this.masterDistOut = this.ctx.createGain();
+        this.masterDistDry = this.ctx.createGain();
+        this.masterDistDry.gain.value = 1.0;
+        this.masterDistWet = this.ctx.createGain();
+        this.masterDistWet.gain.value = 0.0;
+        this.masterDist = this.ctx.createWaveShaper();
+        this.masterDist.curve = this.driveCurve(0.45);
+        this.masterDist.oversample = '2x';
+
+        // Master PCF (Pattern Controlled Filter) stage on Main Mix (live sweep + rhythmic steps!)
+        this.masterPcfOut = this.ctx.createGain();
+        this.masterPcfDry = this.ctx.createGain();
+        this.masterPcfDry.gain.value = 1.0;
+        this.masterPcfWet = this.ctx.createGain();
+        this.masterPcfWet.gain.value = 0.0;
+        this.masterPcf = this.ctx.createBiquadFilter();
+        this.masterPcf.type = 'lowpass';
+        this.masterPcf.frequency.value = 18000;
+        this.masterPcf.Q.value = 1.0;
+        this.lastPcfStep = -1;
+
         this.masterGain = this.ctx.createGain();
         this.masterGain.gain.value = 0.92;
         this.comp = this.ctx.createDynamicsCompressor();
@@ -79,6 +104,7 @@
         this.masterDry.gain.value = 1.0;
         this.masterCompWet = this.ctx.createGain();
         this.masterCompWet.gain.value = 0.0;
+
         this.delay = this.ctx.createDelay(2.0);
         this.delayFeedback = this.ctx.createGain();
         this.delayFeedback.gain.value = 0.35;
@@ -90,30 +116,74 @@
         this.delayWet = this.ctx.createGain();
         this.delayWet.gain.value = 0.42;
 
+        // Tempo Delay returns into Master Bus so Master PCF / Master Comp also shape the full Main Mix
         this.delay.connect(this.delayTone);
         this.delayTone.connect(this.delayFeedback);
         this.delayFeedback.connect(this.delay);
         this.delayTone.connect(this.delayPanner);
         this.delayPanner.connect(this.delayWet);
-        this.delayWet.connect(this.masterGain);
+        this.delayWet.connect(this.masterBusIn);
 
-        this.masterGain.connect(this.masterDry);
-        this.masterGain.connect(this.comp);
+        // Main Mix chain: masterBusIn -> Master Dist -> Master PCF -> Master Comp -> masterGain -> destination
+        this.masterBusIn.connect(this.masterDistDry);
+        this.masterDistDry.connect(this.masterDistOut);
+        this.masterBusIn.connect(this.masterDist);
+        this.masterDist.connect(this.masterDistWet);
+        this.masterDistWet.connect(this.masterDistOut);
+
+        this.masterDistOut.connect(this.masterPcfDry);
+        this.masterPcfDry.connect(this.masterPcfOut);
+        this.masterDistOut.connect(this.masterPcf);
+        this.masterPcf.connect(this.masterPcfWet);
+        this.masterPcfWet.connect(this.masterPcfOut);
+
+        this.masterPcfOut.connect(this.masterDry);
+        this.masterDry.connect(this.masterGain);
+        this.masterPcfOut.connect(this.comp);
         this.comp.connect(this.masterCompWet);
-        this.masterDry.connect(this.ctx.destination);
-        this.masterCompWet.connect(this.ctx.destination);
+        this.masterCompWet.connect(this.masterGain);
+
+        this.masterGain.connect(this.ctx.destination);
         this.updateMasterFX();
       }
       if (this.ctx.state === 'suspended') await this.ctx.resume();
     }
 
-    updateMasterFX() {
+    updateMasterFX(triggerPcfStep = null) {
       if (!this.ctx) return;
       const project = this.getProject();
       const fx = project?.masterFX || {};
       const now = this.ctx.currentTime;
       if (this.masterGain) {
         this.masterGain.gain.setTargetAtTime((fx.masterVolume ?? 0.82) * 1.08, now, 0.015);
+      }
+      if (this.masterDist && this.masterDistDry && this.masterDistWet) {
+        const useMasterDist = !!(fx.distEnabled && (fx.masterDistOn ?? true));
+        const amt = Math.max(0.05, Math.min(1, (fx.distAmount ?? 0.45) * 0.8 + (fx.distShape ?? 0.5) * 0.35));
+        this.masterDist.curve = this.driveCurve(amt);
+        this.masterDistDry.gain.setTargetAtTime(useMasterDist ? 0.0 : 1.0, now, 0.015);
+        this.masterDistWet.gain.setTargetAtTime(useMasterDist ? 0.92 : 0.0, now, 0.015);
+      }
+      if (this.masterPcf && this.masterPcfDry && this.masterPcfWet) {
+        const useMasterPcf = !!(fx.pcfEnabled && (fx.masterPcfOn ?? true));
+        this.masterPcf.type = fx.pcfIsBP ? 'bandpass' : 'lowpass';
+        this.masterPcf.Q.setTargetAtTime(0.75 + (fx.pcfQ ?? 0.5) * 14.5, now, 0.015);
+        const baseHz = Math.min(18000, Math.max(55, 70 * Math.pow(210, Math.max(0, Math.min(1, fx.pcfFreq ?? 0.5)))));
+        if (useMasterPcf && triggerPcfStep !== null) {
+          const pat = (fx.pcfPattern || 0) + 1;
+          const patPulse = ((triggerPcfStep * pat + pat * 3) % 7) / 6;
+          const modHz = Math.min(18500, Math.max(60, baseHz * Math.pow(2, (fx.pcfAmt ?? 0.55) * 4.4 * patPulse)));
+          const decSec = 0.04 + (fx.pcfDec ?? 0.5) * 0.45;
+          this.masterPcf.frequency.cancelScheduledValues(now);
+          this.masterPcf.frequency.setValueAtTime(modHz, now);
+          this.masterPcf.frequency.exponentialRampToValueAtTime(baseHz, now + decSec);
+        } else if (useMasterPcf) {
+          this.masterPcf.frequency.setTargetAtTime(baseHz, now, 0.015);
+        } else {
+          this.masterPcf.frequency.setTargetAtTime(18500, now, 0.015);
+        }
+        this.masterPcfDry.gain.setTargetAtTime(useMasterPcf ? 0.0 : 1.0, now, 0.015);
+        this.masterPcfWet.gain.setTargetAtTime(useMasterPcf ? 1.0 : 0.0, now, 0.015);
       }
       if (this.delay) {
         const stepSec = (fx.delayIsTriplet ? (10 / Math.max(20, project?.tempo || 124)) : (15 / Math.max(20, project?.tempo || 124)));
@@ -192,7 +262,7 @@
         node = out;
       }
 
-      node.connect(this.masterGain);
+      node.connect(this.masterBusIn || this.masterGain);
     }
 
     async start() {
@@ -245,7 +315,13 @@
       const beatsPerSec = (project.tempo || 124) / 60;
       const deltaBeats = dt * beatsPerSec;
 
-      this.updateMasterFX();
+      const step16 = Math.floor(Math.max(0, this.playheadBeat) * 4) % 16;
+      if (step16 !== this.lastPcfStep) {
+        this.lastPcfStep = step16;
+        this.updateMasterFX(step16);
+      } else {
+        this.updateMasterFX();
+      }
 
       const startBeat = this.playheadBeat;
       const endBeat = startBeat + deltaBeats;
@@ -461,7 +537,7 @@
       if (s.engine === 2 && (s.motion || 0) > 0.02) {
         const wet = c.createGain();
         wet.gain.setValueAtTime(s.motion * 0.55, when);
-        wet.connect(this.masterGain);
+        this.routeTrackOutput(track, wet, when);
         const lfo = c.createOscillator();
         lfo.type = 'triangle';
         lfo.frequency.setValueAtTime((0.2 + s.motion * 1.5) * (s.lfoRate || 1), when);
