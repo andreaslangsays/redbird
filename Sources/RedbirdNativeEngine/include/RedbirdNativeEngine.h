@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include "RedbirdSongTimeline.h"
 #include "RedbirdAutomation.h"
+#include "RedbirdStudioEngine.h"
 
 
 #ifdef __cplusplus

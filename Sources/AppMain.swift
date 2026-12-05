@@ -52,7 +52,7 @@ public struct RedbirdApp: App {
     
     public var body: some Scene {
         WindowGroup {
-            MainRackView()
+            RootWorkspaceView()
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
@@ -60,6 +60,15 @@ public struct RedbirdApp: App {
             PresetCommands()
             TransportCommands()
             CommandMenu("Darstellung") {
+                Button("Studio Mode (DAW)") {
+                    NotificationCenter.default.post(name: .redbirdSwitchWorkspaceMode, object: WorkspaceMode.studio.rawValue)
+                }
+                .keyboardShortcut("1", modifiers: [.command])
+                Button("Classic Mode (ReBirth Rack)") {
+                    NotificationCenter.default.post(name: .redbirdSwitchWorkspaceMode, object: WorkspaceMode.classic.rawValue)
+                }
+                .keyboardShortcut("2", modifiers: [.command])
+                Divider()
                 Button("Vollbild umschalten") {
                     NSApp.keyWindow?.toggleFullScreen(nil)
                 }

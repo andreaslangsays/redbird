@@ -21,7 +21,15 @@ RB_ENGINE="$RB_ROOT/Sources/RedbirdNativeEngine"
     -Wl,--export=redbird_engine_trigger_bass -Wl,--export=redbird_engine_note_off_bass \
     -Wl,--export=redbird_engine_pause_slide_bass \
     -Wl,--export=redbird_engine_trigger_drum -Wl,--export=redbird_engine_drum_step \
-    -I "$RB_ENGINE/include" "$RB_ENGINE/src/RedbirdNativeEngine.cpp" \
+    -Wl,--export=rb_studio_web_create -Wl,--export=rb_studio_web_load_pad_pcm -Wl,--export=rb_studio_web_render \
+    -Wl,--export=redbird_studio_destroy -Wl,--export=redbird_studio_reset \
+    -Wl,--export=redbird_studio_configure_track -Wl,--export=redbird_studio_set_track_param \
+    -Wl,--export=redbird_studio_set_drum_pad_param -Wl,--export=redbird_studio_set_master_param \
+    -Wl,--export=redbird_studio_set_pad_linn_prom \
+    -Wl,--export=redbird_studio_note_on_synth -Wl,--export=redbird_studio_note_off_synth \
+    -Wl,--export=redbird_studio_trigger_bass -Wl,--export=redbird_studio_note_off_bass \
+    -Wl,--export=redbird_studio_trigger_drum -Wl,--export=redbird_studio_trigger_metronome \
+    -I "$RB_ENGINE/include" "$RB_ENGINE/src/RedbirdNativeEngine.cpp" "$RB_ENGINE/src/StudioEngine.cpp" \
     "$RB_ROOT/webversion/native/bridge.cpp" \
     "$RB_BUILD/wasm32-wasip1/release/libredbird_openrb.a" -o "$RB_STAGE/redbird.wasm"
 python3 "$RB_ROOT/webversion/native/pack-samples.py" "$RB_ROOT/Sources/Assets/Audio" "$RB_STAGE/factory.pcm"

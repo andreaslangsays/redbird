@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Swift-5.9-orange?style=flat&logo=swift" alt="Swift 5.9">
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20%7C%20Intel-blue?style=flat" alt="Universal Binary">
   <img src="https://img.shields.io/badge/Plugin-AUv3-green?style=flat" alt="AUv3">
-  <img src="https://img.shields.io/badge/Version-1.6.0-crimson?style=flat" alt="v1.6.0">
+  <img src="https://img.shields.io/badge/Version-2.0.2-crimson?style=flat" alt="v2.0.2">
   <img src="https://img.shields.io/badge/License-GPLv3-blue?style=flat" alt="License">
 </p>
 
@@ -28,14 +28,23 @@
 
 Each release provides native macOS `.pkg` installers (including `Redbird.app` and the embedded `Redbird: Rack` AUv3 plugin) on the [GitHub Releases](https://github.com/andreaslangsays/redbird/releases/latest) page:
 
-| Variant | Architecture | Download (Latest) | Download (v1.6.0) |
+| Variant | Architecture | Download (Latest) | Download (v2.0.2) |
 | :--- | :--- | :--- | :--- |
-| **Apple Silicon** | `arm64` (M1 / M2 / M3 / M4) | [Redbird-arm64-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/latest/download/Redbird-arm64-Installer.pkg) | [Redbird-v1.6.0-arm64-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/download/v1.6.0/Redbird-v1.6.0-arm64-Installer.pkg) |
-| **Universal Binary** | `arm64 + x86_64` (Apple Silicon & Intel) | [Redbird-universal-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/latest/download/Redbird-universal-Installer.pkg) | [Redbird-v1.6.0-universal-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/download/v1.6.0/Redbird-v1.6.0-universal-Installer.pkg) |
+| **Apple Silicon** | `arm64` (M1 / M2 / M3 / M4) | [Redbird-arm64-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/latest/download/Redbird-arm64-Installer.pkg) | [Redbird-v2.0.2-arm64-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/download/v2.0.2/Redbird-v2.0.2-arm64-Installer.pkg) |
+| **Universal Binary** | `arm64 + x86_64` (Apple Silicon & Intel) | [Redbird-universal-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/latest/download/Redbird-universal-Installer.pkg) | [Redbird-v2.0.2-universal-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/download/v2.0.2/Redbird-v2.0.2-universal-Installer.pkg) |
 
 > Checksums: [SHA256SUMS.txt](https://github.com/andreaslangsays/redbird/releases/latest/download/SHA256SUMS.txt) · All releases: [github.com/andreaslangsays/redbird/releases](https://github.com/andreaslangsays/redbird/releases)
 
 ---
+
+## What's new in 2.0.2
+
+- **New Studio Mode (Flexible Multi-Track DAW) + Classic Mode**: Redbird 2.0 introduces a modern 4-zone DAW workspace alongside the authentic ReBirth-compatible **Classic Mode** (`⌘1` Studio / `⌘2` Classic):
+  - **Dynamic Track Sidebar**: Add up to **32 tracks** in any combination (e.g., 5 individual synths + 1 drum machine, or multiple drum machines) with per-track Mute, Solo, Record-Arm, Volume, and live peak meters.
+  - **Adaptive Top Instrument Panel**: Displays the exact controls for the selected track — compact for TB-303, full oscillator/filter/ADSR/character/LFO sections for Mini-3, Juno DCO, Supersaw, FM 2 and Wavetable, and a deep **Per-Pad Sound Designer** for drum tracks.
+  - **Unified Drum Machine (12–16 Modular Pads) & Dedicated Drum Pattern Editor**: Mix Factory 808/909 samples, 27 built-in vintage sound packs, 378 LinnDrum/LM-1/Linn 9000 EPROMs, and custom WAV/AIFF files in one kit with per-pad Tune, Attack, Decay, Multimode Filter (`OFF/LP/HP/BP`), Drive, Snappy, Pan, Delay Send, and Choke Groups. Features an icon-based Drum Editor with **independent per-pad, per-step Accent, Velocity, and Flam** (no shared accent row).
+  - **Large Central Piano Roll & Bank-Free Track Area**: Edit and live-record free polyphonic MIDI regions and loopable Pattern regions directly on a Logic Pro / Studio One–style timeline with dedicated compact lane headers, Cycle loop, Metronome, dynamic N-channel Mixer & Master FX drawer, 24-bit WAV export, and Classic→Studio song conversion.
+- **Webversion Studio Mode**: Added the matching 4-zone Studio Mode (`webversion/studio.html` and inline switcher from `webversion/index.html`) plus WASM C++ Studio Engine bridge exports.
 
 ## What's new in 1.6.0
 
@@ -275,7 +284,7 @@ sh Tools/package-app.sh --universal
 The output artifacts will be available in `.build/`:
 - `.build/Redbird.app` (with embedded `RedbirdAU.appex`)
 - `.build/Redbird-Installer.pkg`
-- `.build/Redbird-v1.6.0-<arch>-Installer.pkg` (`arm64` or `universal`)
+- `.build/Redbird-v2.0.2-<arch>-Installer.pkg` (`arm64` or `universal`)
 
 ---
 

@@ -519,6 +519,9 @@
   });
   document.addEventListener('dblclick',e=>{const el=e.target.closest('[data-knob]');if(el)applyKnob(el,Number(el.dataset.default));});
   document.addEventListener('keydown',e=>{
+    // Only handle keyboard shortcuts when Classic Mode is actually visible
+    const classicRoot=document.querySelector('main.studio');
+    if(classicRoot&&(classicRoot.style.display==='none'||classicRoot.hidden||classicRoot.offsetParent===null))return;
     const k=e.target.closest('[data-knob]');
     if(k){
       const delta=['ArrowUp','ArrowRight'].includes(e.key)?1:['ArrowDown','ArrowLeft'].includes(e.key)?-1:0;
