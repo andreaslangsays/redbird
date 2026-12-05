@@ -1,7 +1,7 @@
 /* Redbird Web Service Worker for offline iPad / PWA operation */
 const DSP_REVISION = '5f0ef1dd14dd9d2a';
 const CACHE_PREFIX = 'redbird-web-' + self.registration.scope + '-';
-const CACHE_NAME = CACHE_PREFIX + 'v11-' + DSP_REVISION;
+const CACHE_NAME = CACHE_PREFIX + 'v12-' + DSP_REVISION;
 const ASSETS = [
   './',
   './index.html',

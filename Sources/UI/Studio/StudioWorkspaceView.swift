@@ -170,7 +170,7 @@ import UniformTypeIdentifiers
                 }
                 .font(.system(size: 16, weight: .heavy, design: .rounded))
 
-                Text("v2.0.2")
+                Text("v2.0.3")
                     .font(.system(size: 9, weight: .bold, design: .monospaced))
                     .foregroundStyle(RackDesign.amber)
                     .padding(.horizontal, 5)

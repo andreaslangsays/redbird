@@ -6,12 +6,14 @@ cd "$RB_ROOT"
 RB_REVIEW=false
 RB_SELECTION=
 RB_ARCH=$(uname -m)
+RB_SKIP_BUILD=false
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --review) RB_REVIEW=true; shift ;;
         --selection) [ "$#" -ge 2 ] || { printf '%s\n' 'Auswahldatei fehlt' >&2; exit 1; }; RB_SELECTION="$2"; shift 2 ;;
         --universal) RB_ARCH=universal; shift ;;
         --arch) [ "$#" -ge 2 ] || { printf '%s\n' 'Architektur fehlt' >&2; exit 1; }; RB_ARCH="$2"; shift 2 ;;
+        --skip-build) RB_SKIP_BUILD=true; shift ;;
         *) printf '%s\n' "Unbekannte Option: $1" >&2; exit 1 ;;
     esac
 done
@@ -24,20 +26,36 @@ fi
 if [ "$RB_REVIEW" = false ] && [ -z "$RB_SELECTION" ]; then
     RB_SELECTION="$RB_ROOT/Redbird-Set-Auswahl.json"
 fi
+RB_SWIFT_JOBS_FLAG=
+if [ -n "${RB_SWIFT_JOBS:-}" ]; then
+    RB_SWIFT_JOBS_FLAG="-j $RB_SWIFT_JOBS"
+fi
 case "$RB_ARCH" in
     arm64)
-        "$RB_ROOT/Tools/build-openrb.sh" arm64
-        swift build -c release --arch arm64
+        if [ "$RB_SKIP_BUILD" = false ]; then
+            "$RB_ROOT/Tools/build-openrb.sh" arm64
+            swift build -c release --arch arm64 $RB_SWIFT_JOBS_FLAG --product Redbird
+            swift build -c release --arch arm64 $RB_SWIFT_JOBS_FLAG --product RedbirdAU
+            swift build -c release --arch arm64 $RB_SWIFT_JOBS_FLAG --target RedbirdSamplePack
+        fi
         RB_PRODUCTS=$(swift build -c release --arch arm64 --show-bin-path)
         ;;
     x86_64)
-        "$RB_ROOT/Tools/build-openrb.sh" x86_64
-        swift build -c release --arch x86_64
+        if [ "$RB_SKIP_BUILD" = false ]; then
+            "$RB_ROOT/Tools/build-openrb.sh" x86_64
+            swift build -c release --arch x86_64 $RB_SWIFT_JOBS_FLAG --product Redbird
+            swift build -c release --arch x86_64 $RB_SWIFT_JOBS_FLAG --product RedbirdAU
+            swift build -c release --arch x86_64 $RB_SWIFT_JOBS_FLAG --target RedbirdSamplePack
+        fi
         RB_PRODUCTS=$(swift build -c release --arch x86_64 --show-bin-path)
         ;;
     universal)
-        "$RB_ROOT/Tools/build-openrb.sh" arm64 x86_64
-        swift build -c release --arch arm64 --arch x86_64
+        if [ "$RB_SKIP_BUILD" = false ]; then
+            "$RB_ROOT/Tools/build-openrb.sh" arm64 x86_64
+            swift build -c release --arch arm64 --arch x86_64 $RB_SWIFT_JOBS_FLAG --product Redbird
+            swift build -c release --arch arm64 --arch x86_64 $RB_SWIFT_JOBS_FLAG --product RedbirdAU
+            swift build -c release --arch arm64 --arch x86_64 $RB_SWIFT_JOBS_FLAG --target RedbirdSamplePack
+        fi
         RB_PRODUCTS=$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)
         ;;
     *)
@@ -80,8 +98,8 @@ cat > "$RB_APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Redbird</string>
 <key>CFBundleDisplayName</key><string>Redbird</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>2.0.2</string>
-<key>CFBundleVersion</key><string>41</string>
+<key>CFBundleShortVersionString</key><string>2.0.3</string>
+<key>CFBundleVersion</key><string>42</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
@@ -109,7 +127,7 @@ sh "$RB_ROOT/Tools/package-audio-unit.sh" "$RB_APP" "$RB_PRODUCTS" "$RB_IDENTIFI
 RB_DESTINATION="$RB_ROOT/.build/$RB_NAME.app"
 if [ -e "$RB_DESTINATION" ]; then mv "$RB_DESTINATION" "$RB_STAGE/previous.app"; fi
 mv "$RB_APP" "$RB_DESTINATION"
-RB_VERSION="2.0.2"
+RB_VERSION="2.0.3"
 RB_ARCH_PKG="$RB_ROOT/.build/$RB_NAME-v$RB_VERSION-$RB_ARCH-Installer.pkg"
 sh "$RB_ROOT/Tools/package-installer.sh" "$RB_DESTINATION" "$RB_ROOT/.build/$RB_NAME-Installer.pkg" "$RB_IDENTIFIER" "$RB_VERSION"
 cp "$RB_ROOT/.build/$RB_NAME-Installer.pkg" "$RB_ARCH_PKG"

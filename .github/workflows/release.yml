@@ -48,9 +48,18 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
 
-      - name: Build Apple Silicon (arm64) App, AUv3 & Installer
+      - name: Build OpenRB Rust library (arm64)
+        run: sh Tools/build-openrb.sh arm64
+
+      - name: Build Swift Release targets (arm64)
         run: |
-          sh Tools/package-app.sh --arch arm64
+          swift build -c release --arch arm64 -j 2 --product Redbird
+          swift build -c release --arch arm64 -j 2 --product RedbirdAU
+          swift build -c release --arch arm64 -j 2 --target RedbirdSamplePack
+
+      - name: Package Apple Silicon (arm64) App, AUv3 & Installer
+        run: |
+          sh Tools/package-app.sh --arch arm64 --skip-build
           lipo -info .build/Redbird.app/Contents/MacOS/Redbird
           lipo -info .build/Redbird.app/Contents/PlugIns/RedbirdAU.appex/Contents/MacOS/RedbirdAU
           test "$(lipo -archs .build/Redbird.app/Contents/MacOS/Redbird)" = "arm64"
@@ -59,10 +68,20 @@ jobs:
           cp ".build/Redbird-v${{ steps.meta.outputs.version }}-arm64-Installer.pkg" "release-assets/Redbird-v${{ steps.meta.outputs.version }}-arm64-Installer.pkg"
           cp ".build/Redbird-v${{ steps.meta.outputs.version }}-arm64-Installer.pkg" "release-assets/Redbird-arm64-Installer.pkg"
 
-      - name: Build Universal (arm64 + x86_64) App, AUv3 & Installer
+      - name: Build OpenRB Rust library (universal)
         run: |
           rm -rf .build/out .build/arm64-apple-macosx .build/x86_64-apple-macosx .build/apple .build/build.db .build/workspace-state.json
-          sh Tools/package-app.sh --universal
+          sh Tools/build-openrb.sh arm64 x86_64
+
+      - name: Build Swift Release targets (universal)
+        run: |
+          swift build -c release --arch arm64 --arch x86_64 -j 2 --product Redbird
+          swift build -c release --arch arm64 --arch x86_64 -j 2 --product RedbirdAU
+          swift build -c release --arch arm64 --arch x86_64 -j 2 --target RedbirdSamplePack
+
+      - name: Package Universal (arm64 + x86_64) App, AUv3 & Installer
+        run: |
+          sh Tools/package-app.sh --universal --skip-build
           lipo -info .build/Redbird.app/Contents/MacOS/Redbird
           lipo -info .build/Redbird.app/Contents/PlugIns/RedbirdAU.appex/Contents/MacOS/RedbirdAU
           APP_ARCHS=$(lipo -archs .build/Redbird.app/Contents/MacOS/Redbird)

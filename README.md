@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/Swift-5.9-orange?style=flat&logo=swift" alt="Swift 5.9">
   <img src="https://img.shields.io/badge/Architecture-Apple%20Silicon%20%7C%20Intel-blue?style=flat" alt="Universal Binary">
   <img src="https://img.shields.io/badge/Plugin-AUv3-green?style=flat" alt="AUv3">
-  <img src="https://img.shields.io/badge/Version-2.0.2-crimson?style=flat" alt="v2.0.2">
+  <img src="https://img.shields.io/badge/Version-2.0.3-crimson?style=flat" alt="v2.0.3">
   <img src="https://img.shields.io/badge/License-GPLv3-blue?style=flat" alt="License">
 </p>
 
@@ -28,16 +28,16 @@
 
 Each release provides native macOS `.pkg` installers (including `Redbird.app` and the embedded `Redbird: Rack` AUv3 plugin) on the [GitHub Releases](https://github.com/andreaslangsays/redbird/releases/latest) page:
 
-| Variant | Architecture | Download (Latest) | Download (v2.0.2) |
+| Variant | Architecture | Download (Latest) | Download (v2.0.3) |
 | :--- | :--- | :--- | :--- |
-| **Apple Silicon** | `arm64` (M1 / M2 / M3 / M4) | [Redbird-arm64-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/latest/download/Redbird-arm64-Installer.pkg) | [Redbird-v2.0.2-arm64-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/download/v2.0.2/Redbird-v2.0.2-arm64-Installer.pkg) |
-| **Universal Binary** | `arm64 + x86_64` (Apple Silicon & Intel) | [Redbird-universal-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/latest/download/Redbird-universal-Installer.pkg) | [Redbird-v2.0.2-universal-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/download/v2.0.2/Redbird-v2.0.2-universal-Installer.pkg) |
+| **Apple Silicon** | `arm64` (M1 / M2 / M3 / M4) | [Redbird-arm64-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/latest/download/Redbird-arm64-Installer.pkg) | [Redbird-v2.0.3-arm64-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/download/v2.0.3/Redbird-v2.0.3-arm64-Installer.pkg) |
+| **Universal Binary** | `arm64 + x86_64` (Apple Silicon & Intel) | [Redbird-universal-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/latest/download/Redbird-universal-Installer.pkg) | [Redbird-v2.0.3-universal-Installer.pkg](https://github.com/andreaslangsays/redbird/releases/download/v2.0.3/Redbird-v2.0.3-universal-Installer.pkg) |
 
 > Checksums: [SHA256SUMS.txt](https://github.com/andreaslangsays/redbird/releases/latest/download/SHA256SUMS.txt) · All releases: [github.com/andreaslangsays/redbird/releases](https://github.com/andreaslangsays/redbird/releases)
 
 ---
 
-## What's new in 2.0.2
+## What's new in 2.0.3
 
 - **New Studio Mode (Flexible Multi-Track DAW) + Classic Mode**: Redbird 2.0 introduces a modern 4-zone DAW workspace alongside the authentic ReBirth-compatible **Classic Mode** (`⌘1` Studio / `⌘2` Classic):
   - **Dynamic Track Sidebar**: Add up to **32 tracks** in any combination (e.g., 5 individual synths + 1 drum machine, or multiple drum machines) with per-track Mute, Solo, Record-Arm, Volume, and live peak meters.
@@ -284,7 +284,7 @@ sh Tools/package-app.sh --universal
 The output artifacts will be available in `.build/`:
 - `.build/Redbird.app` (with embedded `RedbirdAU.appex`)
 - `.build/Redbird-Installer.pkg`
-- `.build/Redbird-v2.0.2-<arch>-Installer.pkg` (`arm64` or `universal`)
+- `.build/Redbird-v2.0.3-<arch>-Installer.pkg` (`arm64` or `universal`)
 
 ---
 

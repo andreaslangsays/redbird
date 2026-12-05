@@ -87,7 +87,7 @@
         <div class="st-brand">
           <span class="st-brand-dot"></span>
           <span class="st-brand-red">RED</span><span class="st-brand-bird">BIRD</span>
-          <span class="st-ver-badge">v2.0.2</span>
+          <span class="st-ver-badge">v2.0.3</span>
         </div>
         <div class="st-mode-group">
           <button class="st-btn sm active" type="button">STUDIO</button>
